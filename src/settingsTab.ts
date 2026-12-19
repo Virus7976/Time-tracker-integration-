@@ -4,6 +4,7 @@ import { cleanDevice } from "./core/doc";
 import { templatePath } from "./core/daily";
 import { cleanPath, keyOf } from "./core/paths";
 import { SHARED_PATH, type Shared, type StorageMode } from "./core/shared";
+import { WAITING_PATH } from "./core/store";
 import { shownHex } from "./render";
 import { askText, confirm } from "./ui";
 import type HoursPlugin from "./main";
@@ -105,13 +106,18 @@ export class HoursSettingTab extends PluginSettingTab {
 				return;
 			case "totalsWriter":
 				await this.set("totalsWriter", String(value));
-				if (cleanDevice(String(value)) === p.device) await this.store.updateTotals([this.store.nowPoint().date]);
+				await this.store.updateTotals([this.store.nowPoint().date]);
+				this.update();
 				return;
 			case "rating":
 				await this.set("rating", value as Shared["rating"]);
 				this.refreshDomState();
 				return;
 			case "totals":
+				await this.set(key, value === true);
+				await this.store.updateTotals([this.store.nowPoint().date]);
+				this.refreshDomState();
+				return;
 			case "createDaily":
 			case "listEntries":
 				await this.set(key, value === true);
@@ -140,7 +146,7 @@ export class HoursSettingTab extends PluginSettingTab {
 			{
 				type: "group",
 				items: [
-					{ name: "Device name", desc: "This device's entries are kept under this name. Entries made under an old name stay there.", control: { type: "text", key: "device", placeholder: "desk" } },
+					{ name: "Device name", desc: "This device's entries are kept under this name. If you track on more than one device, give each its own name.", control: { type: "text", key: "device", placeholder: "desk" } },
 					{ name: "Timer in the status bar", desc: "Shows what runs and for how long. Click it to switch.", control: { type: "toggle", key: "statusBar" } },
 					{ name: "Weeks start on", control: { type: "dropdown", key: "weekStart", options: { "1": "Monday", "0": "Sunday" } } },
 				],
@@ -159,12 +165,12 @@ export class HoursSettingTab extends PluginSettingTab {
 				type: "group",
 				heading: "Storage",
 				items: [
-					{ name: "Where entries go", desc: `Shared with the phone app in ${SHARED_PATH}.`, control: { type: "dropdown", key: "storage", options: MODES } },
+					{ name: "Where entries go", desc: `These settings and your paths are kept in ${SHARED_PATH}.`, control: { type: "dropdown", key: "storage", options: MODES } },
 					{ name: "Daily note folder", desc: `Empty: from ${from()}${d().folder ? ` (${d().folder})` : ""}.`, visible: daily, control: { type: "text", key: "dailyFolder", placeholder: d().folder || "Vault root" } },
 					{ name: "Daily note date format", desc: `Empty: from ${from()} (${d().format}).`, visible: daily, control: { type: "text", key: "dailyFormat", placeholder: d().format } },
 					{ name: "Daily note template", desc: `Empty: from ${from()}${d().template ? ` (${d().template})` : ""}.`, visible: daily, control: { type: "text", key: "dailyTemplate", placeholder: d().template || "None" } },
 					{ name: "Heading", desc: "Entries go under this heading. It is added at the end of the note when missing.", visible: daily, control: { type: "text", key: "dailyHeading", placeholder: "Time" } },
-					{ name: "Make the daily note when missing", desc: "From your template. Off: entries wait in Obsi/ObsiTime/Waiting.md until the note exists.", visible: daily, control: { type: "toggle", key: "createDaily" } },
+					{ name: "Make the daily note when missing", desc: `From your template. Off: entries wait in ${WAITING_PATH} and move in when you make the note.`, visible: daily, control: { type: "toggle", key: "createDaily" } },
 					{
 						name: "Add the Time section to my template",
 						desc: tp() ? `Gives entries a fixed place in ${tp()}.` : "No daily note template is set.",
@@ -191,7 +197,7 @@ export class HoursSettingTab extends PluginSettingTab {
 					{ name: "Write totals", desc: "Numbers in the daily note's properties, for Bases and Dataview.", control: { type: "toggle", key: "totals" } },
 					{
 						name: "Written by",
-						desc: "One device writes them, counting every device's entries. Pick the one you track on most.",
+						desc: `One device writes them, counting every device's entries. Now: ${this.writerName()}.`,
 						visible: () => s().totals,
 						control: { type: "dropdown", key: "totalsWriter", options: this.writerOptions() },
 					},
@@ -211,10 +217,21 @@ export class HoursSettingTab extends PluginSettingTab {
 		];
 	}
 
+	private writerName(): string {
+		const w = this.store.totalsWriter();
+		return w === this.store.device ? "this device" : w;
+	}
+
+	/**
+	 * Automatic, this device and every device seen in the vault. Automatic is any name no device has: then the
+	 * first device seen writes (see totalsWriterOf). The default "phone" is Automatic in a vault with no phone.
+	 */
 	private writerOptions(): Record<string, string> {
-		const s = this.store.shared, p = this.plugin.prefs;
-		const out: Record<string, string> = {};
-		for (const dev of new Set<string>(["phone", p.device, s.totalsWriter, ...Object.keys(s.devices)])) out[dev] = dev === p.device ? `${dev} (this device)` : dev;
+		const s = this.store.shared, me = this.store.device;
+		const devices = new Set<string>([me, ...Object.keys(s.devices).map(cleanDevice)]);
+		const auto = devices.has(cleanDevice(s.totalsWriter)) ? "auto" : s.totalsWriter;
+		const out: Record<string, string> = { [auto]: "Automatic" };
+		for (const dev of devices) if (dev !== auto) out[dev] = dev === me ? `${dev} (this device)` : dev;
 		return out;
 	}
 

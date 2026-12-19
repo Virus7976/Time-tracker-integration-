@@ -143,6 +143,7 @@ export default class HoursPlugin extends Plugin {
 
 	/** Device name changed in settings. */
 	async setDevice(name: string) {
+		await this.store.renameDevice(name);
 		this.prefs.device = cleanDevice(name);
 		await this.savePrefs();
 		this.store = new TimeStore({
@@ -296,8 +297,17 @@ export default class HoursPlugin extends Plugin {
 		const today = this.store.nowPoint().date;
 		const off = !this.store.shared.daysOff.includes(today);
 		await this.store.setDayOff(today, off);
-		new Notice(off ? "Today is a day off. The phone sends no reminders today." : "Today is a normal day again.");
+		new Notice(off ? "Today is a day off. ObsiTime on your phone sends no reminders today." : "Today is a normal day again.");
 		this.changed();
+	}
+
+	/**
+	 * Days off only quiet the reminders of the ObsiTime phone app; the plugin sends none. So the command shows
+	 * only once another device uses this vault, or to undo a day off set before.
+	 */
+	canDayOff(): boolean {
+		const s = this.store.shared;
+		return Object.keys(s.devices).some((d) => cleanDevice(d) !== this.store.device) || s.daysOff.includes(this.store.nowPoint().date);
 	}
 
 	async mergeCopies() {
@@ -324,7 +334,7 @@ export default class HoursPlugin extends Plugin {
 
 	async updateTotals() {
 		if (!this.store.isTotalsWriter()) {
-			new Notice(this.store.shared.totals ? `Totals are written by "${this.store.shared.totalsWriter}". Change it in Settings → Hours.` : "Totals are off in Settings → Hours.");
+			new Notice(this.store.shared.totals ? `Totals are written by ${this.store.totalsWriter()}. Change it in Settings → Hours.` : "Totals are off in Settings → Hours.");
 			return;
 		}
 		await this.store.updateTotals([this.store.nowPoint().date]);
@@ -353,7 +363,15 @@ export default class HoursPlugin extends Plugin {
 		this.addCommand({ id: "note", name: "Add a note to the running entry", callback: () => void this.noteRunning() });
 		this.addCommand({ id: "open-today", name: "Open today", callback: () => void this.openToday() });
 		this.addCommand({ id: "open-review", name: "Open review", callback: () => void this.openReview() });
-		this.addCommand({ id: "day-off", name: "Day off today", callback: () => void this.toggleDayOff() });
+		this.addCommand({
+			id: "day-off",
+			name: "Day off today: no phone reminders",
+			checkCallback: (checking) => {
+				if (!this.ready || !this.canDayOff()) return false;
+				if (!checking) void this.toggleDayOff();
+				return true;
+			},
+		});
 		this.addCommand({ id: "merge-copies", name: "Merge entries from conflict copies", callback: () => void this.mergeCopies() });
 		this.addCommand({ id: "update-totals", name: "Update today's totals", callback: () => void this.updateTotals() });
 	}

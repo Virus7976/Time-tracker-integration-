@@ -49,6 +49,7 @@ export class PathPicker extends SuggestModal<Item> {
 		]);
 		this.modalEl.addClass("hours-picker");
 		this.limit = 50;
+		this.emptyStateText = "Type what you are doing, like School/Math.";
 	}
 
 	private allowAgo: boolean;

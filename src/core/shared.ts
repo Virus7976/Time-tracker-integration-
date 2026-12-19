@@ -4,6 +4,7 @@
  * on a fresh read, so two devices rarely touch the same line.
  */
 import { readFrontmatter, setKey, yamlText, type Yaml } from "./frontmatter";
+import { cleanDevice } from "./doc";
 import { cleanPath, keyOf, normColour, type PathRow } from "./paths";
 import type { KeyName } from "./day";
 import { Lines } from "./text";
@@ -137,6 +138,20 @@ export function readShared(text: string): Shared {
 
 export function cleanFolder(p: string): string {
 	return p.replace(/\\/g, "/").split("/").map((s) => s.trim()).filter((s) => s && s !== "." && s !== "..").join("/");
+}
+
+/**
+ * The device that writes the front matter totals, so exactly one does. A device is "seen" once it has put
+ * its name in `devices` (each device records itself there when it starts and the settings file exists).
+ * - The named writer (`totals-writer`) when it has been seen.
+ * - Else the first seen device by name, so the default "phone" never stops totals in a vault with no phone.
+ * - Else "" (no device seen yet, so no settings file): whichever device runs writes them.
+ * The ObsiTime phone app must use the same rule.
+ */
+export function totalsWriterOf(s: Pick<Shared, "totalsWriter" | "devices">): string {
+	const named = cleanDevice(s.totalsWriter);
+	const seen = Object.keys(s.devices).map(cleanDevice).sort();
+	return seen.includes(named) ? named : seen[0] ?? "";
 }
 
 /** Minutes from "over-10-min" (0 = every stop, Infinity = never ask at stop). */

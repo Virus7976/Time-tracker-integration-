@@ -1,6 +1,17 @@
 # What's new
 
-## Unreleased
+## 0.1.1
+
+**Hours works fully on its own.**
+
+- Totals go into your daily notes with no setup. Before, they waited for a phone that might not exist.
+- With more than one device, still only one writes the totals. **Written by** starts on **Automatic**.
+- Renaming this device keeps it the totals writer.
+- Settings and the README no longer assume the phone app. ObsiTime on your phone is an optional extra.
+- **Day off today** shows only when another device uses the vault: it quiets the phone's reminders, and the plugin sends none.
+- The path search says what to type when there are no paths yet.
+
+## 0.1.0
 
 **Hours: life time tracking in your daily notes.**
 

@@ -2,7 +2,7 @@
 
 Track your day in your daily notes. Start what you are doing, stop when you are done, rate how it went and add a line about it. Later, read your days back like a diary and see where the time went and whether it was worth it.
 
-Hours works on desktop, phones and tablets. Its entries are plain lines in your notes, so the phone app and the plugin share them.
+Hours works on its own, on desktop, phones and tablets. Entries are plain lines in your notes: no account, no server, nothing else to install.
 
 ## Start
 
@@ -28,7 +28,7 @@ Add `-15` at the end to start 15 minutes ago: `Gym -15`.
 | **Add a note to the running entry** | Adds a line to what runs now. |
 | **Open today** | Opens Today in the right side bar. |
 | **Open review** | Opens Review in a tab. |
-| **Day off today** | No reminders today. Run it again to undo. |
+| **Day off today: no phone reminders** | Only with the ObsiTime phone app: it sends no reminders today. Run it again to undo. |
 | **Merge entries from conflict copies** | Brings entries back from sync conflict copies, then moves the copies to the trash. |
 | **Update today's totals** | Writes today's totals into the daily note now. |
 
@@ -77,11 +77,11 @@ Changing it offers to move your entries. Each one is copied and checked before i
 
 Turn off **Show entries in the note** to keep the lines in a hidden comment.
 
-Settings the phone app needs are kept in `Obsi/ObsiTime/ObsiTime.md`, with a table of your paths (colour, goal, keywords, old names). Hours makes no other files.
+Your settings are kept in `Obsi/ObsiTime/ObsiTime.md`, with a table of your paths (colour, goal, keywords, old names). It is made the first time you change a setting or a path. With **Make the daily note when missing** off, entries wait in `Obsi/ObsiTime/Waiting.md` until you make the note. Hours makes no other files.
 
 ### Totals
 
-One device writes the day's totals into the daily note's properties, for Bases and Dataview:
+Hours writes the day's totals into the daily note's properties, for Bases and Dataview:
 
 ```yaml
 time-total: 795
@@ -92,7 +92,9 @@ time-school: 240
 time-body: 480
 ```
 
-Pick the device, the prefix, the keys and the path depth in **Settings → Hours → Totals in the daily note**.
+Pick the prefix, the keys and the path depth in **Settings → Hours → Totals in the daily note**.
+
+With more than one device, only one writes them, counting every device's entries, so syncing never fights over them. **Written by** is **Automatic** at first: the first device by name writes. Pick another there if you like.
 
 ## The format
 
@@ -114,6 +116,14 @@ Each device writes only between its own markers, so two devices never edit the s
 
 You can write or edit these lines by hand.
 
+## More than one device
+
+Give each device its own name in **Settings → Hours → Device name**. Each device writes only between its own markers, so a synced vault never mixes lines. Today and Review show every device's entries.
+
+## ObsiTime on your phone (optional)
+
+Hours needs nothing else. If you also use the ObsiTime app on your Android phone, it writes the same lines in the same vault and reads the same settings file. Then you can track on the phone and read it back here. The phone also sends reminders; the **Day off today: no phone reminders** command quiets them for a day. The plugin itself sends no reminders.
+
 ## Paths
 
 **Settings → Hours → Paths** lists every path. Give one a colour (paths under it get a lighter shade), rename it, merge it into another or archive it. A rename leaves old lines as they are: the old name points to the new one.
@@ -132,6 +142,7 @@ await hours.running();                  // what runs now, or null
 | Setting | |
 |---|---|
 | Device name | This device's entries are kept under this name. `desk` by default. |
+| Weeks start on | Monday or Sunday. |
 | Timer in the status bar | On or off. |
 | After a stop | Rating scale (Bad · OK · Good, stars or off), when to ask, how long the box stays. |
 | Storage | See above. |

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Lines } from "../src/core/text";
-import { readShared, readRows, setRow, removeRow, setShared, newSharedFile, askAfter, DEFAULT_SHARED, emptyRow } from "../src/core/shared";
+import { readShared, readRows, setRow, removeRow, setShared, newSharedFile, askAfter, DEFAULT_SHARED, emptyRow, totalsWriterOf } from "../src/core/shared";
 
 export const DESIGN_SETTINGS = `---
 storage: daily-note          # daily-note | month | year
@@ -115,4 +115,13 @@ test("when to ask", () => {
 	assert.equal(askAfter("over-25-min"), 25);
 	assert.equal(askAfter("end-of-day"), Infinity);
 	assert.equal(askAfter("never"), Infinity);
+});
+
+test("totalsWriterOf: the named writer once seen, else the first seen device, else anyone", () => {
+	assert.equal(totalsWriterOf({ totalsWriter: "phone", devices: {} }), "", "nothing seen: whoever runs writes");
+	assert.equal(totalsWriterOf({ totalsWriter: "phone", devices: { desk: "UTC" } }), "desk");
+	assert.equal(totalsWriterOf({ totalsWriter: "phone", devices: { desk: "UTC", phone: "UTC" } }), "phone");
+	assert.equal(totalsWriterOf({ totalsWriter: "phone", devices: { pixel: "UTC", desk: "UTC" } }), "desk", "a renamed phone: by name, desk before pixel");
+	assert.equal(totalsWriterOf({ totalsWriter: "My Laptop", devices: { "my-laptop": "UTC", desk: "UTC" } }), "my-laptop");
+	assert.equal(totalsWriterOf(readShared(DESIGN_SETTINGS)), "phone");
 });

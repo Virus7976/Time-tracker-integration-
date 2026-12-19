@@ -19,7 +19,8 @@ test("start makes today's note from the template and writes the entry under # Ti
 	await s.loadShared();
 	const r = await s.start("School/Math");
 	const note = v.get("Daily/2026-12-19.md")!;
-	assert.equal(note, `---\ntags:\n  - daily\nm_log:\nb_log:\n---\n# Saturday\n\n# Schedule\n\n# Time\n\`\`\`hours\n\`\`\`\n%% hours desk %%\n- 14:10 – **School/Math** ^${r.entry.id}\n%% /hours desk %%\n\n# Notes\n`);
+	// No phone seen: this desk writes the totals too.
+	assert.equal(note, `---\ntags:\n  - daily\nm_log:\nb_log:\ntime-total: 0\ntime-untracked: 0\ntime-good: 0\n---\n# Saturday\n\n# Schedule\n\n# Time\n\`\`\`hours\n\`\`\`\n%% hours desk %%\n- 14:10 – **School/Math** ^${r.entry.id}\n%% /hours desk %%\n\n# Notes\n`);
 	assert.equal(r.ended, null);
 	assert.equal(v.get(SHARED_PATH), undefined, "no settings file is made just by tracking");
 	const run = await s.running();
@@ -66,7 +67,7 @@ test("an entry running past midnight ends with +1 in the day it started", async 
 
 test("another device's running entry: our start closes it without touching its lines; stop ends it in place", async () => {
 	const phoneNote = "# Time\n%% hours phone %%\n- 08:00 – **Phone** ^tphone1\n%% /hours phone %%\n";
-	const v = vault({ "Daily/2026-12-19.md": phoneNote });
+	const v = vault({ [SHARED_PATH]: "---\ndevices: { phone: UTC, desk: UTC }\n---\n", "Daily/2026-12-19.md": phoneNote });
 	const c = new Clock("2026-12-19 09:00");
 	const s = makeStore(v, c);
 	await s.loadShared();
@@ -143,12 +144,83 @@ test("totals go into the front matter by line, only when the desk is the totals 
 	await s.edit("2026-12-19", e!.id, { rating: 5 });
 	const note = v.get("Daily/2026-12-19.md")!;
 	assert.ok(note.startsWith("---\ntags:\n  - daily\nm_log:\nb_log:\ntime-total: 60\ntime-untracked: 0\ntime-good: 60\ntime-school: 60\ntime-rating: 5\n---\n"), note);
-	// The phone as writer: the desk writes no keys.
-	const v2 = vault();
+	// The phone as writer, and the phone has been seen: the desk writes no keys.
+	const v2 = vault({ [SHARED_PATH]: "---\ntotals-writer: phone\ndevices: { phone: America/Edmonton, desk: America/Edmonton }\n---\n" });
 	const s2 = makeStore(v2, new Clock("2026-12-19 09:00"));
 	await s2.loadShared();
 	await s2.start("A");
 	assert.equal(readFrontmatter(v2.get("Daily/2026-12-19.md")!)["time-total"], undefined);
+});
+
+test("standalone: with no phone ever seen, this device writes the totals with zero setup", async () => {
+	// No settings file at all: the default writer is "phone", but no device has been seen.
+	const v = vault();
+	const c = new Clock("2026-12-19 09:00");
+	const s = makeStore(v, c, "desk", { zone: "America/Edmonton" });
+	await s.loadShared();
+	assert.equal(s.shared.totalsWriter, "phone");
+	assert.equal(s.isTotalsWriter(), true);
+	await s.start("School/Math");
+	c.set("2026-12-19 10:00");
+	await s.stop();
+	assert.equal(readFrontmatter(v.get("Daily/2026-12-19.md")!)["time-total"], "60");
+	assert.equal(v.get(SHARED_PATH), undefined, "still no settings file");
+	// A settings file made on this desk records only the desk: it stays the writer.
+	await s.setSetting("rounding", 5);
+	assert.deepEqual(s.shared.devices, { desk: "America/Edmonton" });
+	assert.equal(s.shared.totalsWriter, "phone");
+	assert.equal(s.totalsWriter(), "desk");
+	assert.equal(s.isTotalsWriter(), true);
+	// Two desktops, no phone: only the first by name writes.
+	const fm = "---\ntotals-writer: phone\ndevices: { laptop: UTC, desk: UTC }\n---\n";
+	const desk = makeStore(vault({ [SHARED_PATH]: fm }), c, "desk");
+	const laptop = makeStore(vault({ [SHARED_PATH]: fm }), c, "laptop");
+	await desk.loadShared();
+	await laptop.loadShared();
+	assert.deepEqual([desk.isTotalsWriter(), laptop.isTotalsWriter()], [true, false]);
+	// Renaming the only desk keeps it the writer: its old name leaves `devices`.
+	await s.renameDevice("Office");
+	assert.deepEqual(s.shared.devices, { office: "America/Edmonton" });
+	const office = makeStore(v, c, "office", { zone: "America/Edmonton" });
+	await office.loadShared();
+	assert.equal(office.isTotalsWriter(), true);
+	// A writer picked by name follows the rename.
+	const named = makeStore(vault({ [SHARED_PATH]: "---\ntotals-writer: desk\ndevices: { phone: UTC, desk: UTC }\n---\n" }), c, "desk", { zone: "UTC" });
+	await named.loadShared();
+	await named.renameDevice("laptop");
+	assert.equal(named.shared.totalsWriter, "laptop");
+	assert.deepEqual(named.shared.devices, { phone: "UTC", laptop: "UTC" });
+	// Totals off: nobody writes.
+	const off = makeStore(vault({ [SHARED_PATH]: "---\ntotals: false\n---\n" }), c, "desk");
+	await off.loadShared();
+	assert.equal(off.isTotalsWriter(), false);
+});
+
+test("with a phone seen, only the chosen writer writes the totals", async () => {
+	const c = new Clock("2026-12-19 09:00");
+	const both = (writer: string) => `---\ntotals-writer: ${writer}\ndevices: { phone: UTC, desk: UTC }\n---\n`;
+	const writers = async (writer: string) => {
+		const out: string[] = [];
+		for (const dev of ["phone", "desk", "laptop"]) {
+			const s = makeStore(vault({ [SHARED_PATH]: both(writer) }), c, dev);
+			await s.loadShared();
+			if (s.isTotalsWriter()) out.push(dev);
+		}
+		return out;
+	};
+	assert.deepEqual(await writers("phone"), ["phone"], "the default: the phone writes once it has been seen");
+	assert.deepEqual(await writers("desk"), ["desk"]);
+	assert.deepEqual(await writers("Desk"), ["desk"], "names compare cleaned");
+	assert.deepEqual(await writers("laptop"), ["desk"], "a writer never seen: the first seen device by name");
+	assert.deepEqual(await writers("auto"), ["desk"]);
+	// The desk is not the writer: tracking on it puts no totals in the note.
+	const v = vault({ [SHARED_PATH]: both("phone") });
+	const s = makeStore(v, c, "desk");
+	await s.loadShared();
+	await s.start("A");
+	c.set("2026-12-19 10:00");
+	await s.stop();
+	assert.equal(readFrontmatter(v.get("Daily/2026-12-19.md")!)["time-total"], undefined);
 });
 
 test("totals: renamed paths drop their stale key; the person's own keys stay", async () => {
@@ -168,7 +240,7 @@ test("totals: renamed paths drop their stale key; the person's own keys stay", a
 });
 
 test("create-daily off: entries wait in Waiting.md, then move in when the note exists", async () => {
-	const v = vault({ [SHARED_PATH]: "---\ncreate-daily: false\n---\n" });
+	const v = vault({ [SHARED_PATH]: "---\ncreate-daily: false\ntotals: false\n---\n" });
 	const c = new Clock("2026-12-19 09:00");
 	const s = makeStore(v, c);
 	await s.loadShared();
@@ -328,7 +400,7 @@ test("Periodic Notes folders and formats are used when it is on", async () => {
 	const s = makeStore(v, new Clock("2026-12-19 09:00"));
 	await s.loadShared();
 	await s.start("A");
-	assert.ok(v.get("Journal/2026/12-19.md")!.startsWith("# Time\n%% hours desk %%\n- 09:00 – **A**"));
+	assert.ok(v.get("Journal/2026/12-19.md")!.includes("\n# Time\n%% hours desk %%\n- 09:00 – **A**"));
 	assert.equal(s.dateOf("Journal/2026/12-19.md"), "2026-12-19");
 });
 

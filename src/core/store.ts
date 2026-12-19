@@ -12,7 +12,7 @@ import { cleanDevice, parseDoc, putEntry, removeEntry, removeRegion, replaceEntr
 import { fmRange, keysOf, readFrontmatter, removeKey, setKey, yamlText } from "./frontmatter";
 import { type Entry, newId } from "./line";
 import { Aliases, cleanPath, isUnder, keyOf, type PathRow } from "./paths";
-import { DEFAULT_SHARED, SHARED_PATH, emptyRow, newSharedFile, readRows, readShared, removeRow, setRow, setShared, type Shared, type StorageMode } from "./shared";
+import { DEFAULT_SHARED, SHARED_PATH, emptyRow, newSharedFile, readRows, readShared, removeRow, setRow, setShared, totalsWriterOf, type Shared, type StorageMode } from "./shared";
 import { Lines } from "./text";
 import { addDays, DAY, daysBetween, minuteOf, ymd } from "./time";
 
@@ -131,6 +131,24 @@ export class TimeStore {
 		if (!z || this.shared.devices[this.device] === z) return;
 		if ((await this.env.io.read(SHARED_PATH)) === null) return;
 		await this.setSetting("devices", { ...this.shared.devices, [this.device]: z });
+	}
+
+	/**
+	 * This device takes a new name: its place in `devices` moves to the new name, and so does the totals
+	 * writer when it was this device. Else the old name would stay "seen" and could be picked to write the
+	 * totals with no device left to write them. Nothing when there is no settings file.
+	 */
+	async renameDevice(to: string): Promise<void> {
+		const from = this.device, next = cleanDevice(to);
+		if (next === from || (await this.env.io.read(SHARED_PATH)) === null) return;
+		const devices: Record<string, string> = {};
+		for (const [k, v] of Object.entries(this.shared.devices)) if (cleanDevice(k) !== from) devices[k] = v;
+		devices[next] = this.env.zone || this.shared.devices[from] || "";
+		const writer = cleanDevice(this.shared.totalsWriter) === from;
+		await this.editShared((l) => {
+			setShared(l, "devices", devices);
+			if (writer) setShared(l, "totalsWriter", next);
+		});
 	}
 
 	rowMap(): Map<string, PathRow> {
@@ -487,9 +505,14 @@ export class TimeStore {
 
 	// ------------------------------------------------------------ Totals in front matter
 
+	/** The device that writes the front matter totals (see totalsWriterOf); this device when none is seen yet. */
+	totalsWriter(): string {
+		return totalsWriterOf(this.shared) || this.device;
+	}
+
 	/** True when this device writes the front matter totals. */
 	isTotalsWriter(): boolean {
-		return this.shared.totals && cleanDevice(this.shared.totalsWriter) === this.device;
+		return this.shared.totals && this.totalsWriter() === this.device;
 	}
 
 	/** Writes totals for these dates now (when this device is the totals writer). */
