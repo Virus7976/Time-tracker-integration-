@@ -1,0 +1,89 @@
+import { moment, normalizePath, TFile, TFolder, type App } from "obsidian";
+import type { DateFormatter } from "./core/dateFormat";
+import { dailyConfig, type DailyConfig } from "./core/daily";
+import type { Io } from "./core/store";
+
+/** The vault as the store sees it. Writes go through Vault.process, so they are fresh and atomic. */
+export class VaultIo implements Io {
+	constructor(private app: App) {}
+
+	private file(path: string): TFile | null {
+		return this.app.vault.getFileByPath(normalizePath(path));
+	}
+
+	async read(path: string): Promise<string | null> {
+		const f = this.file(path);
+		return f ? this.app.vault.cachedRead(f) : null;
+	}
+
+	async process(path: string, fn: (text: string) => string): Promise<void> {
+		const f = this.file(path);
+		if (!f) throw new Error(`Missing ${path}`);
+		await this.app.vault.process(f, fn);
+	}
+
+	async create(path: string, text: string): Promise<void> {
+		const p = normalizePath(path);
+		const parts = p.split("/").slice(0, -1);
+		for (let i = 1; i <= parts.length; i++) {
+			const dir = parts.slice(0, i).join("/");
+			const at = this.app.vault.getAbstractFileByPath(dir);
+			if (!at) await this.app.vault.createFolder(dir);
+			else if (!(at instanceof TFolder)) throw new Error(`${dir} is a file`);
+		}
+		await this.app.vault.create(p, text);
+	}
+
+	list(folder: string): string[] {
+		const pre = folder ? normalizePath(folder) + "/" : "";
+		return this.app.vault
+			.getMarkdownFiles()
+			.map((f) => f.path)
+			.filter((p) => p.startsWith(pre));
+	}
+
+	mtime(path: string): number {
+		return this.file(path)?.stat.mtime ?? 0;
+	}
+}
+
+/** Obsidian's own moment, so formats match the daily notes plugin exactly. */
+export const momentFormatter: DateFormatter = {
+	format(date, fmt) {
+		return moment(date, "YYYY-MM-DD").format(fmt);
+	},
+	parse(text, fmt) {
+		const m = moment(text, fmt, true);
+		return m.isValid() ? m.format("YYYY-MM-DD") : null;
+	},
+};
+
+/** Reads the daily notes settings files (core Daily notes, Periodic Notes) and core Templates' formats. */
+export async function readDailyFiles(app: App): Promise<{ daily: DailyConfig; dateFormat: string; timeFormat: string }> {
+	const dir = app.vault.configDir;
+	const read = async (p: string) => {
+		try {
+			return (await app.vault.adapter.exists(p)) ? await app.vault.adapter.read(p) : null;
+		} catch {
+			return null;
+		}
+	};
+	const [dailyNotes, periodicNotes, communityPlugins, templates] = await Promise.all([
+		read(`${dir}/daily-notes.json`),
+		read(`${dir}/plugins/periodic-notes/data.json`),
+		read(`${dir}/community-plugins.json`),
+		read(`${dir}/templates.json`),
+	]);
+	let dateFormat = "", timeFormat = "";
+	try {
+		const t: unknown = templates ? JSON.parse(templates) : null;
+		if (t && typeof t === "object") {
+			const o = t as Record<string, unknown>;
+			if (typeof o["dateFormat"] === "string") dateFormat = o["dateFormat"];
+			if (typeof o["timeFormat"] === "string") timeFormat = o["timeFormat"];
+		}
+	} catch {
+		/* a broken templates.json: use the defaults */
+	}
+	return { daily: dailyConfig({ dailyNotes, periodicNotes, communityPlugins }), dateFormat, timeFormat };
+}

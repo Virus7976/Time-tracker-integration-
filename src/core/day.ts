@@ -51,6 +51,8 @@ export interface Day {
 	names: Map<string, string>;
 	/** Lines in our regions that could not be read. */
 	bad: number;
+	/** Entries from earlier days that run into this one (a night's sleep). */
+	spill: DayEntry[];
 }
 
 /** Absolute minutes from a fixed day, so entries on different days compare. */
@@ -149,6 +151,7 @@ function buildOne(date: string, all: DayEntry[], input: BuildInput): Day {
 		rolled,
 		names,
 		bad: input.bad?.get(date) ?? 0,
+		spill: all.filter((e) => e.date < date && e.until - daysBetween(e.date, date) * DAY > 0),
 	};
 }
 

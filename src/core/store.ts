@@ -254,11 +254,15 @@ export class TimeStore {
 
 	/** What is running now on any device: the newest entry with no end and nothing started after it. */
 	async running(): Promise<DayEntry | null> {
+		return (await this.recentEnds()).filter((e) => e.running).pop() ?? null;
+	}
+
+	/** The last three days' entries with their ends worked out. */
+	private async recentEnds(): Promise<DayEntry[]> {
 		const today = this.nowPoint().date;
 		const dates = [addDays(today, -2), addDays(today, -1), today];
 		const all = (await Promise.all(dates.map((d) => this.readDate(d)))).flatMap((r) => r.entries);
-		const ends = resolveEnds({ entries: all, aliases: this.aliases, now: this.nowPoint() });
-		return ends.filter((e) => e.running).pop() ?? null;
+		return resolveEnds({ entries: all, aliases: this.aliases, now: this.nowPoint() });
 	}
 
 	/** Paths for the picker: the settings rows and every path seen, not archived. */
@@ -369,13 +373,19 @@ export class TimeStore {
 			const p = cleanPath(path);
 			if (!p) throw new Error("Empty path");
 			let when = this.point(tap);
-			const run = await this.running();
-			if (run) {
-				// Not before the running entry began (another device's: a minute after, so it is closed).
-				const runAbs = daysBetween(when.date, run.date) * DAY + run.start;
-				const floor = run.device === this.device ? runAbs : runAbs + 1;
-				if (when.minute < floor) when = { date: addDays(run.date, Math.floor((run.start + floor - runAbs) / DAY)), minute: (run.start + floor - runAbs) % DAY };
+			const ends = await this.recentEnds();
+			const run = ends.filter((e) => e.running).pop() ?? null;
+			// Never before what came last: the end of the last entry, or the start of the running one
+			// (another device's: a minute after it, so this start closes it).
+			const rel = (date: string, min: number) => daysBetween(when.date, date) * DAY + min;
+			const now = this.point();
+			const nowRel = rel(now.date, now.minute);
+			let floor = -Infinity;
+			for (const e of ends) {
+				if (e.running) floor = Math.max(floor, rel(e.date, e.start) + (e.device === this.device ? 0 : 1));
+				else floor = Math.max(floor, Math.min(rel(e.date, e.until), nowRel));
 			}
+			if (when.minute < floor) when = { date: addDays(when.date, Math.floor(floor / DAY)), minute: ((floor % DAY) + DAY) % DAY };
 			let ended: DayEntry | null = null;
 			if (run && run.device === this.device) ended = await this.finish(run, when);
 			const entry: Entry = { id: newId(this.env.rand), start: when.minute, end: null, path: p, rating: null, note: "", hasId: true };
@@ -581,6 +591,13 @@ export class TimeStore {
 			if (p.entries.length) out.push({ path, dayHeadings: true, entries: p.entries });
 		}
 		return out;
+	}
+
+	/** Entries waiting for their daily notes (every device's). */
+	async waitingEntries(): Promise<DocEntry[]> {
+		if (this.shared.storage !== "daily-note") return [];
+		const t = await this.env.io.read(WAITING_PATH);
+		return t === null ? [] : parseDoc(t).entries;
 	}
 
 	/** How many entries a move from one mode would carry. */

@@ -190,3 +190,9 @@ test("a line with no id gets a stable id from its start and path", () => {
 	assert.equal(a.id, b.id);
 	assert.equal(a.hasId, false);
 });
+
+test("removeRegion right under text keeps the blank line before the next heading", () => {
+	const l = new Lines("# Time\n```hours\n```\n%% hours desk %%\n- 08:00 – 09:00 **A** ^a\n%% /hours desk %%\n\n# Notes\n");
+	removeRegion(l, "desk");
+	assert.equal(l.toString(), "# Time\n```hours\n```\n\n# Notes\n");
+});

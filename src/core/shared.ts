@@ -149,13 +149,13 @@ export function askAfter(ask: string): number {
 
 /** Sets one setting by line. Returns true when the text changed. */
 export function setShared<K extends keyof Shared>(l: Lines, field: K, value: Shared[K]): boolean {
-	return setKey(l, KEY_OF[field], yamlText(value as string | number | boolean | string[] | Record<string, string>));
+	return setKey(l, KEY_OF[field], yamlText(value));
 }
 
 /** A new settings file with every setting written out, so people can see and change them. */
 export function newSharedFile(s: Shared = DEFAULT_SHARED): string {
 	const lines = ["---"];
-	for (const k of Object.keys(KEY_OF) as (keyof Shared)[]) lines.push(`${KEY_OF[k]}: ${yamlText(s[k] as string | number | boolean | string[] | Record<string, string>)}`);
+	for (const k of Object.keys(KEY_OF) as (keyof Shared)[]) lines.push(`${KEY_OF[k]}: ${yamlText(s[k])}`);
 	lines.push("tags: [hours-settings]", "---", TABLE_HEAD.join(" | ").replace(/^/, "| ") + " |", "| ---- | ------ | ---- | -------- | --------- |", "");
 	return lines.join("\n");
 }

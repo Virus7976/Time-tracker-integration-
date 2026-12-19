@@ -1,0 +1,337 @@
+import { Notice, PluginSettingTab, type App, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
+import type { KeyName } from "./core/day";
+import { cleanDevice } from "./core/doc";
+import { templatePath } from "./core/daily";
+import { cleanPath, keyOf } from "./core/paths";
+import { SHARED_PATH, type Shared, type StorageMode } from "./core/shared";
+import { shownHex } from "./render";
+import { askText, confirm } from "./ui";
+import type HoursPlugin from "./main";
+
+const MODES: Record<StorageMode, string> = { "daily-note": "Daily notes", month: "One file per month", year: "One file per year" };
+const KEYS: [KeyName, string, string][] = [
+	["total", "Total", "Minutes tracked."],
+	["untracked", "Not tracked", "Minutes between entries."],
+	["good", "Worth it", "Minutes rated Good."],
+	["rating", "Rating", "Average rating, weighted by minutes."],
+	["paths", "Per path", "Minutes per path, rolled up."],
+];
+/** Shared settings typed into a text box: written once typing stops. */
+const TYPED: (keyof Shared)[] = ["dailyFolder", "dailyFormat", "dailyTemplate", "dailyHeading", "folder", "monthName", "yearName", "keyPrefix"];
+
+export class HoursSettingTab extends PluginSettingTab {
+	private timers = new Map<string, { id: number; fn: () => void }>();
+
+	constructor(
+		app: App,
+		private plugin: HoursPlugin,
+	) {
+		super(app, plugin);
+	}
+
+	private get store() {
+		return this.plugin.store;
+	}
+
+	/** Runs fn once typing stops. Closing Settings runs it at once, so nothing typed is lost. */
+	private later(key: string, ms: number, fn: () => void) {
+		window.clearTimeout(this.timers.get(key)?.id);
+		const id = window.setTimeout(() => {
+			this.timers.delete(key);
+			fn();
+		}, ms);
+		this.timers.set(key, { id, fn });
+	}
+
+	private async set<K extends keyof Shared>(field: K, value: Shared[K]) {
+		await this.store.setSetting(field, value);
+		this.plugin.changed();
+	}
+
+	getControlValue(key: string): unknown {
+		const s = this.store.shared, p = this.plugin.prefs;
+		switch (key) {
+			case "device": return p.device;
+			case "statusBar": return p.statusBar;
+			case "weekStart": return String(p.weekStart);
+			case "reflectSeconds": return String(p.reflectSeconds);
+			case "askMode": return s.ask.startsWith("over-") ? "over" : s.ask;
+			case "askMin": return Number(/\d+/.exec(s.ask)?.[0] ?? 10);
+			case "keyDepth": return String(s.keyDepth);
+			case "rounding": return String(s.rounding);
+		}
+		if (key.startsWith("key.")) return s.keys.includes(key.slice(4) as KeyName);
+		return (s as unknown as Record<string, unknown>)[key];
+	}
+
+	async setControlValue(key: string, value: unknown): Promise<void> {
+		const p = this.plugin.prefs;
+		switch (key) {
+			case "device":
+				this.later(key, 900, () => {
+					if (cleanDevice(String(value)) !== p.device) void this.plugin.setDevice(String(value)).then(() => this.update());
+				});
+				return;
+			case "statusBar":
+				p.statusBar = value === true;
+				await this.plugin.savePrefs();
+				this.plugin.changed();
+				return;
+			case "weekStart":
+				p.weekStart = value === "0" ? 0 : 1;
+				await this.plugin.savePrefs();
+				this.plugin.changed();
+				return;
+			case "reflectSeconds":
+				p.reflectSeconds = Number(value) || 30;
+				await this.plugin.savePrefs();
+				return;
+			case "storage":
+				await this.changeMode(value as StorageMode);
+				this.update();
+				return;
+			case "askMode":
+				await this.set("ask", value === "over" ? "over-10-min" : String(value));
+				this.refreshDomState();
+				return;
+			case "askMin": {
+				const n = Math.max(1, Math.min(600, Math.round(Number(value)) || 10));
+				this.later(key, 700, () => void this.set("ask", `over-${n}-min`));
+				return;
+			}
+			case "keyDepth":
+			case "rounding":
+				await this.set(key, Number(value));
+				return;
+			case "totalsWriter":
+				await this.set("totalsWriter", String(value));
+				if (cleanDevice(String(value)) === p.device) await this.store.updateTotals([this.store.nowPoint().date]);
+				return;
+			case "rating":
+				await this.set("rating", value as Shared["rating"]);
+				this.refreshDomState();
+				return;
+			case "totals":
+			case "createDaily":
+			case "listEntries":
+				await this.set(key, value === true);
+				this.refreshDomState();
+				return;
+		}
+		if (key.startsWith("key.")) {
+			const k = key.slice(4) as KeyName;
+			const next = KEYS.map(([x]) => x).filter((x) => (x === k ? value === true : this.store.shared.keys.includes(x)));
+			await this.set("keys", next);
+			return;
+		}
+		if ((TYPED as string[]).includes(key)) {
+			const field = key as keyof Shared;
+			this.later(key, 700, () => void this.set(field, String(value).trim() as never));
+		}
+	}
+
+	getSettingDefinitions(): SettingDefinitionItem[] {
+		const s = () => this.store.shared;
+		const d = () => this.plugin.daily;
+		const from = () => (d().source === "periodic-notes" ? "Periodic Notes" : d().source === "daily-notes" ? "Daily notes" : "the defaults");
+		const daily = () => s().storage === "daily-note";
+		const tp = () => templatePath(this.store.dailyConfig());
+		return [
+			{
+				type: "group",
+				items: [
+					{ name: "Device name", desc: "This device's entries are kept under this name. Entries made under an old name stay there.", control: { type: "text", key: "device", placeholder: "desk" } },
+					{ name: "Timer in the status bar", desc: "Shows what runs and for how long. Click it to switch.", control: { type: "toggle", key: "statusBar" } },
+					{ name: "Weeks start on", control: { type: "dropdown", key: "weekStart", options: { "1": "Monday", "0": "Sunday" } } },
+				],
+			},
+			{
+				type: "group",
+				heading: "After a stop",
+				items: [
+					{ name: "Rating", desc: "How you rate what you did.", control: { type: "dropdown", key: "rating", options: { faces: "Bad · OK · Good", stars: "1 to 5 stars", off: "Off" } } },
+					{ name: "When to ask", desc: "The rating box shows in the corner and goes away by itself.", control: { type: "dropdown", key: "askMode", options: { "every-stop": "Every stop", over: "Entries over some minutes", "end-of-day": "Later, in Today", never: "Never" } } },
+					{ name: "Minutes", desc: "Ask only for entries at least this long.", visible: () => s().ask.startsWith("over-"), control: { type: "number", key: "askMin", min: 1, max: 600, step: 1 } },
+					{ name: "Rating box stays for", control: { type: "dropdown", key: "reflectSeconds", options: { "15": "15 seconds", "30": "30 seconds", "60": "1 minute", "120": "2 minutes" } } },
+				],
+			},
+			{
+				type: "group",
+				heading: "Storage",
+				items: [
+					{ name: "Where entries go", desc: `Shared with the phone app in ${SHARED_PATH}.`, control: { type: "dropdown", key: "storage", options: MODES } },
+					{ name: "Daily note folder", desc: `Empty: from ${from()}${d().folder ? ` (${d().folder})` : ""}.`, visible: daily, control: { type: "text", key: "dailyFolder", placeholder: d().folder || "Vault root" } },
+					{ name: "Daily note date format", desc: `Empty: from ${from()} (${d().format}).`, visible: daily, control: { type: "text", key: "dailyFormat", placeholder: d().format } },
+					{ name: "Daily note template", desc: `Empty: from ${from()}${d().template ? ` (${d().template})` : ""}.`, visible: daily, control: { type: "text", key: "dailyTemplate", placeholder: d().template || "None" } },
+					{ name: "Heading", desc: "Entries go under this heading. It is added at the end of the note when missing.", visible: daily, control: { type: "text", key: "dailyHeading", placeholder: "Time" } },
+					{ name: "Make the daily note when missing", desc: "From your template. Off: entries wait in Obsi/ObsiTime/Waiting.md until the note exists.", visible: daily, control: { type: "toggle", key: "createDaily" } },
+					{
+						name: "Add the Time section to my template",
+						desc: tp() ? `Gives entries a fixed place in ${tp()}.` : "No daily note template is set.",
+						visible: daily,
+						render: (setting) => {
+							setting.addButton((b) =>
+								b
+									.setButtonText("Add…")
+									.setDisabled(!tp())
+									.onClick(() => void this.addToTemplate()),
+							);
+						},
+					},
+					{ name: "Folder", visible: () => !daily(), control: { type: "text", key: "folder", placeholder: "Obsi/ObsiTime" } },
+					{ name: "File name", desc: "A date format. 2026-12 for YYYY-MM.", visible: () => s().storage === "month", control: { type: "text", key: "monthName", placeholder: "YYYY-MM" } },
+					{ name: "File name", id: "yearName", desc: "A date format. 2026 for YYYY.", visible: () => s().storage === "year", control: { type: "text", key: "yearName", placeholder: "YYYY" } },
+					{ name: "Show entries in the note", desc: "Off: entries are kept in a hidden comment, so the note shows only the totals and the hours block.", control: { type: "toggle", key: "listEntries" } },
+				],
+			},
+			{
+				type: "group",
+				heading: "Totals in the daily note",
+				items: [
+					{ name: "Write totals", desc: "Numbers in the daily note's properties, for Bases and Dataview.", control: { type: "toggle", key: "totals" } },
+					{
+						name: "Written by",
+						desc: "One device writes them, counting every device's entries. Pick the one you track on most.",
+						visible: () => s().totals,
+						control: { type: "dropdown", key: "totalsWriter", options: this.writerOptions() },
+					},
+					{ name: "Key prefix", desc: "time-total, time-school and so on.", visible: () => s().totals, control: { type: "text", key: "keyPrefix", placeholder: "time-" } },
+					...KEYS.map(([k, name, desc]): SettingDefinition => ({ name, desc, visible: () => s().totals, control: { type: "toggle", key: `key.${k}` } })),
+					{ name: "Path depth", desc: "1: time-school. 2: also time-school-math.", visible: () => s().totals, control: { type: "dropdown", key: "keyDepth", options: { "1": "1", "2": "2", "3": "3", "4": "4" } } },
+					{ name: "Round to", visible: () => s().totals, control: { type: "dropdown", key: "rounding", options: { "1": "1 minute", "5": "5 minutes", "15": "15 minutes" } } },
+				],
+			},
+			{
+				type: "list",
+				heading: "Paths",
+				emptyState: "Paths show here once you track something.",
+				search: { placeholder: "Find a path", match: (def, q) => def.name.toLowerCase().includes(q.trim().toLowerCase()) },
+				items: this.pathItems(),
+			},
+		];
+	}
+
+	private writerOptions(): Record<string, string> {
+		const s = this.store.shared, p = this.plugin.prefs;
+		const out: Record<string, string> = {};
+		for (const dev of new Set<string>(["phone", p.device, s.totalsWriter, ...Object.keys(s.devices)])) out[dev] = dev === p.device ? `${dev} (this device)` : dev;
+		return out;
+	}
+
+	private pathItems(): SettingDefinition[] {
+		const all = new Map<string, string>();
+		for (const r of this.store.rows) all.set(keyOf(r.path), r.path);
+		for (const p of this.store.knownPaths()) if (!all.has(keyOf(p))) all.set(keyOf(p), p);
+		return [...all.values()]
+			.sort((a, b) => a.localeCompare(b))
+			.map((path): SettingDefinition => {
+				const row = this.store.row(path);
+				const desc = [row.archived ? "Archived" : "", row.aliases.length ? `Was: ${row.aliases.join(", ")}` : ""].filter(Boolean).join(" · ");
+				return {
+					name: path,
+					id: `path:${keyOf(path)}`,
+					desc,
+					render: (st) => {
+						st.addColorPicker((c) =>
+							c.setValue(row.colour || shownHex(path, this.store.rowMap())).onChange((v) => {
+								this.later(`colour:${path}`, 400, () => void this.store.saveRow({ ...this.store.row(path), colour: v }).then(() => this.plugin.changed()));
+							}),
+						);
+						if (row.colour)
+							st.addExtraButton((b) =>
+								b
+									.setIcon("rotate-ccw")
+									.setTooltip("Use the parent's colour")
+									.onClick(async () => {
+										await this.store.saveRow({ ...this.store.row(path), colour: "" });
+										this.plugin.changed();
+										this.update();
+									}),
+							);
+						st.addExtraButton((b) =>
+							b
+								.setIcon("pencil")
+								.setTooltip("Rename or merge")
+								.onClick(() => void this.rename(path, all)),
+						);
+						st.addExtraButton((b) =>
+							b
+								.setIcon(row.archived ? "archive-restore" : "archive")
+								.setTooltip(row.archived ? "Show in the picker again" : "Archive: hide from the picker, keep its history")
+								.onClick(async () => {
+									await this.store.saveRow({ ...this.store.row(path), archived: !row.archived });
+									this.plugin.changed();
+									this.update();
+								}),
+						);
+					},
+				};
+			});
+	}
+
+	private async rename(path: string, all: Map<string, string>) {
+		const to = await askText(this.app, { title: `Rename ${path}`, value: path, placeholder: "New/Path", ok: "Rename" });
+		const clean = to ? cleanPath(to) : "";
+		if (!clean || keyOf(clean) === keyOf(path)) return;
+		const merge = all.has(keyOf(clean));
+		if (merge) {
+			const ok = await confirm(this.app, { title: `Merge into ${clean}?`, body: `${clean} exists already. Entries of ${path} will count under ${clean}.`, ok: "Merge" });
+			if (ok !== "ok") return;
+		}
+		await this.store.rename(path, clean);
+		new Notice(merge ? `Merged into ${clean}.` : `Renamed to ${clean}.`);
+		this.plugin.changed();
+		this.update();
+	}
+
+	private async changeMode(to: StorageMode) {
+		const from = this.store.shared.storage;
+		if (to === from) return;
+		const n = await this.store.countIn(from);
+		await this.set("storage", to);
+		if (!n) return;
+		const r = await confirm(this.app, {
+			title: "Move my entries?",
+			body: [`${n === 1 ? "1 entry is" : `${n} entries are`} in ${MODES[from].toLowerCase()}. Move ${n === 1 ? "it" : "them"} to ${MODES[to].toLowerCase()}?`, "Each one is copied and checked before its old line is removed."],
+			ok: "Move",
+			extra: "Leave them",
+		});
+		if (r === null) {
+			await this.set("storage", from);
+			return;
+		}
+		if (r === "ok") {
+			const res = await this.store.moveEntries(from);
+			new Notice(res.kept ? `${res.moved} moved. ${res.kept} could not be moved and stayed where they were.` : res.moved === 1 ? "1 entry moved." : `${res.moved} entries moved.`);
+			this.plugin.changed();
+		}
+	}
+
+	private async addToTemplate() {
+		const tp = templatePath(this.store.dailyConfig());
+		const f = tp ? this.app.vault.getFileByPath(tp) : null;
+		if (!f) {
+			new Notice(tp ? `Could not find ${tp}.` : "No daily note template is set.");
+			return;
+		}
+		const add = this.store.templateSection(await this.app.vault.read(f));
+		if (!add) {
+			new Notice(`${tp} has the ${this.store.shared.dailyHeading} section already.`);
+			return;
+		}
+		const ok = await confirm(this.app, { title: "Add the Time section to your template?", body: [`These lines go at the end of ${tp}:`, ...add, "Move them where you like afterwards; entries follow the heading."], ok: "Add" });
+		if (ok !== "ok") return;
+		await this.store.addSectionToTemplate();
+		new Notice(`Added to ${tp}.`);
+	}
+
+	hide(): void {
+		const pending = [...this.timers.values()];
+		this.timers.clear();
+		for (const t of pending) {
+			window.clearTimeout(t.id);
+			t.fn();
+		}
+		super.hide();
+	}
+}

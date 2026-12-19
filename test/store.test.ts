@@ -84,6 +84,18 @@ test("another device's running entry: our start closes it without touching its l
 	assert.ok(v.get("Daily/2026-12-19.md")!.includes("- 09:30 – 10:00 **Call** ^tphone2"));
 });
 
+test("start N minutes ago: never before the last entry's end", async () => {
+	const v = vault({ "Daily/2026-12-19.md": "# Time\n%% hours phone %%\n- 09:00 – 09:50 **Read** ^a\n%% /hours phone %%\n" });
+	const c = new Clock("2026-12-19 10:00");
+	const s = makeStore(v, c);
+	await s.loadShared();
+	const r = await s.start("Phone", new Date(2026, 11, 19, 9, 30));
+	assert.equal(r.entry.start, 9 * 60 + 50);
+	const r2 = await s.start("Gym", new Date(2026, 11, 19, 9, 40));
+	assert.equal(r2.entry.start, 9 * 60 + 50, "the running entry is replaced, not overlapped");
+	assert.equal((await s.running())!.path, "Gym");
+});
+
 test("start N minutes ago: never before what is running", async () => {
 	const v = vault();
 	const c = new Clock("2026-12-19 10:00");

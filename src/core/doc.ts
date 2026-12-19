@@ -305,7 +305,8 @@ export function removeRegion(l: Lines, device: string): boolean {
 		l.remove(r.open - 1, count + 1);
 		return true;
 	}
-	if (last + 1 < l.length && l.lines[last + 1].trim() === "" && r.open > 0) count++;
+	// Text right above it: keep the blank below, so the next heading stays apart from that text.
+	if (r.open === 0 && last + 1 < l.length && l.lines[last + 1].trim() === "") count++;
 	l.remove(r.open, count);
 	return true;
 }
