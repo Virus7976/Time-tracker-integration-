@@ -1,0 +1,748 @@
+/**
+ * Storage: where entries live (daily note, month file or year file), and every change made to them.
+ * Pure apart from the Io it is given, so the whole thing runs in tests on an in-memory vault.
+ *
+ * Every write is a fresh read of the file and a line-level change inside our region (or our keys), done
+ * through Io.process, so nothing else in the note changes, ever.
+ */
+import { type DateFormatter } from "./dateFormat";
+import { dailyPath, dateOfDaily, fillTemplate, templatePath, type DailyConfig } from "./daily";
+import { buildDays, keyValues, resolveEnds, staleKeys, type Day, type DayEntry, type Now } from "./day";
+import { cleanDevice, parseDoc, putEntry, removeEntry, removeRegion, replaceEntry, type DocEntry, type Place } from "./doc";
+import { fmRange, keysOf, readFrontmatter, removeKey, setKey, yamlText } from "./frontmatter";
+import { type Entry, newId } from "./line";
+import { Aliases, cleanPath, isUnder, keyOf, type PathRow } from "./paths";
+import { DEFAULT_SHARED, SHARED_PATH, emptyRow, newSharedFile, readRows, readShared, removeRow, setRow, setShared, type Shared, type StorageMode } from "./shared";
+import { Lines } from "./text";
+import { addDays, DAY, daysBetween, minuteOf, ymd } from "./time";
+
+export interface Io {
+	/** The text of a file, or null when it does not exist. */
+	read(path: string): Promise<string | null>;
+	/** Changes an existing file from a fresh read. */
+	process(path: string, fn: (text: string) => string): Promise<void>;
+	/** Makes a file (and its folders). */
+	create(path: string, text: string): Promise<void>;
+	/** Markdown files at or under a folder ("" = the whole vault). */
+	list(folder: string): string[];
+	/** Last change time in ms, or 0. */
+	mtime(path: string): number;
+}
+
+export interface StoreEnv {
+	io: Io;
+	fmt: DateFormatter;
+	device: string;
+	/** The daily notes settings from Obsidian (before the shared overrides). */
+	daily: () => DailyConfig;
+	/** Core Templates' date and time formats. */
+	templateFormats?: () => { dateFormat?: string; timeFormat?: string };
+	clock?: () => Date;
+	rand?: () => number;
+	zone?: string;
+}
+
+export const WAITING_PATH = "Obsi/ObsiTime/Waiting.md";
+
+export interface Source {
+	path: string;
+	/** Day headings inside regions (month, year and Waiting files). */
+	dayHeadings: boolean;
+}
+
+export interface Started {
+	entry: DocEntry;
+	/** The entry this start ended, if it was ours to end. */
+	ended: DayEntry | null;
+}
+
+export interface Edit {
+	path?: string;
+	start?: number;
+	end?: number | null;
+	rating?: number | null;
+	note?: string;
+}
+
+export class TimeStore {
+	shared: Shared = { ...DEFAULT_SHARED };
+	rows: PathRow[] = [];
+	aliases = new Aliases();
+	/** Paths seen in entries this session, by key. */
+	seen = new Map<string, string>();
+	private queue: Promise<unknown> = Promise.resolve();
+
+	constructor(private env: StoreEnv) {}
+
+	get device(): string {
+		return cleanDevice(this.env.device);
+	}
+
+	now(): Date {
+		return this.env.clock ? this.env.clock() : new Date();
+	}
+
+	nowPoint(): Now {
+		const d = this.now();
+		return { date: ymd(d), minute: minuteOf(d) };
+	}
+
+	/** Runs writes one after another, never two at once. */
+	private serial<T>(fn: () => Promise<T>): Promise<T> {
+		const run = this.queue.then(fn, fn);
+		this.queue = run.catch(() => undefined);
+		return run;
+	}
+
+	// ------------------------------------------------------------ Settings file
+
+	async loadShared(): Promise<void> {
+		const text = await this.env.io.read(SHARED_PATH);
+		this.shared = text === null ? { ...DEFAULT_SHARED } : readShared(text);
+		this.rows = text === null ? [] : readRows(text);
+		this.aliases = new Aliases(this.rows);
+	}
+
+	/** Changes the settings file by line (made when missing). */
+	async editShared(fn: (l: Lines) => void): Promise<void> {
+		await this.serial(async () => {
+			const exists = (await this.env.io.read(SHARED_PATH)) !== null;
+			if (!exists) {
+				const base = { ...this.shared };
+				if (this.env.zone) base.devices = { ...base.devices, [this.device]: this.env.zone };
+				await this.env.io.create(SHARED_PATH, newSharedFile(base));
+			}
+			await this.env.io.process(SHARED_PATH, (t) => {
+				const l = new Lines(t);
+				fn(l);
+				return l.toString();
+			});
+		});
+		await this.loadShared();
+	}
+
+	async setSetting<K extends keyof Shared>(field: K, value: Shared[K]): Promise<void> {
+		await this.editShared((l) => setShared(l, field, value));
+	}
+
+	/** Records this device's time zone in the settings file once. */
+	async noteZone(): Promise<void> {
+		const z = this.env.zone;
+		if (!z || this.shared.devices[this.device] === z) return;
+		if ((await this.env.io.read(SHARED_PATH)) === null) return;
+		await this.setSetting("devices", { ...this.shared.devices, [this.device]: z });
+	}
+
+	rowMap(): Map<string, PathRow> {
+		return new Map(this.rows.map((r) => [keyOf(r.path), r]));
+	}
+
+	row(path: string): PathRow {
+		return this.rowMap().get(keyOf(path)) ?? emptyRow(path);
+	}
+
+	async saveRow(row: PathRow): Promise<void> {
+		await this.editShared((l) => setRow(l, row));
+	}
+
+	/**
+	 * Renames a path (or merges it into one that exists). The old name becomes an alias, so old entries
+	 * count under the new name; their text is not changed. Rows under the old path move with it.
+	 */
+	async rename(from: string, to: string): Promise<void> {
+		const a = cleanPath(from), b = cleanPath(to);
+		if (!a || !b || keyOf(a) === keyOf(b)) return;
+		await this.editShared((l) => {
+			const rows = readRows(l);
+			const target = rows.find((r) => keyOf(r.path) === keyOf(b)) ?? emptyRow(b);
+			const old = rows.find((r) => keyOf(r.path) === keyOf(a));
+			const next: PathRow = {
+				...target,
+				colour: target.colour || old?.colour || "",
+				keywords: [...new Set([...target.keywords, ...(old?.keywords ?? [])])],
+				aliases: [...new Set([...target.aliases, ...(old?.aliases ?? []), a].filter((x) => keyOf(x) !== keyOf(b)))],
+			};
+			if (old) removeRow(l, a);
+			setRow(l, next);
+			// Children keep their colour and keywords under the new parent.
+			for (const r of rows) {
+				if (keyOf(r.path) === keyOf(a) || !isUnder(r.path, a)) continue;
+				removeRow(l, r.path);
+				setRow(l, { ...r, path: b + r.path.slice(a.length), aliases: r.aliases });
+			}
+		});
+	}
+
+	// ------------------------------------------------------------ Where things live
+
+	dailyConfig(): DailyConfig {
+		const s = this.shared;
+		const d = this.env.daily();
+		return {
+			folder: s.dailyFolder || d.folder,
+			format: s.dailyFormat || d.format || "YYYY-MM-DD",
+			template: s.dailyTemplate || d.template,
+			source: d.source,
+		};
+	}
+
+	place(dayHeadings: boolean): Place {
+		return { heading: dayHeadings ? "" : this.shared.dailyHeading, dayHeadings, hidden: !this.shared.listEntries };
+	}
+
+	sourceFor(date: string, mode: StorageMode = this.shared.storage): Source {
+		const f = this.shared.folder.replace(/\/+$/, "");
+		if (mode === "month") return { path: `${f}/${this.env.fmt.format(date, this.shared.monthName)}.md`, dayHeadings: true };
+		if (mode === "year") return { path: `${f}/${this.env.fmt.format(date, this.shared.yearName)}.md`, dayHeadings: true };
+		return { path: dailyPath(date, this.dailyConfig(), this.env.fmt), dayHeadings: false };
+	}
+
+	dailyPathFor(date: string): string {
+		return dailyPath(date, this.dailyConfig(), this.env.fmt);
+	}
+
+	/** The date of a daily note path, or null. */
+	dateOf(path: string): string | null {
+		return dateOfDaily(path, this.dailyConfig(), this.env.fmt);
+	}
+
+	/** True when a change to this file may change what we show. */
+	isOurs(path: string): boolean {
+		if (path === SHARED_PATH || path === WAITING_PATH) return true;
+		if (this.shared.storage !== "daily-note" && path.startsWith(this.shared.folder + "/")) return true;
+		return this.dateOf(path) !== null;
+	}
+
+	// ------------------------------------------------------------ Reading
+
+	/** Entries of one date from its file and the Waiting file. */
+	async readDate(date: string): Promise<{ entries: DocEntry[]; bad: number }> {
+		const src = this.sourceFor(date);
+		const out: DocEntry[] = [];
+		let bad = 0;
+		const add = (text: string | null, dayHeadings: boolean) => {
+			if (text === null) return;
+			const p = parseDoc(text, dayHeadings ? "" : date);
+			for (const e of p.entries) if (e.date === date) out.push(e);
+			// Unreadable lines: in a daily note all count; in a shared file only the ones under this day.
+			bad += dayHeadings ? countBadFor(text, date) : p.bad.length;
+		};
+		add(await this.env.io.read(src.path), src.dayHeadings);
+		if (this.shared.storage === "daily-note") add(await this.env.io.read(WAITING_PATH), true);
+		for (const e of out) if (!this.seen.has(keyOf(e.path))) this.seen.set(keyOf(e.path), e.path);
+		return { entries: out, bad };
+	}
+
+	/** Builds days from..to (with the day before and after read too, for spill-over and open entries). */
+	async days(from: string, to: string): Promise<Day[]> {
+		const dates: string[] = [];
+		for (let i = 0; i <= daysBetween(from, to); i++) dates.push(addDays(from, i));
+		const all: DocEntry[] = [];
+		const bad = new Map<string, number>();
+		const read = [addDays(from, -1), ...dates, addDays(to, 1)];
+		const results = await Promise.all(read.map((d) => this.readDate(d)));
+		read.forEach((d, i) => {
+			all.push(...results[i].entries);
+			bad.set(d, results[i].bad);
+		});
+		return buildDays(dates, { entries: all, aliases: this.aliases, now: this.nowPoint(), bad });
+	}
+
+	async day(date: string): Promise<Day> {
+		return (await this.days(date, date))[0];
+	}
+
+	/** What is running now on any device: the newest entry with no end and nothing started after it. */
+	async running(): Promise<DayEntry | null> {
+		const today = this.nowPoint().date;
+		const dates = [addDays(today, -2), addDays(today, -1), today];
+		const all = (await Promise.all(dates.map((d) => this.readDate(d)))).flatMap((r) => r.entries);
+		const ends = resolveEnds({ entries: all, aliases: this.aliases, now: this.nowPoint() });
+		return ends.filter((e) => e.running).pop() ?? null;
+	}
+
+	/** Paths for the picker: the settings rows and every path seen, not archived. */
+	knownPaths(): string[] {
+		const out = new Map<string, string>();
+		for (const r of this.rows) if (!r.archived) out.set(keyOf(r.path), r.path);
+		const rows = this.rowMap();
+		for (const p of this.seen.values()) {
+			const shown = this.aliases.resolve(p);
+			if (!out.has(keyOf(shown)) && !rows.get(keyOf(shown))?.archived) out.set(keyOf(shown), shown);
+		}
+		return [...out.values()];
+	}
+
+	/**
+	 * Recent paths, most likely first: how often each was started near this hour over the last 14 days,
+	 * then how recently.
+	 */
+	async recents(limit = 8): Promise<string[]> {
+		const now = this.nowPoint();
+		const days = await this.days(addDays(now.date, -13), now.date);
+		const score = new Map<string, { path: string; n: number; last: number }>();
+		for (const d of days) {
+			const age = daysBetween(d.date, now.date);
+			for (const e of d.entries) {
+				const k = keyOf(e.shown);
+				if (this.rowMap().get(k)?.archived) continue;
+				const near = Math.abs(e.start - now.minute) <= 90 || Math.abs(e.start - now.minute) >= DAY - 90;
+				const s = score.get(k) ?? { path: e.shown, n: 0, last: 1e9 };
+				s.n += near ? 3 : 1;
+				s.last = Math.min(s.last, age * DAY + (DAY - e.start));
+				score.set(k, s);
+			}
+		}
+		return [...score.values()].sort((a, b) => b.n - a.n || a.last - b.last).slice(0, limit).map((s) => s.path);
+	}
+
+	// ------------------------------------------------------------ Writing
+
+	/** Makes the daily note from its template when it is missing (and the setting allows). */
+	async ensureDaily(date: string): Promise<string | null> {
+		const path = this.dailyPathFor(date);
+		if ((await this.env.io.read(path)) !== null) return path;
+		if (!this.shared.createDaily) return null;
+		const c = this.dailyConfig();
+		const tp = templatePath(c);
+		const tpl = tp ? await this.env.io.read(tp) : "";
+		const d = this.now();
+		const title = path.slice(path.lastIndexOf("/") + 1, -3);
+		const text = tpl ? fillTemplate(tpl, { date, title, time: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`, ...(this.env.templateFormats?.() ?? {}) }, this.env.fmt) : "";
+		await this.env.io.create(path, text);
+		return path;
+	}
+
+	/** Where our entries for a date are written now: the source, or the Waiting file. */
+	private async writeTarget(date: string): Promise<Source> {
+		const src = this.sourceFor(date);
+		if (this.shared.storage !== "daily-note") {
+			if ((await this.env.io.read(src.path)) === null) await this.env.io.create(src.path, this.newLogFile(date));
+			return src;
+		}
+		const p = await this.ensureDaily(date);
+		if (p) return src;
+		if ((await this.env.io.read(WAITING_PATH)) === null) await this.env.io.create(WAITING_PATH, "---\ntags: [hours-log]\n---\n");
+		return { path: WAITING_PATH, dayHeadings: true };
+	}
+
+	private newLogFile(date: string): string {
+		if (this.shared.storage === "month") return `---\ntags: [hours-log]\nmonth: ${date.slice(0, 7)}\n---\n`;
+		return `---\ntags: [hours-log]\nyear: ${date.slice(0, 4)}\n---\n`;
+	}
+
+	/** Finds an entry by id on a date: the file it is in and its line data. */
+	private async locate(date: string, id: string): Promise<{ src: Source; entry: DocEntry } | null> {
+		const srcs: Source[] = [this.sourceFor(date)];
+		if (this.shared.storage === "daily-note") srcs.push({ path: WAITING_PATH, dayHeadings: true });
+		for (const src of srcs) {
+			const text = await this.env.io.read(src.path);
+			if (text === null) continue;
+			const e = parseDoc(text, src.dayHeadings ? "" : date).entries.find((x) => x.id === id && x.date === date);
+			if (e) return { src, entry: e };
+		}
+		return null;
+	}
+
+	private async write(src: Source, date: string, device: string, e: Entry): Promise<void> {
+		await this.env.io.process(src.path, (t) => {
+			const l = new Lines(t);
+			putEntry(l, device, date, e, this.place(src.dayHeadings));
+			return l.toString();
+		});
+	}
+
+	/** Splits a Date into its day and minute. */
+	private point(at?: Date): Now {
+		const d = at ?? this.now();
+		return { date: ymd(d), minute: minuteOf(d) };
+	}
+
+	/**
+	 * Starts a path. Ends our own running entry at that moment; another device's running entry is closed by
+	 * this start without touching its lines. A start before the running entry began is moved up to it.
+	 */
+	start(path: string, at?: Date): Promise<Started> {
+		// The moment of the tap, not of the write: writes may wait for earlier ones.
+		const tap = at ?? this.now();
+		return this.serial(async () => {
+			const p = cleanPath(path);
+			if (!p) throw new Error("Empty path");
+			let when = this.point(tap);
+			const run = await this.running();
+			if (run) {
+				// Not before the running entry began (another device's: a minute after, so it is closed).
+				const runAbs = daysBetween(when.date, run.date) * DAY + run.start;
+				const floor = run.device === this.device ? runAbs : runAbs + 1;
+				if (when.minute < floor) when = { date: addDays(run.date, Math.floor((run.start + floor - runAbs) / DAY)), minute: (run.start + floor - runAbs) % DAY };
+			}
+			let ended: DayEntry | null = null;
+			if (run && run.device === this.device) ended = await this.finish(run, when);
+			const entry: Entry = { id: newId(this.env.rand), start: when.minute, end: null, path: p, rating: null, note: "", hasId: true };
+			const src = await this.writeTarget(when.date);
+			await this.write(src, when.date, this.device, entry);
+			if (!this.seen.has(keyOf(p))) this.seen.set(keyOf(p), p);
+			await this.totalsFor([when.date, ...(ended && ended.date !== when.date ? [ended.date] : [])]);
+			return { entry: { ...entry, device: this.device, date: when.date, line: -1 }, ended };
+		});
+	}
+
+	/** Writes the end on a running entry. A run shorter than a minute is removed (a mis-tap). */
+	private async finish(run: DayEntry, when: Now): Promise<DayEntry | null> {
+		const end = daysBetween(run.date, when.date) * DAY + when.minute;
+		const loc = await this.locate(run.date, run.id);
+		if (!loc) return null;
+		if (end <= run.start) {
+			await this.env.io.process(loc.src.path, (t) => {
+				const l = new Lines(t);
+				removeEntry(l, run.id, run.device);
+				return l.toString();
+			});
+			return null;
+		}
+		const next: Entry = { ...loc.entry, end };
+		await this.env.io.process(loc.src.path, (t) => {
+			const l = new Lines(t);
+			replaceEntry(l, { ...next, device: loc.entry.device }, loc.src.dayHeadings, run.date);
+			return l.toString();
+		});
+		return { ...run, end, until: end, running: false, min: end - run.start };
+	}
+
+	/** Stops what is running (on any device). Returns the ended entry, or null. */
+	stop(at?: Date): Promise<DayEntry | null> {
+		const tap = at ?? this.now();
+		return this.serial(async () => {
+			const run = await this.running();
+			if (!run) return null;
+			const ended = await this.finish(run, this.point(tap));
+			await this.totalsFor([run.date]);
+			return ended;
+		});
+	}
+
+	/** Changes an entry (any device's: an edit the person asked for). */
+	edit(date: string, id: string, change: Edit): Promise<void> {
+		return this.serial(async () => {
+			const loc = await this.locate(date, id);
+			if (!loc) throw new Error("Entry not found");
+			const e = loc.entry;
+			const next: Entry = {
+				id: e.id,
+				start: change.start ?? e.start,
+				end: change.end !== undefined ? change.end : e.end,
+				path: change.path !== undefined ? cleanPath(change.path) || e.path : e.path,
+				rating: change.rating !== undefined ? change.rating : e.rating,
+				note: change.note ?? e.note,
+				hasId: true,
+			};
+			if (next.end !== null && next.end < next.start) next.end += DAY;
+			await this.env.io.process(loc.src.path, (t) => {
+				const l = new Lines(t);
+				if (next.start === e.start) replaceEntry(l, { ...next, device: e.device }, loc.src.dayHeadings, date);
+				else {
+					// A new start time: take the line out and put it back in time order.
+					removeEntry(l, e.id, e.device);
+					putEntry(l, e.device, date, next, this.place(loc.src.dayHeadings));
+				}
+				return l.toString();
+			});
+			await this.totalsFor([date]);
+		});
+	}
+
+	remove(date: string, id: string): Promise<void> {
+		return this.serial(async () => {
+			const loc = await this.locate(date, id);
+			if (!loc) return;
+			await this.env.io.process(loc.src.path, (t) => {
+				const l = new Lines(t);
+				removeEntry(l, id, loc.entry.device);
+				return l.toString();
+			});
+			await this.totalsFor([date]);
+		});
+	}
+
+	/** Adds a finished entry (filling a gap). */
+	add(date: string, e: Omit<Entry, "id" | "hasId">): Promise<DocEntry> {
+		return this.serial(async () => {
+			const entry: Entry = { ...e, path: cleanPath(e.path), id: newId(this.env.rand), hasId: true };
+			const src = await this.writeTarget(date);
+			await this.write(src, date, this.device, entry);
+			await this.totalsFor([date]);
+			return { ...entry, device: this.device, date, line: -1 };
+		});
+	}
+
+	// ------------------------------------------------------------ Totals in front matter
+
+	/** True when this device writes the front matter totals. */
+	isTotalsWriter(): boolean {
+		return this.shared.totals && cleanDevice(this.shared.totalsWriter) === this.device;
+	}
+
+	/** Writes totals for these dates now (when this device is the totals writer). */
+	updateTotals(dates: string[]): Promise<void> {
+		return this.serial(() => this.totalsFor(dates));
+	}
+
+	private async totalsFor(dates: string[]): Promise<void> {
+		if (!this.isTotalsWriter()) return;
+		for (const d of [...new Set(dates)]) await this.writeTotals(d);
+	}
+
+	/** Writes the day's totals into its daily note's front matter, by line. Only when values change. */
+	async writeTotals(date: string): Promise<boolean> {
+		const path = this.dailyPathFor(date);
+		const text = await this.env.io.read(path);
+		if (text === null) return false;
+		const day = await this.day(date);
+		const o = { prefix: this.shared.keyPrefix, keys: this.shared.keys, depth: this.shared.keyDepth, rounding: this.shared.rounding };
+		const values = keyValues(day, o);
+		const known = [...this.rows.map((r) => r.path), ...this.rows.flatMap((r) => r.aliases), ...this.seen.values(), ...day.entries.map((e) => e.path)];
+		let changed = false;
+		const apply = (t: string) => {
+			const l = new Lines(t);
+			for (const [k, v] of values) {
+				if (v === null) changed = removeKey(l, k) || changed;
+				else changed = setKey(l, k, yamlText(v)) || changed;
+			}
+			for (const k of staleKeys(keysOf(l), values, known, o)) {
+				const cur = readFrontmatter(l)[k];
+				if (typeof cur === "string" && /^-?\d+(\.\d+)?$/.test(cur.trim())) changed = removeKey(l, k) || changed;
+			}
+			return l.toString();
+		};
+		// Try first, so a note whose keys are already right is not written at all.
+		const next = apply(text);
+		if (!changed || next === text) return false;
+		await this.env.io.process(path, apply);
+		return true;
+	}
+
+	// ------------------------------------------------------------ Waiting, moving, merging
+
+	/** Moves this device's waiting entries into daily notes that exist now. Returns how many moved. */
+	flushWaiting(): Promise<number> {
+		return this.serial(async () => {
+			if (this.shared.storage !== "daily-note") return 0;
+			const text = await this.env.io.read(WAITING_PATH);
+			if (text === null) return 0;
+			const mine = parseDoc(text).entries.filter((e) => e.device === this.device);
+			let moved = 0;
+			for (const date of [...new Set(mine.map((e) => e.date))]) {
+				const path = this.dailyPathFor(date);
+				if ((await this.env.io.read(path)) === null) continue;
+				const list = mine.filter((e) => e.date === date);
+				await this.env.io.process(path, (t) => {
+					const l = new Lines(t);
+					for (const e of list) putEntry(l, this.device, date, e, this.place(false));
+					return l.toString();
+				});
+				const check = parseDoc((await this.env.io.read(path)) ?? "", date).entries;
+				const ok = list.filter((e) => check.some((c) => c.id === e.id && c.device === this.device));
+				await this.env.io.process(WAITING_PATH, (t) => {
+					const l = new Lines(t);
+					for (const e of ok) removeEntry(l, e.id, this.device);
+					return l.toString();
+				});
+				moved += ok.length;
+				await this.totalsFor([date]);
+			}
+			return moved;
+		});
+	}
+
+	/** Every entry stored under a mode, with the file it is in. */
+	async allEntries(mode: StorageMode): Promise<{ path: string; dayHeadings: boolean; entries: DocEntry[] }[]> {
+		const out: { path: string; dayHeadings: boolean; entries: DocEntry[] }[] = [];
+		if (mode === "daily-note") {
+			const c = this.dailyConfig();
+			for (const path of this.env.io.list(c.folder)) {
+				const date = dateOfDaily(path, c, this.env.fmt);
+				if (!date) continue;
+				const text = await this.env.io.read(path);
+				if (text === null) continue;
+				const p = parseDoc(text, date);
+				if (p.entries.length) out.push({ path, dayHeadings: false, entries: p.entries });
+			}
+			return out;
+		}
+		const name = mode === "month" ? this.shared.monthName : this.shared.yearName;
+		const pre = this.shared.folder.replace(/\/+$/, "") + "/";
+		for (const path of this.env.io.list(this.shared.folder)) {
+			if (!path.startsWith(pre) || path.slice(pre.length).includes("/")) continue;
+			const base = path.slice(pre.length, -3);
+			if (!this.env.fmt.parse(base, name) && !this.env.fmt.parse(base + (mode === "year" ? "-01-01" : "-01"), name + (mode === "year" ? "-MM-DD" : "-DD"))) continue;
+			const text = await this.env.io.read(path);
+			if (text === null) continue;
+			const p = parseDoc(text);
+			if (p.entries.length) out.push({ path, dayHeadings: true, entries: p.entries });
+		}
+		return out;
+	}
+
+	/** How many entries a move from one mode would carry. */
+	async countIn(mode: StorageMode): Promise<number> {
+		return (await this.allEntries(mode)).reduce((n, f) => n + f.entries.length, 0);
+	}
+
+	/**
+	 * Moves every entry (every device's) from one mode to the current one: copies, checks that each is
+	 * there, then removes the old lines. Old lines that did not copy stay where they were.
+	 */
+	moveEntries(from: StorageMode): Promise<{ moved: number; kept: number }> {
+		return this.serial(async () => {
+			const to = this.shared.storage;
+			if (from === to) return { moved: 0, kept: 0 };
+			const files = await this.allEntries(from);
+			const byTarget = new Map<string, { src: Source; list: DocEntry[] }>();
+			for (const f of files)
+				for (const e of f.entries) {
+					const src = await this.writeTarget(e.date);
+					const k = src.path;
+					if (!byTarget.has(k)) byTarget.set(k, { src, list: [] });
+					byTarget.get(k)!.list.push(e);
+				}
+			for (const { src, list } of byTarget.values()) {
+				await this.env.io.process(src.path, (t) => {
+					const l = new Lines(t);
+					for (const e of list) {
+						const have = parseDoc(l, src.dayHeadings ? "" : e.date).entries.some((x) => x.id === e.id && x.device === e.device && x.date === e.date);
+						if (!have) putEntry(l, e.device, e.date, e, this.place(src.dayHeadings));
+					}
+					return l.toString();
+				});
+			}
+			// Check, then remove what made it across.
+			const there = new Set<string>();
+			for (const { src, list } of byTarget.values()) {
+				const text = (await this.env.io.read(src.path)) ?? "";
+				for (const e of list) {
+					const date = src.dayHeadings ? "" : e.date;
+					if (parseDoc(text, date).entries.some((x) => x.id === e.id && x.device === e.device && x.date === e.date)) there.add(`${e.device}|${e.date}|${e.id}`);
+				}
+			}
+			let moved = 0, kept = 0;
+			for (const f of files) {
+				await this.env.io.process(f.path, (t) => {
+					const l = new Lines(t);
+					for (const e of f.entries) {
+						if (there.has(`${e.device}|${e.date}|${e.id}`)) {
+							removeEntry(l, e.id, e.device);
+							moved++;
+						} else kept++;
+					}
+					// Regions left empty go too.
+					const p = parseDoc(l, "x");
+					for (const r of p.regions) if (!p.entries.some((e) => e.device === r.device) && !p.bad.some((b) => b.device === r.device)) removeRegion(l, r.device);
+					return l.toString();
+				});
+			}
+			return { moved, kept };
+		});
+	}
+
+	/** Syncthing conflict copies of our files: "2026-12-19.sync-conflict-20261219-101010-ABCDEFG.md". */
+	conflictCopies(): { copy: string; original: string }[] {
+		const out: { copy: string; original: string }[] = [];
+		const folders = [this.dailyConfig().folder, this.shared.folder];
+		const seen = new Set<string>();
+		for (const folder of folders)
+			for (const p of this.env.io.list(folder)) {
+				const m = /^(.*)\.sync-conflict-[\w-]+\.md$/.exec(p);
+				if (!m || seen.has(p)) continue;
+				seen.add(p);
+				const original = m[1] + ".md";
+				if (this.isOurs(original) || original === WAITING_PATH) out.push({ copy: p, original });
+			}
+		return out;
+	}
+
+	/**
+	 * Takes the entries of a conflict copy into the original: a union by entry id per device; for an entry in
+	 * both that differs, the newer file's line wins. Returns how many lines it added or changed.
+	 */
+	mergeCopy(copy: string, original: string): Promise<number> {
+		return this.serial(async () => {
+			const a = await this.env.io.read(original);
+			const b = await this.env.io.read(copy);
+			if (a === null || b === null) return 0;
+			const date = this.dateOf(original);
+			const dayHeadings = date === null;
+			const theirs = parseDoc(b, date ?? "").entries;
+			const copyNewer = this.env.io.mtime(copy) > this.env.io.mtime(original);
+			let n = 0;
+			await this.env.io.process(original, (t) => {
+				const l = new Lines(t);
+				const mine = parseDoc(l, date ?? "").entries;
+				for (const e of theirs) {
+					const m = mine.find((x) => x.id === e.id && x.device === e.device && x.date === e.date);
+					if (!m) {
+						putEntry(l, e.device, e.date, e, this.place(dayHeadings));
+						n++;
+					} else if (copyNewer && (m.start !== e.start || m.end !== e.end || m.path !== e.path || m.rating !== e.rating || m.note !== e.note)) {
+						replaceEntry(l, e, dayHeadings, e.date);
+						n++;
+					}
+				}
+				return l.toString();
+			});
+			if (date) await this.totalsFor([date]);
+			return n;
+		});
+	}
+
+	/** Adds or removes a date in the shared days off. */
+	async setDayOff(date: string, off: boolean): Promise<void> {
+		const set = new Set(this.shared.daysOff);
+		if (off) set.add(date);
+		else set.delete(date);
+		await this.setSetting("daysOff", [...set].sort());
+	}
+
+	/** The Time section lines to add to a daily template, or null when it has them already. */
+	templateSection(text: string): string[] | null {
+		const h = this.shared.dailyHeading.trim().toLowerCase();
+		const has = new Lines(text).lines.some((x) => /^#{1,6}\s/.test(x) && x.replace(/^#+\s+/, "").trim().toLowerCase() === h);
+		return has ? null : [`# ${this.shared.dailyHeading}`, "```hours", "```"];
+	}
+
+	/** Adds the Time section at the end of the daily template. */
+	async addSectionToTemplate(): Promise<string | null> {
+		const tp = templatePath(this.dailyConfig());
+		if (!tp) return null;
+		const text = await this.env.io.read(tp);
+		if (text === null) return null;
+		const add = this.templateSection(text);
+		if (!add) return tp;
+		await this.env.io.process(tp, (t) => {
+			const l = new Lines(t);
+			let n = l.length;
+			while (n > 0 && l.lines[n - 1].trim() === "") n--;
+			l.insert(n, ...(n > 0 && !(fmRange(l)?.[1] === n - 1) ? [""] : []), ...add);
+			return l.toString();
+		});
+		return tp;
+	}
+}
+
+/** Unreadable lines under one day heading of a month or year file. */
+function countBadFor(text: string, date: string): number {
+	const l = new Lines(text);
+	const p = parseDoc(l);
+	let n = 0;
+	for (const b of p.bad) {
+		// The day heading above the bad line.
+		for (let i = b.line - 1; i >= 0; i--) {
+			const m = /^#{1,6}\s+(\d{4}-\d{2}-\d{2})\s*$/.exec(l.lines[i]);
+			if (m) {
+				if (m[1] === date) n++;
+				break;
+			}
+			if (/^\s*%%\s*hours\s/.test(l.lines[i])) break;
+		}
+	}
+	return n;
+}

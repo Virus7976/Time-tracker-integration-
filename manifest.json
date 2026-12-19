@@ -1,0 +1,10 @@
+{
+	"id": "hours",
+	"name": "Hours",
+	"version": "0.1.0",
+	"minAppVersion": "1.8.7",
+	"description": "Track your day in your daily notes. Rate how each part went, add a line about it, and read it back like a diary.",
+	"author": "Virus7976",
+	"authorUrl": "https://github.com/Virus7976",
+	"isDesktopOnly": false
+}
