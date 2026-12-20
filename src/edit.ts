@@ -1,10 +1,12 @@
-/** Edit one entry: path, times, rating and note; or delete it. Also used to fill a gap. */
+/** Edit one entry: path, times, rating, tags and note; or delete it. Also used to fill a gap. */
 import { Modal, Setting, type App } from "obsidian";
 import type { DayEntry } from "./core/day";
 import { cleanPath } from "./core/paths";
+import { joinNote, tagsOf, withoutTags } from "./core/tags";
 import { DAY, duration, hhmm, parseHhmm } from "./core/time";
 import { PathPicker } from "./picker";
 import { choiceFor, ratingChoices } from "./render";
+import { tagChips } from "./tags";
 import type HoursPlugin from "./main";
 
 export interface Draft {
@@ -83,8 +85,25 @@ export class EntryModal extends Modal {
 			}
 		}
 
+		// Words and tags are edited apart and joined again on save: "words #tag #tag".
+		let words = withoutTags(this.d.note);
+		let tags = tagsOf(this.d.note);
+		const join = () => (this.d.note = joinNote(words, tags));
+		const tagSetting = new Setting(contentEl).setName("Tags");
+		tagSetting.controlEl.addClass("hours-edit-tags");
+		tagChips(tagSetting.controlEl, this.plugin, {
+			note: () => tags.map((t) => "#" + t).join(" "),
+			save: (n) => {
+				tags = tagsOf(n);
+				join();
+			},
+		});
+
 		new Setting(contentEl).setName("Note").addTextArea((t) => {
-			t.setPlaceholder("What did you do?").setValue(this.d.note).onChange((v) => (this.d.note = v));
+			t.setPlaceholder("What did you do?").setValue(words).onChange((v) => {
+				words = v;
+				join();
+			});
 			t.inputEl.rows = 2;
 			t.inputEl.addClass("hours-edit-note");
 		});

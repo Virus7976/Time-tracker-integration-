@@ -3,6 +3,7 @@ import type { DailyConfig } from "./core/daily";
 import type { DayEntry } from "./core/day";
 import { cleanDevice } from "./core/doc";
 import { askAfter, SHARED_PATH } from "./core/shared";
+import { addTag, tagsOf } from "./core/tags";
 import { TimeStore, WAITING_PATH } from "./core/store";
 import { clock, ymd } from "./core/time";
 import { HoursApi } from "./api";
@@ -13,6 +14,7 @@ import { Reflection } from "./reflect";
 import { REVIEW_VIEW, ReviewView } from "./review";
 import { paintPath } from "./render";
 import { HoursSettingTab } from "./settingsTab";
+import { TagPicker } from "./tags";
 import { TODAY_VIEW, TodayView } from "./today";
 import { askText, confirm } from "./ui";
 
@@ -43,6 +45,8 @@ export default class HoursPlugin extends Plugin {
 	store!: TimeStore;
 	api!: HoursApi;
 	reflection!: Reflection;
+	/** A stopped entry Today is asking "How was it?" about, in the side panel. */
+	reflecting: DayEntry | null = null;
 	/** What runs now (any device), as of the last refresh. */
 	running: DayEntry | null = null;
 	/** Fires "change" after any change to entries or settings, "tick" each second and "minute" each minute while running. */
@@ -245,6 +249,7 @@ export default class HoursPlugin extends Plugin {
 	}
 
 	async startPath(path: string, ago = 0) {
+		this.reflecting = null;
 		const at = ago > 0 ? new Date(Date.now() - ago * 60000) : new Date();
 		try {
 			const r = await this.store.start(path, at);
@@ -269,7 +274,32 @@ export default class HoursPlugin extends Plugin {
 
 	/** Shows the rating box when the settings ask for it for an entry this long. */
 	maybeReflect(e: DayEntry) {
-		if (e.min >= askAfter(this.store.shared.ask)) this.reflection.show(e);
+		if (e.min < askAfter(this.store.shared.ask)) return;
+		// With Today in view, it asks there, where Stop was; the floating box is for when it is out of sight.
+		const view = this.todayShown();
+		if (view) {
+			this.reflection.close();
+			view.focusAsk = view.containerEl.contains(activeDocument.activeElement);
+			this.reflecting = e;
+		} else this.reflection.show(e);
+	}
+
+	/** Done with "How was it?" in Today. */
+	endReflect() {
+		this.reflecting = null;
+		this.changed();
+	}
+
+	/** The Today panel when it can be seen now: its side bar open and its tab the one showing. */
+	todayShown(): TodayView | null {
+		const ws = this.app.workspace;
+		for (const leaf of ws.getLeavesOfType(TODAY_VIEW)) {
+			const root = leaf.getRoot();
+			if ((root === ws.rightSplit && ws.rightSplit.collapsed) || (root === ws.leftSplit && ws.leftSplit.collapsed)) continue;
+			if (!(leaf.view instanceof TodayView) || !leaf.view.containerEl.isShown()) continue;
+			return leaf.view;
+		}
+		return null;
 	}
 
 	async rate(e: DayEntry, rating: number | null) {
@@ -291,6 +321,15 @@ export default class HoursPlugin extends Plugin {
 		const note = await askText(this.app, { title: r.shown, value: r.note, placeholder: "What are you doing?", ok: "Save" });
 		if (note === null) return;
 		await this.setNote(r, note.trim());
+	}
+
+	async tagRunning() {
+		const r = this.running ?? (await this.store.running());
+		if (!r) {
+			new Notice("Nothing is running.");
+			return;
+		}
+		new TagPicker(this.app, this, tagsOf(r.note), (tag) => void this.setNote(r, addTag(r.note, tag))).open();
 	}
 
 	async toggleDayOff() {
@@ -362,6 +401,7 @@ export default class HoursPlugin extends Plugin {
 		this.addCommand({ id: "switch", name: "Switch…", callback: () => this.pick() });
 		this.addCommand({ id: "stop", name: "Stop", callback: () => void this.stopNow() });
 		this.addCommand({ id: "note", name: "Add a note to the running entry", callback: () => void this.noteRunning() });
+		this.addCommand({ id: "tag", name: "Tag the running entry", callback: () => void this.tagRunning() });
 		this.addCommand({ id: "open-today", name: "Open today", callback: () => void this.openToday() });
 		this.addCommand({ id: "open-review", name: "Open review", callback: () => void this.openReview() });
 		this.addCommand({

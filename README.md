@@ -111,7 +111,7 @@ Each device writes only between its own markers, so two devices never edit the s
 - Start and end in 24-hour time. No end: it is running, or it ends where the next entry starts.
 - `+1` after the end: it ends the next day (`23:00 – 06:40+1`).
 - `★1` to `★5` is the rating. Bad is 1, OK is 3, Good is 5.
-- The note is plain Markdown: tags and links work.
+- The note is plain Markdown: tags and links work. Tags you add in Hours (**+ Tag**, or **Tags…** on a row) are written here as `#tags`, so Obsidian's tag pane and search find them.
 - `^id` keeps the line findable when it changes.
 
 You can write or edit these lines by hand.

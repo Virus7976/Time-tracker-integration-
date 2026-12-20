@@ -1,22 +1,27 @@
 /**
- * After a stop: "School/Math · 58m · How was it?" with Bad · OK · Good and a note line. It never takes the
+ * After a stop: "School/Math · 58m · How was it?" with Bad · OK · Good, tags and a note line. It never takes the
  * keyboard from what you are writing, and it goes away by itself when ignored. Skipping costs nothing.
  */
 import { Platform, setIcon } from "obsidian";
 import type { DayEntry } from "./core/day";
+import { joinNote, tagsOf, withoutTags } from "./core/tags";
 import { duration } from "./core/time";
 import { choiceFor, dot, ratingChoices } from "./render";
+import { tagChips } from "./tags";
 import type HoursPlugin from "./main";
 
 export class Reflection {
 	private el: HTMLElement | null = null;
 	private timer = 0;
 	private hovered = false;
+	/** The tag picker is open over the box. */
+	private picking = false;
 
 	constructor(private plugin: HoursPlugin) {}
 
 	close(): void {
 		window.clearTimeout(this.timer);
+		this.picking = false;
 		this.el?.remove();
 		this.el = null;
 	}
@@ -26,7 +31,7 @@ export class Reflection {
 		const secs = this.plugin.prefs.reflectSeconds;
 		this.timer = window.setTimeout(() => {
 			const typing = this.el?.contains(this.el.doc.activeElement) && (this.el.querySelector("input")?.value ?? "") !== "";
-			if (this.hovered || typing) this.arm();
+			if (this.hovered || typing || this.picking) this.arm();
 			else this.close();
 		}, secs * 1000);
 	}
@@ -76,13 +81,27 @@ export class Reflection {
 				});
 			}
 		}
+		// Tags as chips, the note's words in the box; saved together as "words #tag".
+		tagChips(box, this.plugin, {
+			note: () => e.note,
+			save: async (note) => {
+				e = { ...e, note };
+				await this.plugin.setNote(e, note);
+				this.arm();
+			},
+			picking: (open) => {
+				this.picking = open;
+				if (!open) this.arm();
+			},
+		});
 		const input = box.createEl("input", { cls: "hours-reflect-note", attr: { type: "text", placeholder: "What did you do? (optional)", "aria-label": "Note" } });
-		input.value = e.note;
+		input.value = withoutTags(e.note);
+		const words = () => joinNote(input.value, tagsOf(e.note));
 		input.addEventListener("input", () => this.arm());
 		input.addEventListener("keydown", (ev) => {
 			if (ev.key === "Enter" && !ev.isComposing) {
 				ev.preventDefault();
-				const note = input.value.trim();
+				const note = words();
 				if (note !== e.note) {
 					e = { ...e, note };
 					void this.plugin.setNote(e, note);
@@ -92,8 +111,8 @@ export class Reflection {
 		});
 		// A note typed but not sent is kept when the box closes by itself or by clicking away.
 		input.addEventListener("blur", () => {
-			const note = input.value.trim();
-			if (note && note !== e.note) {
+			const note = words();
+			if (input.value.trim() && note !== e.note) {
 				e = { ...e, note };
 				void this.plugin.setNote(e, note);
 			}

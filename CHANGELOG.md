@@ -1,5 +1,39 @@
 # What's new
 
+## 0.1.4
+
+**Today looks like the rest of Obsidian.**
+
+- The side panel is built from Obsidian's own parts: rows like Outline and Backlinks, sections that fold like Backlinks, the theme's own buttons and colours. It follows any theme, light or dark.
+- What runs now sits on the panel, not in a box: path and time on one line, then its tags, its note, Stop and Switch.
+- Click what runs to edit it, while it runs.
+
+**Tags.**
+
+- **+ Tag** under what runs adds a tag. Pick one you used lately or any tag in your vault, or type a new one.
+- Tags show as pills, like in Properties. Click one to search your vault for it; × removes it.
+- Tags are written into the entry's line as `#tags`, after the note, so Obsidian's tag pane and search see them.
+- Add tags in the edit box, in the box that asks how it went after Stop, and with the new **Tag the running entry** command (also a button at the top of Today).
+- Tags in Today, Review and the hours block can be clicked to search for them.
+
+**"How was it?" asks in Today.**
+
+- Stop in Today, and "How was it?" shows right there, where Stop was: Bad · OK · Good, tags, a note, Done and Skip. No box pops up in the corner.
+- The keyboard goes to it: arrow keys move between Bad, OK and Good, Enter picks, Enter in the note saves, Esc skips.
+- With Today out of sight (side bar closed, or Stop from a command or the status bar), the small box in the corner asks as before.
+
+**Every part works from the keyboard.**
+
+- Up and down move between rows, left folds a section, right opens it, Enter opens a row, as in the File explorer.
+- The Menu key or Shift+F10 opens a row's menu.
+- Sidebar Jump reaches everything in Today: what runs, its tags, the note box, Stop and Switch, "How was it?", recents and every entry. `m` opens an entry's menu.
+- A tag pill is one stop: Enter searches for it, Delete removes it.
+- The keyboard stays where it was when Today updates.
+
+**A menu on every entry.**
+
+- Right-click an entry, press and hold on a phone, or press the Menu key: Edit, Bad, OK, Good, Tags, Copy line, Delete.
+
 ## 0.1.3
 
 **Today stays in reach in the side bar.**

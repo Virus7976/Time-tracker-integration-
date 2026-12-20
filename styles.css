@@ -133,21 +133,15 @@
 /* ---------------------------------------------------------------- Entries */
 
 .hours-entries { display: flex; flex-direction: column; }
-.hours-entry,
-.hours-gap {
-	padding: var(--size-4-1) var(--size-4-2);
-	border-radius: var(--radius-s);
+/* Rows are Obsidian tree items (hover, focus and theme come from there). Our part: the columns. */
+.hours-entry-self,
+.hours-gap-self {
+	position: relative;
+	align-items: center;
 	min-height: var(--hours-tap);
-	display: flex;
-	flex-direction: column;
-	justify-content: center;
+	padding-inline-start: var(--size-4-2);
 }
-.hours-entry:hover,
-.hours-gap:hover,
-.hours-entry:focus-visible,
-.hours-gap:focus-visible {
-	background: var(--background-modifier-hover);
-}
+.hours-entry-inner { flex: 1; min-width: 0; }
 .hours-entry-line {
 	display: flex;
 	align-items: center;
@@ -169,38 +163,33 @@
 	font-variant-numeric: tabular-nums;
 	font-size: var(--font-ui-smaller);
 }
-.hours-entry-min {
-	flex: none;
-	margin-inline-start: var(--size-4-2);
-	color: var(--text-faint);
-	font-size: var(--font-ui-smaller);
-	font-variant-numeric: tabular-nums;
-}
+.hours-entry-min { flex: none; margin-inline-start: var(--size-4-1); font-variant-numeric: tabular-nums; }
 .hours-entry.is-running .hours-entry-min { color: var(--text-accent); }
 .hours-entry-note {
 	padding-inline-start: 7.2em;
 	color: var(--text-muted);
-	font-size: var(--font-ui-small);
+	font-size: var(--font-ui-smaller);
 	overflow-wrap: anywhere;
 }
 .hours-entry-note p { margin: 0; }
-.hours-entry-line { position: relative; }
+.hours-entry-note a.tag { white-space: nowrap; }
+.hours-entry-inner { display: flex; flex-direction: column; justify-content: center; min-height: calc(var(--hours-tap) - 2 * var(--size-4-1)); }
 /* One-tap rating for unrated entries: over the minutes, on hover (always on phones). */
 .hours-entry-rate {
 	position: absolute;
-	inset-inline-end: 0;
+	inset-inline-end: var(--size-4-1);
 	top: 50%;
 	transform: translateY(-50%);
 	display: flex;
 	gap: 0;
 	border-radius: var(--radius-s);
-	background: var(--background-primary);
+	background: var(--background-secondary);
 	opacity: 0;
 	pointer-events: none;
 	transition: opacity 0.12s ease;
 }
-.hours-entry:hover .hours-entry-rate,
-.hours-entry:focus-within .hours-entry-rate {
+.hours-entry-self:hover .hours-entry-rate,
+.hours-entry-self:focus-within .hours-entry-rate {
 	opacity: 1;
 	pointer-events: auto;
 }
@@ -230,20 +219,15 @@
 	font-size: var(--font-ui-smaller);
 }
 
-.hours-gap {
-	flex-direction: row;
-	align-items: center;
-	justify-content: flex-start;
-	color: var(--text-faint);
-	font-size: var(--font-ui-smaller);
-}
+.hours-gap-self { color: var(--text-faint); }
+.hours-gap-self .hours-entry-line { font-size: var(--font-ui-smaller); }
 .hours-gap-text { flex: 1; }
 .hours-gap-fill {
 	color: var(--text-accent);
 	opacity: 0;
 }
-.hours-gap:hover .hours-gap-fill,
-.hours-gap:focus-visible .hours-gap-fill,
+.hours-gap-self:hover .hours-gap-fill,
+.hours-gap-self:focus-visible .hours-gap-fill,
 .is-mobile .hours-gap-fill { opacity: 1; }
 
 .hours-day { margin-bottom: var(--size-4-4); }
@@ -318,29 +302,37 @@
 .is-phone .workspace-drawer .hours-today-body {
 	padding-bottom: calc(var(--touch-size-m, 44px) + var(--size-4-8));
 }
+/* What runs now: plain text on the pane, no box of its own. */
 .hours-now {
-	padding: var(--size-4-3);
-	border-radius: var(--radius-m);
-	background: var(--background-secondary);
 	display: flex;
 	flex-direction: column;
 	gap: var(--size-4-2);
+	padding: var(--size-4-1) var(--size-4-2) var(--size-4-3);
 }
 .hours-now-top {
 	display: flex;
 	align-items: center;
 	min-width: 0;
+	min-height: var(--hours-tap);
+	margin: 0 calc(-1 * var(--size-4-2));
+	padding: 0 var(--size-4-2);
+	border-radius: var(--radius-s);
+	font-size: var(--font-ui-medium);
 	font-weight: var(--font-semibold);
+	color: var(--text-normal);
 }
+.hours-now-top:hover { background: var(--background-modifier-hover); }
 .hours-now-path {
+	flex: 1;
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 .hours-now-time {
-	font-size: var(--font-ui-large);
+	flex: none;
+	margin-inline-start: var(--size-4-2);
 	font-variant-numeric: tabular-nums;
-	letter-spacing: 0.01em;
 }
 .hours-now-meta,
 .hours-now-idle {
@@ -349,17 +341,27 @@
 }
 .hours-now-actions { display: flex; gap: var(--size-4-2); }
 .hours-now-actions button { flex: 1; }
-.hours-now > button { align-self: flex-start; }
 .hours-now-note { width: 100%; }
-.hours-section-title {
-	font-size: var(--font-ui-smaller);
-	color: var(--text-muted);
-	font-weight: var(--font-semibold);
-	padding: var(--size-4-4) var(--size-4-2) var(--size-4-1);
+/* The note box sits in a tree row only so the keyboard stops on it; the row itself draws nothing. */
+.hours-now .hours-now-note-row { padding: 0; min-height: 0; background: none; }
+.hours-now .hours-now-note-row:hover { background: none; }
+.hours-ask-face { gap: var(--size-2-2); }
+.hours-ask-icon { display: inline-flex; }
+.hours-ask-icon .svg-icon { width: 15px; height: 15px; }
+/* A keyboard ring on rows, in the theme's focus colour. */
+.hours-today .tree-item-self:focus-visible,
+.hours-review .tree-item-self:focus-visible,
+.hours-block .tree-item-self:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+	outline: none;
 }
+.hours-section-title .tree-item-inner { font-size: var(--font-ui-small); }
+.hours-today .hours-section { margin-top: var(--size-4-2); }
+.hours-today .hours-section .tree-item-children { padding-inline-start: 0; margin-inline-start: 0; border-inline-start: none; }
 .hours-recent {
 	min-height: var(--hours-tap);
 	align-items: center;
+	padding-inline-start: var(--size-4-2);
 }
 .hours-recent .tree-item-inner {
 	display: flex;
@@ -372,6 +374,30 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+.hours-today .hours-bar-wrap { margin-inline: var(--size-4-2); }
+
+/* Tags: the tag pills of the Properties panel, with "+ Tag" at the end. */
+.hours-tags.multi-select-container {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--size-4-1);
+	padding: 0;
+	border: none;
+	background: none;
+	box-shadow: none;
+	min-height: 0;
+}
+.hours-tags .multi-select-pill-content { cursor: var(--cursor); }
+.hours-tag-add {
+	gap: var(--size-2-1);
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	padding: var(--size-2-1) var(--size-2-3);
+}
+.hours-tag-add .svg-icon { width: 12px; height: 12px; }
+.hours-tags > .hours-tag-add:first-child { margin-inline-start: calc(-1 * var(--size-2-3)); }
+.hours-edit-tags .hours-tags { justify-content: flex-end; }
 
 /* ---------------------------------------------------------------- Status bar */
 
