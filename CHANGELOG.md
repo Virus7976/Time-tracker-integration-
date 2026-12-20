@@ -1,5 +1,14 @@
 # What's new
 
+## 0.1.5
+
+**Your phone has it when you open it.**
+
+- With Obsidian Git on, starting, stopping or switching a timer pushes your vault about 5 seconds later. A switch makes one push, not two.
+- ObsiTime on your phone pulls when it opens, so what runs on the desk is already there.
+- Turn it off in Settings → Hours → **Sync after timer changes**. The setting shows only when Obsidian Git is on, on that device.
+- Without Obsidian Git, nothing changes.
+
 ## 0.1.4
 
 **Today looks like the rest of Obsidian.**

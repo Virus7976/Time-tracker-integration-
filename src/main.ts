@@ -3,6 +3,7 @@ import type { DailyConfig } from "./core/daily";
 import type { DayEntry } from "./core/day";
 import { cleanDevice } from "./core/doc";
 import { askAfter, SHARED_PATH } from "./core/shared";
+import { GIT_PLUGIN, SyncKicker } from "./core/sync";
 import { addTag, tagsOf } from "./core/tags";
 import { TimeStore, WAITING_PATH } from "./core/store";
 import { clock, ymd } from "./core/time";
@@ -26,9 +27,11 @@ export interface Prefs {
 	reflectSeconds: number;
 	/** 0 Sunday, 1 Monday. */
 	weekStart: number;
+	/** Commit and push with Obsidian Git right after a timer starts or stops. Does nothing without Obsidian Git. */
+	syncAfterTimer: boolean;
 }
 
-export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, weekStart: 1 };
+export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, weekStart: 1, syncAfterTimer: true };
 
 function fitPrefs(raw: unknown): Prefs {
 	const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -37,6 +40,7 @@ function fitPrefs(raw: unknown): Prefs {
 		statusBar: typeof o["statusBar"] === "boolean" ? o["statusBar"] : DEFAULT_PREFS.statusBar,
 		reflectSeconds: typeof o["reflectSeconds"] === "number" && [15, 30, 60, 120].includes(o["reflectSeconds"]) ? o["reflectSeconds"] : DEFAULT_PREFS.reflectSeconds,
 		weekStart: o["weekStart"] === 0 ? 0 : 1,
+		syncAfterTimer: typeof o["syncAfterTimer"] === "boolean" ? o["syncAfterTimer"] : DEFAULT_PREFS.syncAfterTimer,
 	};
 }
 
@@ -62,6 +66,7 @@ export default class HoursPlugin extends Plugin {
 	private startedAt: { id: string; ms: number } | null = null;
 	private ready = false;
 	private settingTab!: HoursSettingTab;
+	private sync!: SyncKicker;
 
 	async onload() {
 		this.prefs = fitPrefs(await this.loadData());
@@ -75,6 +80,15 @@ export default class HoursPlugin extends Plugin {
 		});
 		this.api = new HoursApi(this);
 		this.reflection = new Reflection(this);
+		this.sync = new SyncKicker(
+			{
+				// Internal APIs, not in obsidian.d.ts: the set of plugins turned on here, and running a command by id.
+				enabledPlugins: () => (this.app as unknown as { plugins?: { enabledPlugins?: Set<string> } }).plugins?.enabledPlugins,
+				run: (id) => (this.app as unknown as { commands?: { executeCommandById?: (id: string) => boolean } }).commands?.executeCommandById?.(id) ?? false,
+			},
+			() => this.prefs.syncAfterTimer,
+			{ set: (fn, ms) => window.setTimeout(fn, ms), clear: (id) => window.clearTimeout(id) },
+		);
 
 		this.registerView(TODAY_VIEW, (leaf) => new TodayView(leaf, this));
 		this.registerView(REVIEW_VIEW, (leaf) => new ReviewView(leaf, this));
@@ -97,6 +111,7 @@ export default class HoursPlugin extends Plugin {
 			window.clearInterval(this.ticker);
 			window.clearTimeout(this.refreshTimer);
 			this.reflection.close();
+			this.sync.cancel();
 		});
 
 		this.app.workspace.onLayoutReady(() => void this.start());
@@ -255,6 +270,7 @@ export default class HoursPlugin extends Plugin {
 			const r = await this.store.start(path, at);
 			this.startedAt = ago > 0 ? null : { id: r.entry.id, ms: at.getTime() };
 			if (r.ended) this.maybeReflect(r.ended);
+			this.sync.kick();
 		} catch (e) {
 			new Notice(`Could not start: ${e instanceof Error ? e.message : String(e)}`);
 		}
@@ -264,12 +280,19 @@ export default class HoursPlugin extends Plugin {
 	async stopNow() {
 		try {
 			const ended = await this.store.stop();
-			if (ended) this.maybeReflect(ended);
-			else if (!this.running) new Notice("Nothing is running.");
+			if (ended) {
+				this.maybeReflect(ended);
+				this.sync.kick();
+			} else if (!this.running) new Notice("Nothing is running.");
 		} catch (e) {
 			new Notice(`Could not stop: ${e instanceof Error ? e.message : String(e)}`);
 		}
 		this.changed();
+	}
+
+	/** Obsidian Git is on in this vault, on this device. */
+	hasGit(): boolean {
+		return !!(this.app as unknown as { plugins?: { enabledPlugins?: Set<string> } }).plugins?.enabledPlugins?.has(GIT_PLUGIN);
 	}
 
 	/** Shows the rating box when the settings ask for it for an entry this long. */
