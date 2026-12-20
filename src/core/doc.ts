@@ -182,7 +182,7 @@ export function ensureRegion(l: Lines, device: string, place: Place): Region {
 	if (r) {
 		const o = openMarker(device, place.hidden), c = closeMarker(device, place.hidden);
 		if (l.lines[r.open] !== o) l.lines[r.open] = o;
-		if (r.close < 0) l.insert(r.end + 1, c);
+		if (r.close < 0) l.insert(closeAt(l, r), c);
 		else if (l.lines[r.close] !== c) l.lines[r.close] = c;
 		return findRegions(l).find((x) => x.device === device)!;
 	}
@@ -224,6 +224,22 @@ export function ensureRegion(l: Lines, device: string, place: Place): Region {
 	if (at < l.length && l.lines[at].trim() !== "") add.push("");
 	l.insert(at, ...add);
 	return findRegions(l).find((x) => x.device === device)!;
+}
+
+/**
+ * Where the missing end marker of an unclosed region goes: right after its last line that is ours (an entry,
+ * a broken entry, a day heading), before the first line of the person's own text. So text typed under a
+ * region whose end marker was deleted is never pulled into it.
+ */
+function closeAt(l: Lines, r: Region): number {
+	let last = r.open;
+	for (let i = r.open + 1; i <= r.end; i++) {
+		const t = l.lines[i];
+		if (!t.trim()) continue;
+		if (parseLine(t) !== null || looksLikeEntry(t) || DAY_HEADING.test(t)) last = i;
+		else break;
+	}
+	return last + 1;
 }
 
 /** Where an entry starting at `start` goes among the lines of one day inside a region. */

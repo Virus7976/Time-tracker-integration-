@@ -146,7 +146,10 @@ export function setKey(l: Lines, key: string, valueText: string): boolean {
 	const k = /^[\w\-.]+$/.test(key) ? key : yamlText(key);
 	const r = fmRange(l);
 	if (!r) {
-		l.insert(0, "---", `${k}: ${valueText}`, "---");
+		// A byte order mark stays the first thing in the file, before the new front matter.
+		const bom = l.length > 0 && l.lines[0].startsWith("\uFEFF");
+		if (bom) l.lines[0] = l.lines[0].slice(1);
+		l.insert(0, (bom ? "\uFEFF" : "") + "---", `${k}: ${valueText}`, "---");
 		return true;
 	}
 	const f = find(l, r, key);

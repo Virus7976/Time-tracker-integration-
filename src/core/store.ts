@@ -3,7 +3,8 @@
  * Pure apart from the Io it is given, so the whole thing runs in tests on an in-memory vault.
  *
  * Every write is a fresh read of the file and a line-level change inside our region (or our keys), done
- * through Io.process, so nothing else in the note changes, ever.
+ * through Io.process, so nothing else in the note changes, ever. Each change is checked before it is written
+ * (safety.ts): one that would drop or alter the person's text is refused, and nothing is written.
  */
 import { type DateFormatter } from "./dateFormat";
 import { dailyPath, dateOfDaily, fillTemplate, templatePath, type DailyConfig } from "./daily";
@@ -13,6 +14,7 @@ import { fmRange, keysOf, readFrontmatter, removeKey, setKey, yamlText } from ".
 import { type Entry, newId } from "./line";
 import { Aliases, cleanPath, isUnder, keyOf, type PathRow } from "./paths";
 import { DEFAULT_SHARED, SHARED_PATH, emptyRow, newSharedFile, readRows, readShared, removeRow, setRow, setShared, totalsWriterOf, type Shared, type StorageMode } from "./shared";
+import { checkWrite, isRefusal } from "./safety";
 import { Lines } from "./text";
 import { addDays, DAY, daysBetween, minuteOf, ymd } from "./time";
 
@@ -96,7 +98,12 @@ export class TimeStore {
 	private queue: Promise<unknown> = Promise.resolve();
 	/** Parsed Waiting and archive files, by path; good while the file's time and size stay the same. */
 	private files = new Map<string, FileIndex>();
-	/** The vault, through which every write also forgets that file's parse. */
+	/**
+	 * The vault, through which every write also forgets that file's parse, and is checked: a change that would
+	 * drop or alter a line that is not ours is not made (keepsTheirText; the settings file is ours alone, so only
+	 * its encoding is checked). Front matter keys count as ours only with our prefix. A refused write is logged
+	 * (no Notice: the caller decides what the person sees) and throws, with the file as it was.
+	 */
 	private io: Required<Io>;
 
 	constructor(private env: StoreEnv) {
@@ -105,7 +112,14 @@ export class TimeStore {
 			read: (path) => io.read(path),
 			process: async (path, fn) => {
 				try {
-					await io.process(path, fn);
+					await io.process(path, (t) => {
+						const next = fn(t);
+						checkWrite(path, t, next, path === SHARED_PATH ? null : (k) => this.ownKey(k));
+						return next;
+					});
+				} catch (e) {
+					if (isRefusal(e)) console.warn("[hours]", e instanceof Error ? e.message : String(e));
+					throw e;
 				} finally {
 					files.delete(path);
 				}
@@ -132,6 +146,11 @@ export class TimeStore {
 
 	get device(): string {
 		return cleanDevice(this.env.device);
+	}
+
+	/** A front matter key the totals may write: one with our prefix (any key when the prefix is empty). */
+	private ownKey(key: string): boolean {
+		return !this.shared.keyPrefix || key.startsWith(this.shared.keyPrefix);
 	}
 
 	now(): Date {
@@ -524,12 +543,28 @@ export class TimeStore {
 		return null;
 	}
 
-	private async write(src: Source, date: string, device: string, e: Entry): Promise<void> {
-		await this.io.process(src.path, (t) => {
-			const l = new Lines(t);
-			putEntry(l, device, date, e, this.place(src.dayHeadings));
-			return l.toString();
-		});
+	/**
+	 * Puts an entry in `src`. When a daily note cannot be written safely (the change would touch the person's
+	 * text, or the note kept changing), the entry goes to the Waiting file instead, so a tap is never lost;
+	 * flushWaiting moves it in later. Returns where it went.
+	 */
+	private async write(src: Source, date: string, device: string, e: Entry): Promise<Source> {
+		const put = (s: Source) =>
+			this.io.process(s.path, (t) => {
+				const l = new Lines(t);
+				putEntry(l, device, date, e, this.place(s.dayHeadings));
+				return l.toString();
+			});
+		try {
+			await put(src);
+			return src;
+		} catch (x) {
+			if (src.dayHeadings || src.path === WAITING_PATH || !isRefusal(x)) throw x;
+			const w: Source = { path: WAITING_PATH, dayHeadings: true };
+			if ((await this.io.read(WAITING_PATH)) === null) await this.io.create(WAITING_PATH, "---\ntags: [hours-log]\n---\n");
+			await put(w);
+			return w;
+		}
 	}
 
 	/** Splits a Date into its day and minute. */
@@ -711,7 +746,14 @@ export class TimeStore {
 		// Try first, so a note whose keys are already right is not written at all.
 		const next = apply(text);
 		if (!changed || next === text) return false;
-		await this.io.process(path, apply);
+		try {
+			await this.io.process(path, apply);
+		} catch (x) {
+			// A key of ours the person uses for words (or a list), or a note that kept changing: the totals wait,
+			// the entry already saved stays saved.
+			if (isRefusal(x)) return false;
+			throw x;
+		}
 		return true;
 	}
 
@@ -729,11 +771,17 @@ export class TimeStore {
 				const path = this.dailyPathFor(date);
 				if ((await this.io.read(path)) === null) continue;
 				const list = mine.filter((e) => e.date === date);
-				await this.io.process(path, (t) => {
-					const l = new Lines(t);
-					for (const e of list) putEntry(l, this.device, date, e, this.place(false));
-					return l.toString();
-				});
+				try {
+					await this.io.process(path, (t) => {
+						const l = new Lines(t);
+						for (const e of list) putEntry(l, this.device, date, e, this.place(false));
+						return l.toString();
+					});
+				} catch (x) {
+					// This day's note cannot take them safely now: they stay waiting, the other days still move.
+					if (isRefusal(x)) continue;
+					throw x;
+				}
 				const check = parseDoc((await this.io.read(path)) ?? "", date).entries;
 				const ok = list.filter((e) => check.some((c) => c.id === e.id && c.device === this.device));
 				await this.io.process(WAITING_PATH, (t) => {
@@ -832,19 +880,25 @@ export class TimeStore {
 			}
 			let moved = 0, kept = 0;
 			for (const f of files) {
+				// Counted per file and added after: a write may run its change again on a fresher read.
+				let fileMoved = 0, fileKept = 0;
 				await this.io.process(f.path, (t) => {
 					const l = new Lines(t);
+					fileMoved = 0;
+					fileKept = 0;
 					for (const e of f.entries) {
 						if (there.has(`${e.device}|${e.date}|${e.id}`)) {
 							removeEntry(l, e.id, e.device, f.dayHeadings ? e.date : undefined);
-							moved++;
-						} else kept++;
+							fileMoved++;
+						} else fileKept++;
 					}
 					// Regions left empty go too.
 					const p = parseDoc(l, "x");
 					for (const r of p.regions) if (!p.entries.some((e) => e.device === r.device) && !p.bad.some((b) => b.device === r.device)) removeRegion(l, r.device);
 					return l.toString();
 				});
+				moved += fileMoved;
+				kept += fileKept;
 			}
 			return { moved, kept };
 		});
@@ -882,6 +936,7 @@ export class TimeStore {
 			let n = 0;
 			await this.io.process(original, (t) => {
 				const l = new Lines(t);
+				n = 0;
 				const mine = parseDoc(l, date ?? "").entries;
 				for (const e of theirs) {
 					const m = mine.find((x) => x.id === e.id && x.device === e.device && x.date === e.date);

@@ -1,9 +1,16 @@
 import { moment, normalizePath, TFile, TFolder, type App } from "obsidian";
 import type { DateFormatter } from "./core/dateFormat";
 import { dailyConfig, type DailyConfig } from "./core/daily";
+import { checkWrite } from "./core/safety";
+import { SHARED_PATH } from "./core/shared";
 import type { Io } from "./core/store";
 
-/** The vault as the store sees it. Writes go through Vault.process, so they are fresh and atomic. */
+/**
+ * The vault as the store sees it. Writes go through Vault.process, so they are fresh and atomic (no re-read
+ * loop is needed, as core's folder access has). Every change is checked inside it before it is written: a note
+ * that is not plain UTF-8, or a change that would drop or alter a line that is not ours, throws and nothing is
+ * written (the settings file, ours alone, gets the encoding check only).
+ */
 export class VaultIo implements Io {
 	constructor(private app: App) {}
 
@@ -19,7 +26,12 @@ export class VaultIo implements Io {
 	async process(path: string, fn: (text: string) => string): Promise<void> {
 		const f = this.file(path);
 		if (!f) throw new Error(`Missing ${path}`);
-		await this.app.vault.process(f, fn);
+		const p = f.path;
+		await this.app.vault.process(f, (t) => {
+			const next = fn(t);
+			checkWrite(p, t, next, p === SHARED_PATH ? null : undefined);
+			return next;
+		});
 	}
 
 	async create(path: string, text: string): Promise<void> {

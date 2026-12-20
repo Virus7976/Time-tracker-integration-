@@ -10,6 +10,15 @@
 - Reading a year in Review is quicker: the imported file and Waiting.md are read once, not once per day.
 - An entry in a daily note wins over the same entry in an imported file.
 
+**Your own text is never touched.**
+
+- Every write is checked first. Hours may change only its own lines: its entries, its markers and its number totals. If a change would drop or alter anything you wrote, nothing is written.
+- A note Hours cannot write safely doesn't lose your entry. It waits in `Waiting.md` and moves in once the note can take it.
+- A property of yours that has the same name as a total, like `time-total: lots`, stays as it is. The totals skip that note.
+- If an entry block's end marker was deleted, the new one goes right after the entries, never after text you typed below them.
+- A note that isn't plain UTF-8 text is left as it was.
+- A note that starts with a byte order mark keeps it first when properties are added.
+
 ## 0.1.1
 
 **Hours works fully on its own.**
