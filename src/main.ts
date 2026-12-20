@@ -328,6 +328,8 @@ export default class HoursPlugin extends Plugin {
 	async rate(e: DayEntry, rating: number | null) {
 		await this.store.edit(e.date, e.id, { rating });
 		this.changed();
+		// "How was it?" goes to the phone too, with the same short wait as a timer change.
+		this.sync.kick();
 	}
 
 	async setNote(e: DayEntry, note: string) {
