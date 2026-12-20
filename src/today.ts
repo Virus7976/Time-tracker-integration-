@@ -1,5 +1,5 @@
 /**
- * The Today side panel, built from Obsidian's own parts: the nav-header buttons the File explorer has (a
+ * The Today side panel, built from Obsidian's own parts: a nav-header button like the File explorer's (a
  * side panel hides the view header, so its actions live here, as in every core side pane), tree-item rows
  * and folding sections like Backlinks, the tag pills of Properties. What runs, its tags and note, Stop and
  * Switch; recents (one tap = switch); today's bar and entries, with a menu on each row.
@@ -11,7 +11,7 @@ import { joinNote, tagsOf, withoutTags } from "./core/tags";
 import { clock, duration, hhmm } from "./core/time";
 import type { PathRow } from "./core/paths";
 import { choiceFor, dayBar, dot, icon, pathText, rangeText, ratingChoices } from "./render";
-import { editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu } from "./rows";
+import { editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, rowKeys, section } from "./rows";
 import { tagChips } from "./tags";
 import type HoursPlugin from "./main";
 
@@ -50,10 +50,8 @@ export class TodayView extends ItemView {
 		this.contentEl.addClass("hours-today");
 		const head = this.contentEl.createDiv({ cls: "nav-header" });
 		const buttons = head.createDiv({ cls: "nav-buttons-container" });
-		icon(buttons, "play", "Switch…", () => this.plugin.pick(), "clickable-icon nav-action-button");
-		icon(buttons, "square", "Stop", () => void this.plugin.stopNow(), "clickable-icon nav-action-button");
-		icon(buttons, "message-square", "Add a note to the running entry", () => void this.plugin.noteRunning(), "clickable-icon nav-action-button");
-		icon(buttons, "tag", "Tag the running entry", () => void this.plugin.tagRunning(), "clickable-icon nav-action-button");
+		// Only what the panel has no other place for. Start, Stop, Switch, tags and the note are in the panel
+		// itself (and stay commands, for hotkeys).
 		icon(buttons, "calendar-range", "Open review", () => void this.plugin.openReview(), "clickable-icon nav-action-button");
 		this.body = this.contentEl.createDiv({ cls: "hours-today-body" });
 		this.body.addEventListener("keydown", (ev) => rowKeys(this.body, ev));
@@ -108,32 +106,7 @@ export class TodayView extends ItemView {
 
 	/** A collapsible section, the way Backlinks shows "Linked mentions". Returns where its rows go. */
 	private section(parent: HTMLElement, key: string, title: string, flair = ""): HTMLElement {
-		const shut = this.collapsed.has(key);
-		const item = parent.createDiv({ cls: "tree-item hours-section" + (shut ? " is-collapsed" : "") });
-		const self = item.createDiv({ cls: "tree-item-self is-clickable mod-collapsible hours-section-title", attr: { role: "button", tabindex: "0", "aria-expanded": String(!shut), "data-hours-focus": `section-${key}` } });
-		const arrow = self.createDiv({ cls: "tree-item-icon collapse-icon" + (shut ? " is-collapsed" : "") });
-		setIcon(arrow, "right-triangle");
-		self.createDiv({ cls: "tree-item-inner", text: title });
-		if (flair) self.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: flair });
-		const kids = item.createDiv({ cls: "tree-item-children" });
-		kids.toggle(!shut);
-		const flip = () => {
-			const nowShut = !this.collapsed.has(key);
-			if (nowShut) this.collapsed.add(key);
-			else this.collapsed.delete(key);
-			item.toggleClass("is-collapsed", nowShut);
-			arrow.toggleClass("is-collapsed", nowShut);
-			self.setAttr("aria-expanded", String(!nowShut));
-			kids.toggle(!nowShut);
-		};
-		self.addEventListener("click", flip);
-		self.addEventListener("keydown", (ev) => {
-			if (ev.key === "Enter" || ev.key === " ") {
-				ev.preventDefault();
-				flip();
-			}
-		});
-		return kids;
+		return section(parent, key, title, this.collapsed, { flair });
 	}
 
 	/**
@@ -339,35 +312,4 @@ function noteRow(parent: HTMLElement): HTMLElement {
 		if (input && ev.target !== input) input.focus();
 	});
 	return row;
-}
-
-/**
- * Keys like the File explorer's: up and down move between rows, left folds a section (or goes to it),
- * right opens it. Typing in a box is left alone.
- */
-function rowKeys(body: HTMLElement, ev: KeyboardEvent): void {
-	const t = ev.target as HTMLElement;
-	if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-	const row = t.closest<HTMLElement>(".tree-item-self");
-	if (!row || !body.contains(row) || row.hasClass("hours-now-note-row")) return;
-	const rows = Array.from(body.querySelectorAll<HTMLElement>(".tree-item-self[tabindex]")).filter((r) => r.isShown());
-	const i = rows.indexOf(row);
-	const section = row.hasClass("hours-section-title") ? row : null;
-	const shut = !!section?.parentElement?.hasClass("is-collapsed");
-	let to: HTMLElement | undefined;
-	if (ev.key === "ArrowDown") to = rows[i + 1];
-	else if (ev.key === "ArrowUp") to = rows[i - 1];
-	else if (ev.key === "Home") to = rows[0];
-	else if (ev.key === "End") to = rows[rows.length - 1];
-	else if (ev.key === "ArrowLeft") {
-		if (section && !shut) section.click();
-		else to = row.closest(".hours-section")?.querySelector<HTMLElement>(":scope > .hours-section-title") ?? undefined;
-		if (to === row) to = undefined;
-	} else if (ev.key === "ArrowRight") {
-		if (section && shut) section.click();
-		else if (section) to = rows[i + 1];
-	} else return;
-	ev.preventDefault();
-	to?.focus();
-	to?.scrollIntoView({ block: "nearest" });
 }

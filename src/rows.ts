@@ -33,7 +33,7 @@ export function fillGap(plugin: HoursPlugin, date: string, g: Gap): void {
 	).open();
 }
 
-function clickable(el: HTMLElement, label: string, go: () => void): void {
+export function clickable(el: HTMLElement, label: string, go: () => void): void {
 	el.addClass("is-clickable");
 	el.setAttrs({ tabindex: "0", role: "button", "aria-label": label });
 	el.addEventListener("click", go);
@@ -250,4 +250,77 @@ function markWords(root: HTMLElement, words: string[]): void {
 		frag.append(text.slice(at));
 		t.replaceWith(frag);
 	}
+}
+
+export interface SectionOptions {
+	/** Text at the end of the row, the way Search shows a file's match count. */
+	flair?: string;
+	/** Extra classes on the tree item and on its row (core Search's look: "search-result" / "search-result-file-title"). */
+	itemCls?: string;
+	selfCls?: string;
+}
+
+/**
+ * A folding section, the way Backlinks shows "Linked mentions" and Search a file: a tree row with the
+ * collapse arrow, rows underneath. `collapsed` holds the keys folded shut, so a redraw keeps them. Returns
+ * where its rows go.
+ */
+export function section(parent: HTMLElement, key: string, title: string, collapsed: Set<string>, o: SectionOptions = {}): HTMLElement {
+	const shut = collapsed.has(key);
+	const item = parent.createDiv({ cls: `tree-item hours-section${o.itemCls ? " " + o.itemCls : ""}${shut ? " is-collapsed" : ""}` });
+	const self = item.createDiv({ cls: `tree-item-self is-clickable mod-collapsible hours-section-title${o.selfCls ? " " + o.selfCls : ""}`, attr: { role: "button", tabindex: "0", "aria-expanded": String(!shut), "data-hours-focus": `section-${key}` } });
+	const arrow = self.createDiv({ cls: "tree-item-icon collapse-icon" + (shut ? " is-collapsed" : "") });
+	setIcon(arrow, "right-triangle");
+	self.createDiv({ cls: "tree-item-inner", text: title });
+	if (o.flair) self.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: o.flair });
+	const kids = item.createDiv({ cls: "tree-item-children" });
+	kids.toggle(!shut);
+	const flip = () => {
+		const nowShut = !collapsed.has(key);
+		if (nowShut) collapsed.add(key);
+		else collapsed.delete(key);
+		item.toggleClass("is-collapsed", nowShut);
+		arrow.toggleClass("is-collapsed", nowShut);
+		self.setAttr("aria-expanded", String(!nowShut));
+		kids.toggle(!nowShut);
+	};
+	self.addEventListener("click", flip);
+	self.addEventListener("keydown", (ev) => {
+		if (ev.key === "Enter" || ev.key === " ") {
+			ev.preventDefault();
+			flip();
+		}
+	});
+	return kids;
+}
+
+/**
+ * Keys like the File explorer's: up and down move between rows, left folds a section (or goes to it),
+ * right opens it. Typing in a box is left alone.
+ */
+export function rowKeys(body: HTMLElement, ev: KeyboardEvent): void {
+	const t = ev.target as HTMLElement;
+	if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+	const row = t.closest<HTMLElement>(".tree-item-self");
+	if (!row || !body.contains(row) || row.hasClass("hours-now-note-row")) return;
+	const rows = Array.from(body.querySelectorAll<HTMLElement>(".tree-item-self[tabindex]")).filter((r) => r.isShown());
+	const i = rows.indexOf(row);
+	const section = row.hasClass("hours-section-title") ? row : null;
+	const shut = !!section?.parentElement?.hasClass("is-collapsed");
+	let to: HTMLElement | undefined;
+	if (ev.key === "ArrowDown") to = rows[i + 1];
+	else if (ev.key === "ArrowUp") to = rows[i - 1];
+	else if (ev.key === "Home") to = rows[0];
+	else if (ev.key === "End") to = rows[rows.length - 1];
+	else if (ev.key === "ArrowLeft") {
+		if (section && !shut) section.click();
+		else to = row.closest(".hours-section")?.querySelector<HTMLElement>(":scope > .hours-section-title") ?? undefined;
+		if (to === row) to = undefined;
+	} else if (ev.key === "ArrowRight") {
+		if (section && shut) section.click();
+		else if (section) to = rows[i + 1];
+	} else return;
+	ev.preventDefault();
+	to?.focus();
+	to?.scrollIntoView({ block: "nearest" });
 }

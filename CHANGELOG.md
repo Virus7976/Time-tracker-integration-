@@ -1,5 +1,22 @@
 # What's new
 
+## 0.1.6
+
+**Review looks like it shipped with Obsidian.**
+
+- The top is a Bases view's: **Diary ⇕** picks the view (Diary, Worth it, Where it went, Gaps) from a menu, the count sits next to it, and the dates sit on the right with **‹ ›** and **Today**. Click the dates to pick Day, Week or Month.
+- Search is the plain search row Bases has, with a count at the end.
+- Days look like files in core Search: a row with the date, the day's total at the end, and an arrow that folds it.
+- The list keeps to your note width when **Readable line length** is on, so it no longer floats in a narrow strip or stretches across a wide pane.
+- Worth it: Each day and Rating by path fold like Backlinks. Click a day to open it.
+- Arrow keys move through the rows, as in Today.
+- In a side bar, the count gives way so the dates still fit.
+
+**Today has one button at the top.**
+
+- Start, Stop, Switch, the note and **+ Tag** are already in the panel, so their copies at the top are gone. **Open review** stays.
+- Every one is still a command, so your hotkeys keep working.
+
 ## 0.1.5
 
 **Your phone has it when you open it.**

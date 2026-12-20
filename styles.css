@@ -106,8 +106,7 @@
 
 /* Several days, one bar each */
 .hours-bars { margin: var(--size-4-2) 0; }
-.hours-bars-row,
-.hours-worth-day {
+.hours-bars-row {
 	display: flex;
 	align-items: center;
 	gap: var(--size-4-2);
@@ -128,7 +127,6 @@
 	color: var(--text-muted);
 	font-variant-numeric: tabular-nums;
 }
-.hours-worth-day .hours-meter { flex: 1; }
 
 /* ---------------------------------------------------------------- Entries */
 
@@ -264,7 +262,7 @@
 	font-size: var(--font-ui-smaller);
 }
 .hours-totals .tree-item-flair { font-variant-numeric: tabular-nums; }
-.hours-total > .hours-meter { margin: 2px 0 var(--size-2-2) 24px; }
+.hours-total > .hours-meter { margin: 2px var(--size-2-3) var(--size-2-2) 24px; }
 .hours-totals .tree-item-children {
 	margin-inline-start: 10px;
 	padding-inline-start: 6px;
@@ -477,91 +475,86 @@
 
 /* ---------------------------------------------------------------- Review */
 
+/* The top is a Bases view's own markup (.bases-header, .bases-toolbar, .text-icon-button,
+   .bases-search-row); Obsidian styles it. Our part: the padding a Bases leaf gives it, and the date label,
+   which Bases would hide on a narrow pane. */
 .hours-review.view-content {
+	--bases-header-padding-start: var(--size-4-2);
+	--bases-header-padding-end: var(--size-4-2);
 	padding: 0;
 	display: flex;
 	flex-direction: column;
+	overflow: hidden;
 }
-.hours-review-bar {
-	flex: none;
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: var(--size-4-2);
-	padding: var(--size-4-2) var(--size-4-3);
-	border-bottom: var(--border-width) solid var(--background-modifier-border);
-}
-.hours-chips { display: flex; gap: var(--size-2-2); }
-.hours-chip {
-	font-size: var(--font-ui-small);
-	padding: var(--size-2-2) var(--size-4-3);
-	height: auto;
-	min-height: var(--hours-tap);
-}
-.hours-chip.is-active {
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
+.hours-review .bases-header,
+.hours-review .bases-search-row { flex: none; }
+.hours-review .bases-toolbar { min-width: 0; }
+.hours-review-count {
+	min-width: 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	padding-inline-start: var(--size-2-2);
+	margin-inline-end: auto;
+	user-select: none;
 }
 .hours-review-nav {
-	display: flex;
 	align-items: center;
-	gap: var(--size-2-2);
-	margin-inline-start: auto;
+	gap: 0;
 	min-width: 0;
 }
-.hours-review-label {
-	font-size: var(--font-ui-small);
-	font-weight: var(--font-semibold);
-	text-align: center;
-	min-width: 10em;
+.hours-review .hours-review-date { min-width: 0; }
+.hours-review .bases-toolbar-views-menu { flex: none; }
+.hours-review .bases-toolbar .bases-toolbar-item.hours-review-date .text-button-label {
+	display: block;
+	font-variant-numeric: tabular-nums;
 }
-.hours-review-search {
-	flex: none;
-	margin: var(--size-4-2) var(--size-4-3) 0;
+.hours-review .hours-review-date .text-icon-button { color: var(--text-normal); }
+.hours-review-nav .clickable-icon { padding: var(--size-2-2); }
+/* A narrow pane (a side bar): the count gives way to the date. */
+@container bases-header (width < 440px) {
+	.hours-review .bases-toolbar .hours-review-count { display: none; }
+	.hours-review-nav { margin-inline-start: auto; }
 }
-.hours-tabs {
-	flex: none;
-	display: flex;
-	gap: var(--size-4-4);
-	padding: 0 var(--size-4-3);
-	border-bottom: var(--border-width) solid var(--background-modifier-border);
-	overflow-x: auto;
-}
-.hours-tabs .hours-tab {
-	background-color: transparent;
-	box-shadow: none;
-	border: none;
-	border-radius: 0;
-	padding: var(--size-4-2) 0;
-	height: auto;
-	min-height: var(--hours-tap);
-	color: var(--text-muted);
-	font-size: var(--font-ui-small);
-	border-bottom: 2px solid transparent;
-}
-.hours-tabs .hours-tab:hover { color: var(--text-normal); background-color: transparent; }
-.hours-tabs .hours-tab.is-active {
-	color: var(--text-normal);
-	border-bottom-color: var(--interactive-accent);
-}
+
+/* The list: core Search's results, at the note width when "Readable line length" is on. */
 .hours-review-body {
 	flex: 1;
 	overflow-y: auto;
-	padding: var(--size-4-2) var(--size-4-4) var(--size-4-8);
-	max-width: 760px;
-	width: 100%;
-	margin: 0 auto;
+	padding: var(--size-4-3) var(--size-4-3) var(--size-4-8);
 }
-.hours-rating-paths { display: flex; flex-direction: column; }
-.hours-rating-path {
+.hours-review-inner.is-readable-line-width {
+	max-width: var(--file-line-width);
+	margin-inline: auto;
+}
+.hours-review .hours-section + .hours-section,
+.hours-review .hours-worth + .hours-section { margin-top: var(--size-4-2); }
+.hours-review .hours-section-title .tree-item-inner { font-size: var(--nav-item-size); }
+.hours-review .hours-section > .tree-item-children { padding-top: var(--size-2-1); }
+.hours-review .hours-worth { margin: 0 var(--size-4-2) var(--size-4-3); }
+.hours-review .hours-empty { padding: var(--size-4-2); }
+.hours-worth-day .tree-item-inner,
+.hours-rating-path .tree-item-inner {
 	display: flex;
 	align-items: center;
-	gap: var(--size-2-2);
-	min-height: var(--hours-tap);
+	flex: 1;
+	min-width: 0;
+	gap: var(--size-4-2);
 	font-size: var(--font-ui-small);
 }
-.hours-rating-path .hours-face { margin-inline-start: auto; }
-.hours-worth-days { margin: var(--size-4-2) 0; }
+.hours-worth-day,
+.hours-rating-path {
+	align-items: center;
+	min-height: var(--hours-tap);
+}
+.hours-worth-day .hours-meter { flex: 1; }
+.hours-worth-day .tree-item-flair-outer { min-width: 8.5em; justify-content: flex-end; }
+.hours-worth-day .tree-item-flair,
+.hours-rating-path .tree-item-flair { font-variant-numeric: tabular-nums; }
+.hours-rating-path .hours-dot { margin-inline-end: 0; }
+.hours-rating-path .hours-face { margin-inline-start: 0; }
 
 /* ---------------------------------------------------------------- Code block */
 
