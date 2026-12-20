@@ -27,6 +27,10 @@ export interface Io {
 	list(folder: string): string[];
 	/** Last change time in ms, or 0. */
 	mtime(path: string): number;
+	/** Size in bytes, or -1 when not known. With mtime it tells that a file read before has not changed. */
+	size?(path: string): number;
+	/** Deletes a file. True when it is gone. */
+	delete?(path: string): Promise<boolean>;
 }
 
 export interface StoreEnv {
@@ -43,6 +47,25 @@ export interface StoreEnv {
 }
 
 export const WAITING_PATH = "Obsi/ObsiTime/Waiting.md";
+/** Archive files are "<folder>/Imported from <Source>.md": read for every date, never written by tracking. */
+export const ARCHIVE_PREFIX = "Imported from ";
+/** The region an import goes in. */
+export const IMPORT_DEVICE = "import";
+
+/** One file with day headings (Waiting, an archive), read once: its entries and unreadable lines by date. */
+interface FileIndex {
+	path: string;
+	mtime: number;
+	size: number;
+	byDate: Map<string, DocEntry[]>;
+	bad: Map<string, number>;
+}
+
+/** What every date reads besides its own file: Waiting (daily-note mode) and the archive files. */
+interface Extra {
+	waiting: FileIndex | null;
+	arch: FileIndex[];
+}
 
 export interface Source {
 	path: string;
@@ -71,8 +94,41 @@ export class TimeStore {
 	/** Paths seen in entries this session, by key. */
 	seen = new Map<string, string>();
 	private queue: Promise<unknown> = Promise.resolve();
+	/** Parsed Waiting and archive files, by path; good while the file's time and size stay the same. */
+	private files = new Map<string, FileIndex>();
+	/** The vault, through which every write also forgets that file's parse. */
+	private io: Required<Io>;
 
-	constructor(private env: StoreEnv) {}
+	constructor(private env: StoreEnv) {
+		const io = env.io, files = this.files;
+		this.io = {
+			read: (path) => io.read(path),
+			process: async (path, fn) => {
+				try {
+					await io.process(path, fn);
+				} finally {
+					files.delete(path);
+				}
+			},
+			create: async (path, text) => {
+				try {
+					await io.create(path, text);
+				} finally {
+					files.delete(path);
+				}
+			},
+			list: (folder) => io.list(folder),
+			mtime: (path) => io.mtime(path),
+			size: (path) => (io.size ? io.size(path) : -1),
+			delete: async (path) => {
+				try {
+					return io.delete ? await io.delete(path) : false;
+				} finally {
+					files.delete(path);
+				}
+			},
+		};
+	}
 
 	get device(): string {
 		return cleanDevice(this.env.device);
@@ -97,7 +153,7 @@ export class TimeStore {
 	// ------------------------------------------------------------ Settings file
 
 	async loadShared(): Promise<void> {
-		const text = await this.env.io.read(SHARED_PATH);
+		const text = await this.io.read(SHARED_PATH);
 		this.shared = text === null ? { ...DEFAULT_SHARED } : readShared(text);
 		this.rows = text === null ? [] : readRows(text);
 		this.aliases = new Aliases(this.rows);
@@ -106,13 +162,13 @@ export class TimeStore {
 	/** Changes the settings file by line (made when missing). */
 	async editShared(fn: (l: Lines) => void): Promise<void> {
 		await this.serial(async () => {
-			const exists = (await this.env.io.read(SHARED_PATH)) !== null;
+			const exists = (await this.io.read(SHARED_PATH)) !== null;
 			if (!exists) {
 				const base = { ...this.shared };
 				if (this.env.zone) base.devices = { ...base.devices, [this.device]: this.env.zone };
-				await this.env.io.create(SHARED_PATH, newSharedFile(base));
+				await this.io.create(SHARED_PATH, newSharedFile(base));
 			}
-			await this.env.io.process(SHARED_PATH, (t) => {
+			await this.io.process(SHARED_PATH, (t) => {
 				const l = new Lines(t);
 				fn(l);
 				return l.toString();
@@ -129,7 +185,7 @@ export class TimeStore {
 	async noteZone(): Promise<void> {
 		const z = this.env.zone;
 		if (!z || this.shared.devices[this.device] === z) return;
-		if ((await this.env.io.read(SHARED_PATH)) === null) return;
+		if ((await this.io.read(SHARED_PATH)) === null) return;
 		await this.setSetting("devices", { ...this.shared.devices, [this.device]: z });
 	}
 
@@ -140,7 +196,7 @@ export class TimeStore {
 	 */
 	async renameDevice(to: string): Promise<void> {
 		const from = this.device, next = cleanDevice(to);
-		if (next === from || (await this.env.io.read(SHARED_PATH)) === null) return;
+		if (next === from || (await this.io.read(SHARED_PATH)) === null) return;
 		const devices: Record<string, string> = {};
 		for (const [k, v] of Object.entries(this.shared.devices)) if (cleanDevice(k) !== from) devices[k] = v;
 		devices[next] = this.env.zone || this.shared.devices[from] || "";
@@ -224,29 +280,127 @@ export class TimeStore {
 		return dateOfDaily(path, this.dailyConfig(), this.env.fmt);
 	}
 
+	/** The archive file for imports from `source`: "Obsi/ObsiTime/Imported from WorkingHours.md". */
+	archivePath(source: string): string {
+		const name = source.replace(/[\\/:*?"<>|#^[\]]+/g, " ").replace(/\s+/g, " ").trim() || "another app";
+		return this.shared.folder.replace(/\/+$/, "") + "/" + ARCHIVE_PREFIX + name + ".md";
+	}
+
+	/** True for an archive file: right in the settings folder, named "Imported from" something. */
+	isArchive(path: string): boolean {
+		const pre = this.shared.folder.replace(/\/+$/, "") + "/" + ARCHIVE_PREFIX;
+		if (!path.startsWith(pre) || !path.endsWith(".md") || path.length <= pre.length + 3) return false;
+		return !path.slice(pre.length).includes("/") && !/\.sync-conflict-[\w-]+\.md$/.test(path);
+	}
+
+	/** Forgets every parsed file, so the next read takes each from the vault again. */
+	clearCache(): void {
+		this.files.clear();
+	}
+
+	/** The files whose parse is kept now: for tests. */
+	cachedPaths(): string[] {
+		return [...this.files.keys()];
+	}
+
 	/** True when a change to this file may change what we show. */
 	isOurs(path: string): boolean {
-		if (path === SHARED_PATH || path === WAITING_PATH) return true;
+		if (path === SHARED_PATH || path === WAITING_PATH || this.isArchive(path)) return true;
 		if (this.shared.storage !== "daily-note" && path.startsWith(this.shared.folder + "/")) return true;
 		return this.dateOf(path) !== null;
 	}
 
 	// ------------------------------------------------------------ Reading
 
-	/** Entries of one date from its file and the Waiting file. */
-	async readDate(date: string): Promise<{ entries: DocEntry[]; bad: number }> {
+	/**
+	 * A file with day headings (Waiting, an archive), parsed once and kept while its time and size stay the
+	 * same. A file whose time is not known is read every time. Null when it is not there.
+	 */
+	private async indexed(path: string): Promise<FileIndex | null> {
+		const m = this.io.mtime(path);
+		const size = m !== 0 ? this.io.size(path) : -1;
+		const had = this.files.get(path);
+		if (m !== 0 && had && had.mtime === m && had.size === size) return had;
+		const text = await this.io.read(path);
+		if (text === null) {
+			this.files.delete(path);
+			return null;
+		}
+		const l = new Lines(text);
+		const p = parseDoc(l);
+		const byDate = new Map<string, DocEntry[]>();
+		for (const e of p.entries) {
+			const list = byDate.get(e.date);
+			if (list) list.push(e);
+			else byDate.set(e.date, [e]);
+		}
+		const bad = new Map<string, number>();
+		for (const b of p.bad) {
+			const d = dayAbove(l, b.line);
+			if (d) bad.set(d, (bad.get(d) ?? 0) + 1);
+		}
+		const idx: FileIndex = { path, mtime: m, size, byDate, bad };
+		if (m !== 0) this.files.set(path, idx);
+		else this.files.delete(path);
+		return idx;
+	}
+
+	/** The archive files in the settings folder, each parsed once. Read for every date. */
+	private async archives(): Promise<FileIndex[]> {
+		const list = this.io.list(this.shared.folder.replace(/\/+$/, "")).filter((p) => this.isArchive(p)).sort();
+		// A file gone from the vault is forgotten.
+		for (const k of [...this.files.keys()]) if (this.isArchive(k) && !list.includes(k)) this.files.delete(k);
+		const out: FileIndex[] = [];
+		for (const p of list) {
+			const idx = await this.indexed(p).catch(() => null);
+			if (idx) out.push(idx);
+		}
+		return out;
+	}
+
+	/** Waiting and the archives, read once for many dates. */
+	private async extra(): Promise<Extra> {
+		const waiting = this.shared.storage === "daily-note" ? await this.indexed(WAITING_PATH) : null;
+		return { waiting, arch: await this.archives() };
+	}
+
+	/**
+	 * Entries of one date: its own file and the Waiting file, then the archive files. An archived entry with
+	 * the same id as one in the date's own file is left out: the date's own file wins.
+	 */
+	async readDate(date: string, extra?: Extra): Promise<{ entries: DocEntry[]; bad: number }> {
+		const x = extra ?? (await this.extra());
 		const src = this.sourceFor(date);
 		const out: DocEntry[] = [];
+		const ids = new Set<string>();
 		let bad = 0;
-		const add = (text: string | null, dayHeadings: boolean) => {
-			if (text === null) return;
-			const p = parseDoc(text, dayHeadings ? "" : date);
-			for (const e of p.entries) if (e.date === date) out.push(e);
+		const text = await this.io.read(src.path);
+		if (text !== null) {
+			const p = parseDoc(text, src.dayHeadings ? "" : date);
+			// Every line of the date's own file counts, even two with one id (one per device).
+			for (const e of p.entries)
+				if (e.date === date) {
+					out.push(e);
+					ids.add(e.id);
+				}
 			// Unreadable lines: in a daily note all count; in a shared file only the ones under this day.
-			bad += dayHeadings ? countBadFor(text, date) : p.bad.length;
-		};
-		add(await this.env.io.read(src.path), src.dayHeadings);
-		if (this.shared.storage === "daily-note") add(await this.env.io.read(WAITING_PATH), true);
+			bad += src.dayHeadings ? countBadFor(text, date) : p.bad.length;
+		}
+		if (x.waiting && this.shared.storage === "daily-note") {
+			for (const e of x.waiting.byDate.get(date) ?? []) {
+				out.push(e);
+				ids.add(e.id);
+			}
+			bad += x.waiting.bad.get(date) ?? 0;
+		}
+		for (const a of x.arch) {
+			for (const e of a.byDate.get(date) ?? [])
+				if (!ids.has(e.id)) {
+					out.push(e);
+					ids.add(e.id);
+				}
+			bad += a.bad.get(date) ?? 0;
+		}
 		for (const e of out) if (!this.seen.has(keyOf(e.path))) this.seen.set(keyOf(e.path), e.path);
 		return { entries: out, bad };
 	}
@@ -258,7 +412,9 @@ export class TimeStore {
 		const all: DocEntry[] = [];
 		const bad = new Map<string, number>();
 		const read = [addDays(from, -1), ...dates, addDays(to, 1)];
-		const results = await Promise.all(read.map((d) => this.readDate(d)));
+		// Waiting and the archive files are checked once for the whole range, not once per date.
+		const extra = await this.extra();
+		const results = await Promise.all(read.map((d) => this.readDate(d, extra)));
 		read.forEach((d, i) => {
 			all.push(...results[i].entries);
 			bad.set(d, results[i].bad);
@@ -279,7 +435,8 @@ export class TimeStore {
 	private async recentEnds(): Promise<DayEntry[]> {
 		const today = this.nowPoint().date;
 		const dates = [addDays(today, -2), addDays(today, -1), today];
-		const all = (await Promise.all(dates.map((d) => this.readDate(d)))).flatMap((r) => r.entries);
+		const extra = await this.extra();
+		const all = (await Promise.all(dates.map((d) => this.readDate(d, extra)))).flatMap((r) => r.entries);
 		return resolveEnds({ entries: all, aliases: this.aliases, now: this.nowPoint() });
 	}
 
@@ -323,15 +480,15 @@ export class TimeStore {
 	/** Makes the daily note from its template when it is missing (and the setting allows). */
 	async ensureDaily(date: string): Promise<string | null> {
 		const path = this.dailyPathFor(date);
-		if ((await this.env.io.read(path)) !== null) return path;
+		if ((await this.io.read(path)) !== null) return path;
 		if (!this.shared.createDaily) return null;
 		const c = this.dailyConfig();
 		const tp = templatePath(c);
-		const tpl = tp ? await this.env.io.read(tp) : "";
+		const tpl = tp ? await this.io.read(tp) : "";
 		const d = this.now();
 		const title = path.slice(path.lastIndexOf("/") + 1, -3);
 		const text = tpl ? fillTemplate(tpl, { date, title, time: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`, ...(this.env.templateFormats?.() ?? {}) }, this.env.fmt) : "";
-		await this.env.io.create(path, text);
+		await this.io.create(path, text);
 		return path;
 	}
 
@@ -339,12 +496,12 @@ export class TimeStore {
 	private async writeTarget(date: string): Promise<Source> {
 		const src = this.sourceFor(date);
 		if (this.shared.storage !== "daily-note") {
-			if ((await this.env.io.read(src.path)) === null) await this.env.io.create(src.path, this.newLogFile(date));
+			if ((await this.io.read(src.path)) === null) await this.io.create(src.path, this.newLogFile(date));
 			return src;
 		}
 		const p = await this.ensureDaily(date);
 		if (p) return src;
-		if ((await this.env.io.read(WAITING_PATH)) === null) await this.env.io.create(WAITING_PATH, "---\ntags: [hours-log]\n---\n");
+		if ((await this.io.read(WAITING_PATH)) === null) await this.io.create(WAITING_PATH, "---\ntags: [hours-log]\n---\n");
 		return { path: WAITING_PATH, dayHeadings: true };
 	}
 
@@ -353,12 +510,13 @@ export class TimeStore {
 		return `---\ntags: [hours-log]\nyear: ${date.slice(0, 4)}\n---\n`;
 	}
 
-	/** Finds an entry by id on a date: the file it is in and its line data. */
+	/** Finds an entry by id on a date: the file it is in and its line data. The date's own files come first. */
 	private async locate(date: string, id: string): Promise<{ src: Source; entry: DocEntry } | null> {
 		const srcs: Source[] = [this.sourceFor(date)];
 		if (this.shared.storage === "daily-note") srcs.push({ path: WAITING_PATH, dayHeadings: true });
+		for (const a of await this.archives()) if (a.byDate.get(date)?.some((e) => e.id === id)) srcs.push({ path: a.path, dayHeadings: true });
 		for (const src of srcs) {
-			const text = await this.env.io.read(src.path);
+			const text = await this.io.read(src.path);
 			if (text === null) continue;
 			const e = parseDoc(text, src.dayHeadings ? "" : date).entries.find((x) => x.id === id && x.date === date);
 			if (e) return { src, entry: e };
@@ -367,7 +525,7 @@ export class TimeStore {
 	}
 
 	private async write(src: Source, date: string, device: string, e: Entry): Promise<void> {
-		await this.env.io.process(src.path, (t) => {
+		await this.io.process(src.path, (t) => {
 			const l = new Lines(t);
 			putEntry(l, device, date, e, this.place(src.dayHeadings));
 			return l.toString();
@@ -421,15 +579,15 @@ export class TimeStore {
 		const loc = await this.locate(run.date, run.id);
 		if (!loc) return null;
 		if (end <= run.start) {
-			await this.env.io.process(loc.src.path, (t) => {
+			await this.io.process(loc.src.path, (t) => {
 				const l = new Lines(t);
-				removeEntry(l, run.id, run.device);
+				removeEntry(l, run.id, run.device, loc.src.dayHeadings ? run.date : undefined);
 				return l.toString();
 			});
 			return null;
 		}
 		const next: Entry = { ...loc.entry, end };
-		await this.env.io.process(loc.src.path, (t) => {
+		await this.io.process(loc.src.path, (t) => {
 			const l = new Lines(t);
 			replaceEntry(l, { ...next, device: loc.entry.device }, loc.src.dayHeadings, run.date);
 			return l.toString();
@@ -465,17 +623,20 @@ export class TimeStore {
 				hasId: true,
 			};
 			if (next.end !== null && next.end < next.start) next.end += DAY;
-			await this.env.io.process(loc.src.path, (t) => {
+			const archived = this.isArchive(loc.src.path);
+			await this.io.process(loc.src.path, (t) => {
 				const l = new Lines(t);
-				if (next.start === e.start) replaceEntry(l, { ...next, device: e.device }, loc.src.dayHeadings, date);
+				// An archived entry is changed on its own line, in its file: nothing else there moves.
+				if (next.start === e.start || archived) replaceEntry(l, { ...next, device: e.device }, loc.src.dayHeadings, date);
 				else {
 					// A new start time: take the line out and put it back in time order.
-					removeEntry(l, e.id, e.device);
+					removeEntry(l, e.id, e.device, loc.src.dayHeadings ? date : undefined);
 					putEntry(l, e.device, date, next, this.place(loc.src.dayHeadings));
 				}
 				return l.toString();
 			});
-			await this.totalsFor([date]);
+			// An archive stays apart from the daily notes: its edits write no totals into them.
+			if (!archived) await this.totalsFor([date]);
 		});
 	}
 
@@ -483,12 +644,12 @@ export class TimeStore {
 		return this.serial(async () => {
 			const loc = await this.locate(date, id);
 			if (!loc) return;
-			await this.env.io.process(loc.src.path, (t) => {
+			await this.io.process(loc.src.path, (t) => {
 				const l = new Lines(t);
-				removeEntry(l, id, loc.entry.device);
+				removeEntry(l, id, loc.entry.device, loc.src.dayHeadings ? date : undefined);
 				return l.toString();
 			});
-			await this.totalsFor([date]);
+			if (!this.isArchive(loc.src.path)) await this.totalsFor([date]);
 		});
 	}
 
@@ -528,7 +689,7 @@ export class TimeStore {
 	/** Writes the day's totals into its daily note's front matter, by line. Only when values change. */
 	async writeTotals(date: string): Promise<boolean> {
 		const path = this.dailyPathFor(date);
-		const text = await this.env.io.read(path);
+		const text = await this.io.read(path);
 		if (text === null) return false;
 		const day = await this.day(date);
 		const o = { prefix: this.shared.keyPrefix, keys: this.shared.keys, depth: this.shared.keyDepth, rounding: this.shared.rounding };
@@ -550,7 +711,7 @@ export class TimeStore {
 		// Try first, so a note whose keys are already right is not written at all.
 		const next = apply(text);
 		if (!changed || next === text) return false;
-		await this.env.io.process(path, apply);
+		await this.io.process(path, apply);
 		return true;
 	}
 
@@ -560,24 +721,24 @@ export class TimeStore {
 	flushWaiting(): Promise<number> {
 		return this.serial(async () => {
 			if (this.shared.storage !== "daily-note") return 0;
-			const text = await this.env.io.read(WAITING_PATH);
+			const text = await this.io.read(WAITING_PATH);
 			if (text === null) return 0;
 			const mine = parseDoc(text).entries.filter((e) => e.device === this.device);
 			let moved = 0;
 			for (const date of [...new Set(mine.map((e) => e.date))]) {
 				const path = this.dailyPathFor(date);
-				if ((await this.env.io.read(path)) === null) continue;
+				if ((await this.io.read(path)) === null) continue;
 				const list = mine.filter((e) => e.date === date);
-				await this.env.io.process(path, (t) => {
+				await this.io.process(path, (t) => {
 					const l = new Lines(t);
 					for (const e of list) putEntry(l, this.device, date, e, this.place(false));
 					return l.toString();
 				});
-				const check = parseDoc((await this.env.io.read(path)) ?? "", date).entries;
+				const check = parseDoc((await this.io.read(path)) ?? "", date).entries;
 				const ok = list.filter((e) => check.some((c) => c.id === e.id && c.device === this.device));
-				await this.env.io.process(WAITING_PATH, (t) => {
+				await this.io.process(WAITING_PATH, (t) => {
 					const l = new Lines(t);
-					for (const e of ok) removeEntry(l, e.id, this.device);
+					for (const e of ok) removeEntry(l, e.id, this.device, e.date);
 					return l.toString();
 				});
 				moved += ok.length;
@@ -592,10 +753,10 @@ export class TimeStore {
 		const out: { path: string; dayHeadings: boolean; entries: DocEntry[] }[] = [];
 		if (mode === "daily-note") {
 			const c = this.dailyConfig();
-			for (const path of this.env.io.list(c.folder)) {
+			for (const path of this.io.list(c.folder)) {
 				const date = dateOfDaily(path, c, this.env.fmt);
 				if (!date) continue;
-				const text = await this.env.io.read(path);
+				const text = await this.io.read(path);
 				if (text === null) continue;
 				const p = parseDoc(text, date);
 				if (p.entries.length) out.push({ path, dayHeadings: false, entries: p.entries });
@@ -604,11 +765,11 @@ export class TimeStore {
 		}
 		const name = mode === "month" ? this.shared.monthName : this.shared.yearName;
 		const pre = this.shared.folder.replace(/\/+$/, "") + "/";
-		for (const path of this.env.io.list(this.shared.folder)) {
+		for (const path of this.io.list(this.shared.folder)) {
 			if (!path.startsWith(pre) || path.slice(pre.length).includes("/")) continue;
 			const base = path.slice(pre.length, -3);
 			if (!this.env.fmt.parse(base, name) && !this.env.fmt.parse(base + (mode === "year" ? "-01-01" : "-01"), name + (mode === "year" ? "-MM-DD" : "-DD"))) continue;
-			const text = await this.env.io.read(path);
+			const text = await this.io.read(path);
 			if (text === null) continue;
 			const p = parseDoc(text);
 			if (p.entries.length) out.push({ path, dayHeadings: true, entries: p.entries });
@@ -616,10 +777,15 @@ export class TimeStore {
 		return out;
 	}
 
+	/** Every archive file with its entries (for export and backup). */
+	async archiveEntries(): Promise<{ path: string; dayHeadings: boolean; entries: DocEntry[] }[]> {
+		return (await this.archives()).map((a) => ({ path: a.path, dayHeadings: true, entries: [...a.byDate.values()].flat() }));
+	}
+
 	/** Entries waiting for their daily notes (every device's). */
 	async waitingEntries(): Promise<DocEntry[]> {
 		if (this.shared.storage !== "daily-note") return [];
-		const t = await this.env.io.read(WAITING_PATH);
+		const t = await this.io.read(WAITING_PATH);
 		return t === null ? [] : parseDoc(t).entries;
 	}
 
@@ -646,7 +812,7 @@ export class TimeStore {
 					byTarget.get(k)!.list.push(e);
 				}
 			for (const { src, list } of byTarget.values()) {
-				await this.env.io.process(src.path, (t) => {
+				await this.io.process(src.path, (t) => {
 					const l = new Lines(t);
 					for (const e of list) {
 						const have = parseDoc(l, src.dayHeadings ? "" : e.date).entries.some((x) => x.id === e.id && x.device === e.device && x.date === e.date);
@@ -658,7 +824,7 @@ export class TimeStore {
 			// Check, then remove what made it across.
 			const there = new Set<string>();
 			for (const { src, list } of byTarget.values()) {
-				const text = (await this.env.io.read(src.path)) ?? "";
+				const text = (await this.io.read(src.path)) ?? "";
 				for (const e of list) {
 					const date = src.dayHeadings ? "" : e.date;
 					if (parseDoc(text, date).entries.some((x) => x.id === e.id && x.device === e.device && x.date === e.date)) there.add(`${e.device}|${e.date}|${e.id}`);
@@ -666,11 +832,11 @@ export class TimeStore {
 			}
 			let moved = 0, kept = 0;
 			for (const f of files) {
-				await this.env.io.process(f.path, (t) => {
+				await this.io.process(f.path, (t) => {
 					const l = new Lines(t);
 					for (const e of f.entries) {
 						if (there.has(`${e.device}|${e.date}|${e.id}`)) {
-							removeEntry(l, e.id, e.device);
+							removeEntry(l, e.id, e.device, f.dayHeadings ? e.date : undefined);
 							moved++;
 						} else kept++;
 					}
@@ -690,7 +856,7 @@ export class TimeStore {
 		const folders = [this.dailyConfig().folder, this.shared.folder];
 		const seen = new Set<string>();
 		for (const folder of folders)
-			for (const p of this.env.io.list(folder)) {
+			for (const p of this.io.list(folder)) {
 				const m = /^(.*)\.sync-conflict-[\w-]+\.md$/.exec(p);
 				if (!m || seen.has(p)) continue;
 				seen.add(p);
@@ -706,15 +872,15 @@ export class TimeStore {
 	 */
 	mergeCopy(copy: string, original: string): Promise<number> {
 		return this.serial(async () => {
-			const a = await this.env.io.read(original);
-			const b = await this.env.io.read(copy);
+			const a = await this.io.read(original);
+			const b = await this.io.read(copy);
 			if (a === null || b === null) return 0;
 			const date = this.dateOf(original);
 			const dayHeadings = date === null;
 			const theirs = parseDoc(b, date ?? "").entries;
-			const copyNewer = this.env.io.mtime(copy) > this.env.io.mtime(original);
+			const copyNewer = this.io.mtime(copy) > this.io.mtime(original);
 			let n = 0;
-			await this.env.io.process(original, (t) => {
+			await this.io.process(original, (t) => {
 				const l = new Lines(t);
 				const mine = parseDoc(l, date ?? "").entries;
 				for (const e of theirs) {
@@ -753,11 +919,11 @@ export class TimeStore {
 	async addSectionToTemplate(): Promise<string | null> {
 		const tp = templatePath(this.dailyConfig());
 		if (!tp) return null;
-		const text = await this.env.io.read(tp);
+		const text = await this.io.read(tp);
 		if (text === null) return null;
 		const add = this.templateSection(text);
 		if (!add) return tp;
-		await this.env.io.process(tp, (t) => {
+		await this.io.process(tp, (t) => {
 			const l = new Lines(t);
 			let n = l.length;
 			while (n > 0 && l.lines[n - 1].trim() === "") n--;
@@ -771,18 +937,15 @@ export class TimeStore {
 /** Unreadable lines under one day heading of a month or year file. */
 function countBadFor(text: string, date: string): number {
 	const l = new Lines(text);
-	const p = parseDoc(l);
-	let n = 0;
-	for (const b of p.bad) {
-		// The day heading above the bad line.
-		for (let i = b.line - 1; i >= 0; i--) {
-			const m = /^#{1,6}\s+(\d{4}-\d{2}-\d{2})\s*$/.exec(l.lines[i]);
-			if (m) {
-				if (m[1] === date) n++;
-				break;
-			}
-			if (/^\s*%%\s*hours\s/.test(l.lines[i])) break;
-		}
+	return parseDoc(l).bad.filter((b) => dayAbove(l, b.line) === date).length;
+}
+
+/** The day heading above a line inside a region, or null when there is none before the region opens. */
+function dayAbove(l: Lines, line: number): string | null {
+	for (let i = line - 1; i >= 0; i--) {
+		const m = /^#{1,6}\s+(\d{4}-\d{2}-\d{2})\s*$/.exec(l.lines[i]);
+		if (m) return m[1];
+		if (/^\s*%%\s*hours\s/.test(l.lines[i])) return null;
 	}
-	return n;
+	return null;
 }

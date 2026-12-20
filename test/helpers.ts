@@ -8,6 +8,8 @@ export class MemVault implements Io {
 	files = new Map<string, string>();
 	times = new Map<string, number>();
 	writes = new Map<string, number>();
+	/** Every read per path. */
+	reads = new Map<string, number>();
 	private tick = 1;
 
 	constructor(init: Record<string, string> = {}) {
@@ -20,6 +22,7 @@ export class MemVault implements Io {
 	}
 
 	async read(path: string) {
+		this.reads.set(path, (this.reads.get(path) ?? 0) + 1);
 		return this.files.has(path) ? this.files.get(path)! : null;
 	}
 	async process(path: string, fn: (t: string) => string) {
@@ -41,6 +44,14 @@ export class MemVault implements Io {
 	}
 	mtime(path: string) {
 		return this.times.get(path) ?? 0;
+	}
+	size(path: string) {
+		return this.files.get(path)?.length ?? -1;
+	}
+	async delete(path: string) {
+		this.files.delete(path);
+		this.times.delete(path);
+		return true;
 	}
 	get(path: string) {
 		return this.files.get(path);

@@ -1,5 +1,15 @@
 # What's new
 
+## 0.1.2
+
+**Imported time lives in its own file.**
+
+- Time brought in from another app (from ObsiTime's Import) sits in one file, `Obsi/ObsiTime/Imported from <app>.md`, never in your daily notes. Today, the hours block and Review count it like any day.
+- Delete that file and the imported time is gone, all at once.
+- Editing an imported entry changes its line in that file, and nothing else.
+- Reading a year in Review is quicker: the imported file and Waiting.md are read once, not once per day.
+- An entry in a daily note wins over the same entry in an imported file.
+
 ## 0.1.1
 
 **Hours works fully on its own.**

@@ -270,10 +270,14 @@ export function putEntry(l: Lines, device: string, date: string, e: Entry, place
 	l.insert(slot(l, days[k].line + 1, to, e.start), line);
 }
 
-/** Removes the entry with this id from any region (or only `device`'s). Drops a day heading left empty. */
-export function removeEntry(l: Lines, id: string, device?: string): boolean {
+/**
+ * Removes the entry with this id from any region (or only `device`'s). Drops a day heading left empty.
+ * `date`: in a file with day headings, only the entry under that day (ids made from start and path repeat on
+ * other days).
+ */
+export function removeEntry(l: Lines, id: string, device?: string, date?: string): boolean {
 	const p = parseDoc(l, "x");
-	const e = p.entries.find((x) => x.id === id && (!device || x.device === device));
+	const e = p.entries.find((x) => x.id === id && (!device || x.device === device) && (!date || x.date === date));
 	if (!e) return false;
 	l.remove(e.line);
 	// A day heading with nothing under it now.
@@ -288,7 +292,8 @@ export function removeEntry(l: Lines, id: string, device?: string): boolean {
 /** Changes one entry's line wherever it is (any region). For edits the person makes on purpose. */
 export function replaceEntry(l: Lines, e: Entry & { device: string }, dayHeadings: boolean, date: string): boolean {
 	const p = parseDoc(l, dayHeadings ? "" : date);
-	const old = p.entries.find((x) => x.id === e.id && x.device === e.device);
+	// With day headings, only the entry under `date`: the same id may be on another day.
+	const old = p.entries.find((x) => x.id === e.id && x.device === e.device && (!dayHeadings || x.date === date));
 	if (!old) return false;
 	l.lines[old.line] = formatLine(e);
 	return true;

@@ -45,6 +45,16 @@ export class VaultIo implements Io {
 	mtime(path: string): number {
 		return this.file(path)?.stat.mtime ?? 0;
 	}
+
+	size(path: string): number {
+		return this.file(path)?.stat.size ?? -1;
+	}
+
+	async delete(path: string): Promise<boolean> {
+		const f = this.file(path);
+		if (f) await this.app.fileManager.trashFile(f);
+		return true;
+	}
 }
 
 /** Obsidian's own moment, so formats match the daily notes plugin exactly. */
