@@ -46,7 +46,25 @@ export class TodayView extends ItemView {
 		this.registerEvent(this.plugin.events.on("change", () => void this.draw()));
 		this.registerEvent(this.plugin.events.on("tick", () => this.tick()));
 		this.registerEvent(this.plugin.events.on("minute", () => void this.draw()));
+		this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => leaf === this.leaf && this.showTab()));
+		this.registerEvent(this.app.workspace.on("resize", () => this.showTab()));
 		await this.draw();
+		this.showTab();
+	}
+
+	/**
+	 * A sidebar holding more tabs than fit scrolls its tab strip sideways, with no scrollbar. On Windows and
+	 * Linux the last tab then sits under the window's minimise, maximise and close buttons, out of reach.
+	 * Slide the strip, and only the strip, so this tab can be seen and tapped. Nothing else is scrolled.
+	 */
+	showTab() {
+		const tab = this.containerEl.closest(".workspace-tabs")?.querySelector<HTMLElement>(`.workspace-tab-header[data-type="${TODAY_VIEW}"]`);
+		const strip = tab?.parentElement;
+		if (!tab || !strip || strip.scrollWidth <= strip.clientWidth) return;
+		const s = strip.getBoundingClientRect();
+		const t = tab.getBoundingClientRect();
+		if (t.right > s.right) strip.scrollLeft += Math.ceil(t.right - s.right);
+		else if (t.left < s.left) strip.scrollLeft -= Math.ceil(s.left - t.left);
 	}
 
 	private tick() {

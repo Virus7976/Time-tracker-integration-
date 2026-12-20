@@ -346,6 +346,7 @@ export default class HoursPlugin extends Plugin {
 		if (!leaf) return;
 		await leaf.setViewState({ type: TODAY_VIEW, active: true });
 		await this.app.workspace.revealLeaf(leaf);
+		if (leaf.view instanceof TodayView) leaf.view.showTab();
 	}
 
 	async openReview() {

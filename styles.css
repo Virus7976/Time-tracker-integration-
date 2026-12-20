@@ -86,7 +86,9 @@
 .hours-bar-gap:hover {
 	background: var(--background-modifier-hover);
 }
-.is-clickable { cursor: var(--cursor); }
+.hours-today .is-clickable,
+.hours-review .is-clickable,
+.hours-block .is-clickable { cursor: var(--cursor); }
 .hours-ticks {
 	position: relative;
 	height: 1.2em;
@@ -310,6 +312,11 @@
 	padding: var(--size-4-2) var(--size-4-3) var(--size-4-6);
 	overflow-y: auto;
 	flex: 1;
+}
+/* Phone side panel: Obsidian pins the buttons row to the bottom, over the list. Leave room so the last
+   entry can scroll clear of it. With the floating bar on, Obsidian's own 96px wins. */
+.is-phone .workspace-drawer .hours-today-body {
+	padding-bottom: calc(var(--touch-size-m, 44px) + var(--size-4-8));
 }
 .hours-now {
 	padding: var(--size-4-3);

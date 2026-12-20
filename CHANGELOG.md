@@ -1,5 +1,12 @@
 # What's new
 
+## 0.1.3
+
+**Today stays in reach in the side bar.**
+
+- On a computer, when the side bar has more tabs than fit, Today's tab could sit under the window's minimise and close buttons. Opening Today now slides the tab strip so its tab shows and can be clicked.
+- On a phone without the floating bar, the last entry in Today could hide under the buttons row at the bottom. It now scrolls clear.
+
 ## 0.1.2
 
 **Imported time lives in its own file.**
