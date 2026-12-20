@@ -1,5 +1,12 @@
 # What's new
 
+## 0.1.8
+
+**Windows task switcher.**
+
+- On Windows, Settings › Windows task switcher saves a small always-on-top window (needs AutoHotkey v2). Start, switch and stop timers from any app. Ctrl+Alt+T shows or hides it.
+- It writes your daily notes the same way Hours does, and refuses to write when it is not sure.
+
 ## 0.1.7
 
 **Review is a Bases table.**

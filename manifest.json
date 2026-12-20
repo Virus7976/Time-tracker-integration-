@@ -1,7 +1,7 @@
 {
 	"id": "hours",
 	"name": "Hours",
-	"version": "0.1.7",
+	"version": "0.1.8",
 	"minAppVersion": "1.13.2",
 	"description": "Track your day in your daily notes. Rate how each part went, add a line about it, and read it back like a diary.",
 	"author": "Virus7976",
