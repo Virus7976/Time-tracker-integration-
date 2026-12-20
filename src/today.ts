@@ -5,7 +5,7 @@
  * Switch; recents (one tap = switch); today's bar and entries, with a menu on each row.
  */
 import { Component, ItemView, setIcon, type WorkspaceLeaf } from "obsidian";
-import type { Day, DayEntry, Gap } from "./core/day";
+import { newestFirst, type Day, type DayEntry } from "./core/day";
 import { keyOf } from "./core/paths";
 import { joinNote, tagsOf, withoutTags } from "./core/tags";
 import { clock, duration, hhmm } from "./core/time";
@@ -278,7 +278,8 @@ export class TodayView extends ItemView {
 		const box = this.section(b, "today", "Today", day.total ? duration(day.total) : "");
 		dayBar(box, day, { rows, onEntry: (e) => editEntry(this.plugin, e), onGap: (g) => fillGap(this.plugin, day.date, g) });
 		const ul = box.createDiv({ cls: "hours-entries" });
-		const items: (DayEntry | Gap)[] = [...day.entries, ...day.gaps.filter((g) => g.end - g.start >= 5)].sort((x, y) => x.start - y.start);
+		// Newest first: what runs now on top, gaps between their neighbours.
+		const items = newestFirst(day.entries, day.gaps, 5);
 		if (!day.entries.length) ul.createDiv({ cls: "hours-empty", text: "Nothing tracked yet today." });
 		for (const it of items) {
 			if ("id" in it) entryRow(ul, it, this.plugin, { rate: true, markdown: { component: this.part, sourcePath: "" } });

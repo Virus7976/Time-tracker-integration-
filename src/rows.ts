@@ -57,20 +57,7 @@ export function entryRow(parent: HTMLElement, e: DayEntry, plugin: HoursPlugin, 
 	dot(line, e.shown, store.rowMap());
 	pathText(line, e.shown);
 	ratingMark(line, e.rating, scale);
-	if (e.note) {
-		const n = inner.createDiv({ cls: "hours-entry-note" });
-		if (o.markdown) {
-			void MarkdownRenderer.render(plugin.app, e.note, n, o.markdown.sourcePath, o.markdown.component).then(() => {
-				// A one-line note renders as a paragraph; keep it inline.
-				const p = n.querySelector("p");
-				if (p && n.childElementCount === 1) p.replaceWith(...Array.from(p.childNodes));
-				if (o.mark?.length) markWords(n, o.mark);
-				wireTags(plugin.app, n);
-				// Clicking a link opens it, not the edit box.
-				n.querySelectorAll("a").forEach((a) => a.addEventListener("click", (ev) => ev.stopPropagation()));
-			});
-		} else plainNote(plugin, n, e.note);
-	}
+	if (e.note) noteInto(plugin, inner.createDiv({ cls: "hours-entry-note" }), e.note, o);
 	if (o.rate && e.rating === null && !e.running && scale !== "off") {
 		const faces = line.createDiv({ cls: "hours-entry-rate" });
 		for (const [value, label, ic] of ratingChoices(scale)) {
@@ -190,6 +177,59 @@ export function entryMenu(plugin: HoursPlugin, e: DayEntry, at: { x: number; y: 
 	);
 	m.showAtPosition(at);
 	return m;
+}
+
+/** An entry's note: markdown (links, tags as tags) when a component is given, else text with tags. */
+function noteInto(plugin: HoursPlugin, n: HTMLElement, note: string, o: RowOptions): void {
+	if (o.markdown) {
+		void MarkdownRenderer.render(plugin.app, note, n, o.markdown.sourcePath, o.markdown.component).then(() => {
+			// A one-line note renders as a paragraph; keep it inline.
+			const p = n.querySelector("p");
+			if (p && n.childElementCount === 1) p.replaceWith(...Array.from(p.childNodes));
+			if (o.mark?.length) markWords(n, o.mark);
+			wireTags(plugin.app, n);
+			// Clicking a link opens it, not the edit box.
+			n.querySelectorAll("a").forEach((a) => a.addEventListener("click", (ev) => ev.stopPropagation()));
+		});
+	} else plainNote(plugin, n, note);
+}
+
+/** A cell of a Bases-style table row (.bases-td > .bases-table-cell). */
+export function tableCell(tr: HTMLElement, key: string): HTMLElement {
+	return tr.createDiv({ cls: "bases-td", attr: { "data-property": `hours.${key}` } }).createDiv({ cls: `bases-table-cell hours-cell-${key}` });
+}
+
+/**
+ * A row of a Bases table (.bases-tr) for an entry: time, path, note, how it went, minutes. It is also a
+ * tree-item-self, so arrow keys and Sidebar Jump stop on it. Click edits; right-click opens the menu.
+ */
+export function entryTableRow(parent: HTMLElement, e: DayEntry, plugin: HoursPlugin, o: RowOptions = {}): HTMLElement {
+	const store = plugin.store;
+	const tr = parent.createDiv({ cls: "bases-tr tree-item-self hours-tr hours-entry" + (e.running ? " is-running" : ""), attr: { "data-hours-focus": `entry-${e.date}-${e.id}` } });
+	tableCell(tr, "time").setText(rangeText(e));
+	const path = tableCell(tr, "path");
+	dot(path, e.shown, store.rowMap());
+	pathText(path, e.shown);
+	const note = tableCell(tr, "note");
+	if (e.note) noteInto(plugin, note.createSpan({ cls: "hours-entry-note" }), e.note, o);
+	ratingMark(tableCell(tr, "rating"), e.rating, store.shared.rating);
+	tableCell(tr, "min").createSpan({ cls: "hours-entry-min", text: duration(e.min) });
+	if (o.mark?.length) {
+		markWords(path, o.mark);
+	}
+	clickable(tr, `Edit ${e.shown} ${rangeText(e)}`, () => editEntry(plugin, e));
+	onMenu(tr, (at) => entryMenu(plugin, e, at));
+	return tr;
+}
+
+/** A gap as a Bases table row: time, how long, Fill. Click fills it. */
+export function gapTableRow(parent: HTMLElement, date: string, g: Gap, plugin: HoursPlugin): HTMLElement {
+	const tr = parent.createDiv({ cls: "bases-tr tree-item-self hours-tr hours-gap", attr: { "data-hours-focus": `gap-${date}-${g.start}` } });
+	tableCell(tr, "time").setText(`${hhmm(g.start)} – ${hhmm(g.end)}`);
+	tableCell(tr, "gap").setText(`Not tracked · ${duration(g.end - g.start)}`);
+	tableCell(tr, "fill").createSpan({ cls: "hours-gap-fill", text: "Fill" });
+	clickable(tr, `Fill ${hhmm(g.start)} to ${hhmm(g.end)}`, () => fillGap(plugin, date, g));
+	return tr;
 }
 
 /** A note as text, with its #tags as tags that open search. */

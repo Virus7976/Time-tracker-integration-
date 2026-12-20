@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseDoc } from "../src/core/doc";
-import { buildDays, resolveEnds, sumDays, keyValues, staleKeys, pathKey } from "../src/core/day";
+import { buildDays, newestFirst, resolveEnds, sumDays, keyValues, staleKeys, pathKey } from "../src/core/day";
 import { Aliases } from "../src/core/paths";
 import { DESIGN_NOTE } from "./notes";
 
@@ -116,4 +116,29 @@ test("stale keys: only path keys for paths we know, never the person's own keys"
 	const st = staleKeys(["time-total", "time-school", "time-phone", "time-zone", "m_log"], fresh, ["School", "Phone"], { prefix: "time-", keys: ["paths"], depth: 1, rounding: 1 });
 	assert.deepEqual(st, ["time-phone"]);
 	assert.equal(pathKey("Body Care/Eat", "time-"), "time-body-care-eat");
+});
+
+test("newestFirst: running entry on top, then newer to older, each gap between its neighbours", () => {
+	const text = [
+		"# Time",
+		"%% hours phone %%",
+		"- 04:50 – 04:52 **School** ^a1",
+		"- 04:53 – 05:56 **School/Math** ^a2",
+		"- 06:03 – 06:47 **Food** ^a3",
+		"- 08:10 – **School** ^a4",
+		"%% /hours phone %%",
+		"",
+	].join("\n");
+	const [d] = buildDays(["2026-12-20"], { entries: entries(text, "2026-12-20"), now: { date: "2026-12-20", minute: 8 * 60 + 30 } });
+	const order = newestFirst(d.entries, d.gaps, 5).map((x) => ("id" in x ? x.id : `gap ${x.start}-${x.end}`));
+	// 04:52–04:53 (1 min) is left out; 05:56–06:03 and 06:47–08:10 sit between their neighbours.
+	assert.deepEqual(order, ["a4", `gap ${6 * 60 + 47}-${8 * 60 + 10}`, "a3", `gap ${5 * 60 + 56}-${6 * 60 + 3}`, "a2", "a1"]);
+	assert.equal(d.entries.find((e) => e.id === "a4")!.running, true);
+	// Every gap shows when no minimum is given.
+	assert.equal(newestFirst(d.entries, d.gaps).length, 4 + d.gaps.length);
+});
+
+test("newestFirst: an entry and a gap starting the same minute put the entry first", () => {
+	const out = newestFirst([{ id: "e", start: 60 }], [{ start: 60, end: 90 }]);
+	assert.deepEqual(out.map((x) => ("id" in x ? "entry" : "gap")), ["entry", "gap"]);
 });

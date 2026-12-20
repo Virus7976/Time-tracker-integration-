@@ -1,5 +1,20 @@
 # What's new
 
+## 0.1.7
+
+**Review is a Bases table.**
+
+- Diary shows what a Bases table view shows under its toolbar: a header row (Time, Path, Note, How it went, Duration), one group per day with the date, the day's total and ★ in its heading, and a row per entry.
+- It uses the full width of the pane, like Bases. Notes keep their tags as tags; what runs now shows its minutes in the accent colour.
+- Gaps, Each day and Rating by path are tables too. Where it went stays a tree.
+- Click a row to edit it, right-click for its menu. Arrow keys move through rows and fold days; Sidebar Jump reaches every row.
+- In a side bar the Note column gives way, so the rest fits without scrolling.
+
+**Newest first.**
+
+- Today's list and each day in Review start with what runs now, then the most recent entry, down to the first one of the day. Gaps sit between the entries around them.
+- The day strip still runs from midnight on the left to midnight on the right.
+
 ## 0.1.6
 
 - Settings end with Part of the Obsi family: ObsiTube, ObsiRead, ObsiLearn, ObsiTime, Clips, Reel and Spaced Writing, each with Get it.

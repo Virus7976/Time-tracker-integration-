@@ -519,42 +519,135 @@
 	.hours-review-nav { margin-inline-start: auto; }
 }
 
-/* The list: core Search's results, at the note width when "Readable line length" is on. */
-.hours-review-body {
+/* The body is what a Bases table view renders: .bases-view > .bases-thead + .bases-table-container >
+   .bases-table (one per group) > .bases-group-heading + .bases-tbody > .bases-tr > .bases-td >
+   .bases-table-cell. Obsidian's own rules give the colours, borders, row height, hover and sticky header.
+   Bases places rows and cells with measured absolute positions; ours flow, with a grid for the columns. */
+.hours-review .bases-view {
+	--bases-table-container-border-width: 0;
+	--bases-table-container-border-radius: 0;
 	flex: 1;
-	overflow-y: auto;
-	padding: var(--size-4-3) var(--size-4-3) var(--size-4-8);
+	container-type: inline-size;
+	container-name: hours-review;
 }
+.hours-review .bases-view .bases-table,
+.hours-review .bases-view .bases-tr,
+.hours-review .bases-view .bases-td { position: relative; }
+.hours-review .bases-view .bases-tr {
+	display: grid;
+	grid-template-columns: var(--hours-cols);
+	width: 100%;
+	min-width: var(--hours-min, 0);
+}
+.hours-review .bases-view .bases-thead { min-width: var(--hours-min, 0); }
+.hours-review .bases-view .bases-td {
+	height: var(--bases-table-row-height);
+	min-width: 0;
+	flex: none;
+}
+.hours-review .bases-table + .bases-table { margin-top: var(--bases-table-group-gap); }
+.hours-review .hours-table + .hours-table { margin-top: var(--size-4-6); }
+.hours-review .bases-table-container { min-width: var(--hours-min, 0); }
+
+/* A cell: one line, Bases' font size and padding. */
+.hours-review .bases-table-cell {
+	align-items: center;
+	gap: var(--size-2-3);
+	padding: 0 var(--size-4-2);
+	font-size: var(--bases-table-font-size);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.hours-review .bases-table-cell > * { min-width: 0; }
+.hours-cell-path .hours-path,
+.hours-cell-note .hours-entry-note {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.hours-cell-note .hours-entry-note { padding: 0; color: var(--text-normal); font-size: inherit; }
+.hours-cell-time,
+.hours-cell-min,
+.hours-cell-good,
+.hours-cell-stars,
+.hours-cell-day { font-variant-numeric: tabular-nums; }
+.hours-cell-min,
+.hours-cell-good,
+.hours-cell-stars { justify-content: flex-end; }
+.hours-review .bases-thead .bases-td[data-property="hours.min"] .bases-table-header-label,
+.hours-review .bases-thead .bases-td[data-property="hours.good"] .bases-table-header-label,
+.hours-review .bases-thead .bases-td[data-property="hours.stars"] .bases-table-header-label { margin-inline-start: auto; }
+.hours-review .bases-thead .bases-table-header { justify-content: flex-start; }
+.hours-cell-rating { justify-content: center; }
+.hours-cell-rating .hours-face,
+.hours-cell-rating .hours-stars { margin: 0; }
+.hours-cell-path .hours-dot { margin: 0; }
+.hours-entry.is-running .hours-cell-min { color: var(--text-accent); }
+.hours-cell-meter .hours-meter { flex: 1; }
+.hours-cell-gap { color: var(--text-muted); }
+.hours-gap .hours-cell-fill { justify-content: flex-end; }
+.hours-review .hours-gap:hover .hours-gap-fill,
+.hours-review .hours-gap:focus-visible .hours-gap-fill { opacity: 1; }
+
+/* The columns of each table. */
+.hours-cols-diary { --hours-cols: 8.5em minmax(9em, 1fr) minmax(10em, 2.5fr) 7.5em 6em; --hours-min: 620px; }
+.hours-cols-gaps { --hours-cols: 8.5em 1fr 6em; }
+.hours-cols-days { --hours-cols: 9em minmax(8em, 1fr) 6em 6em; --hours-min: 420px; }
+.hours-cols-paths { --hours-cols: minmax(9em, 1fr) 7.5em 6em 6em; --hours-min: 420px; }
+
+/* Rows and group headings are also tree items (for the arrow keys and Sidebar Jump): drop the tree look. */
+.hours-review .bases-view .tree-item-self {
+	margin: 0;
+	padding: 0;
+	border-radius: 0;
+	color: var(--text-normal);
+	font-size: inherit;
+	font-weight: inherit;
+	line-height: inherit;
+}
+.hours-review .bases-view .tree-item-self::before { content: none; }
+.hours-review .bases-view .bases-tbody.tree-item-children {
+	margin: 0;
+	padding: 0;
+	border: none;
+}
+.hours-review .bases-view .bases-tr.tree-item-self { align-items: stretch; }
+body:not(.is-grabbing) .hours-review .bases-tbody .bases-tr.is-clickable:hover { background-color: var(--bases-table-row-background-hover); }
+.hours-review .bases-view .bases-tr:focus-visible,
+.hours-review .bases-view .bases-group-heading:focus-visible {
+	outline: none;
+	box-shadow: inset 0 0 0 2px var(--background-modifier-border-focus);
+}
+.hours-review .bases-group-heading.tree-item-self {
+	display: flex;
+	align-items: center;
+	padding-inline: var(--size-4-2);
+	height: var(--bases-table-row-height);
+}
+.hours-review .bases-group-heading .hours-group-count { font-variant-numeric: tabular-nums; }
+.hours-review .bases-group-heading .collapse-indicator { color: var(--text-faint); }
+
+/* A narrow pane, such as a side bar: the note gives way; the rest still fits without scrolling. */
+@container hours-review (width < 520px) {
+	.hours-cols-diary { --hours-cols: 7.5em minmax(6em, 1fr) 2.5em 4.5em; --hours-min: 0; }
+	.hours-cols-diary .bases-td[data-property="hours.note"] { display: none; }
+	.hours-cols-diary .bases-td[data-property="hours.rating"] .bases-table-header-name,
+	.hours-cols-diary .bases-td[data-property="hours.min"] .bases-table-header-name { display: none; }
+	.hours-cols-days,
+	.hours-cols-paths { --hours-min: 0; }
+	.hours-cols-paths { --hours-cols: minmax(6em, 1fr) 2.5em 4em 4.5em; }
+	.hours-cols-paths .bases-td[data-property="hours.rating"] .bases-table-header-name { display: none; }
+}
+
+/* Where it went is a tree, not a table: it keeps to the note width, with the table's side padding. */
 .hours-review-inner.is-readable-line-width {
 	max-width: var(--file-line-width);
 	margin-inline: auto;
+	padding: var(--size-4-3) var(--size-4-2) var(--size-4-8);
 }
-.hours-review .hours-section + .hours-section,
-.hours-review .hours-worth + .hours-section { margin-top: var(--size-4-2); }
-.hours-review .hours-section-title .tree-item-inner { font-size: var(--nav-item-size); }
-.hours-review .hours-section > .tree-item-children { padding-top: var(--size-2-1); }
-.hours-review .hours-worth { margin: 0 var(--size-4-2) var(--size-4-3); }
-.hours-review .hours-empty { padding: var(--size-4-2); }
-.hours-worth-day .tree-item-inner,
-.hours-rating-path .tree-item-inner {
-	display: flex;
-	align-items: center;
-	flex: 1;
-	min-width: 0;
-	gap: var(--size-4-2);
-	font-size: var(--font-ui-small);
-}
-.hours-worth-day,
-.hours-rating-path {
-	align-items: center;
-	min-height: var(--hours-tap);
-}
-.hours-worth-day .hours-meter { flex: 1; }
-.hours-worth-day .tree-item-flair-outer { min-width: 8.5em; justify-content: flex-end; }
-.hours-worth-day .tree-item-flair,
-.hours-rating-path .tree-item-flair { font-variant-numeric: tabular-nums; }
-.hours-rating-path .hours-dot { margin-inline-end: 0; }
-.hours-rating-path .hours-face { margin-inline-start: 0; }
+.hours-review .hours-worth { margin: var(--size-4-3) var(--size-4-2) var(--size-4-4); }
+.hours-review .hours-empty { padding: var(--size-4-3) var(--size-4-2); }
 
 /* ---------------------------------------------------------------- Code block */
 

@@ -8,12 +8,12 @@
  * line length" is on.
  */
 import { Component, ItemView, Menu, setIcon, setTooltip, type WorkspaceLeaf } from "obsidian";
-import { buildDays, sumDays, type Day } from "./core/day";
+import { buildDays, newestFirst, sumDays, type Day, type DayEntry } from "./core/day";
 import type { DocEntry } from "./core/doc";
 import { segments } from "./core/paths";
 import { addDays, duration, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
 import { dot, ratingMark, totalsTree, worthLine } from "./render";
-import { clickable, entryRow, gapRow, rowKeys, section } from "./rows";
+import { clickable, entryTableRow, gapTableRow, rowKeys, tableCell } from "./rows";
 import type HoursPlugin from "./main";
 
 export const REVIEW_VIEW = "hours-review";
@@ -205,7 +205,8 @@ export class ReviewView extends ItemView {
 			}
 		});
 
-		this.scroller = root.createDiv({ cls: "hours-review-body" });
+		// What a Bases table view renders under its toolbar: the scrolling .bases-view.
+		this.scroller = root.createDiv({ cls: "bases-view hours-review-body", attr: { "data-view-type": "table" } });
 		this.body = this.scroller.createDiv({ cls: "hours-review-inner" });
 		this.scroller.addEventListener("keydown", (ev) => rowKeys(this.scroller, ev));
 		this.addChild(this.part);
@@ -281,7 +282,9 @@ export class ReviewView extends ItemView {
 		this.dateBtn.label.setText(when);
 		setIcon(this.dateBtn.icon, RANGES.find(([r]) => r === this.range)![2]);
 		this.dateBtn.el.setAttr("aria-label", `${when} (${this.range}). Pick day, week or month`);
-		this.body.toggleClass("is-readable-line-width", this.readable());
+		// Tables use the pane's full width, as Bases does; the Where it went tree keeps to the note width.
+		this.body.toggleClass("is-readable-line-width", this.tab === "where" && this.readable());
+		this.scroller.toggleClass("is-grouped", this.tab === "diary" || this.tab === "gaps");
 		let days: Day[];
 		try {
 			days = searching ? await this.allDays() : await this.plugin.store.days(from, to);
@@ -311,11 +314,49 @@ export class ReviewView extends ItemView {
 		this.body.createDiv({ cls: "search-empty-state hours-empty", text });
 	}
 
-	/** A day as core Search shows a file: a folding row, the date, its total as the flair. */
-	private daySection(d: Day, flair: string): HTMLElement {
-		const kids = section(this.body, `day-${d.date}`, longDate(d.date), this.collapsed, { flair, itemCls: "search-result hours-day", selfCls: "search-result-file-title" });
-		kids.addClass("hours-entries");
-		return kids;
+	/** A Bases table header row: the column names with their icons. Sticks to the top as it scrolls. */
+	private table(cols: string, heads: [string, string, string][]): HTMLElement {
+		const wrap = this.body.createDiv({ cls: `hours-table hours-cols-${cols}` });
+		const tr = wrap.createDiv({ cls: "bases-thead" }).createDiv({ cls: "bases-tr" });
+		for (const [key, name, ic] of heads) {
+			const label = tr.createDiv({ cls: "bases-td", attr: { "data-property": `hours.${key}` } }).createDiv({ cls: "bases-table-header" }).createDiv({ cls: "bases-table-header-label" });
+			setIcon(label.createDiv({ cls: "bases-table-header-icon" }), ic);
+			label.createDiv({ cls: "bases-table-header-name", text: name });
+		}
+		return wrap.createDiv({ cls: "bases-table-container" });
+	}
+
+	/**
+	 * A group of a Bases table: the heading (value, then our count: a day's total and rating), the rows
+	 * under it. Folds like Bases; it is also a tree item, so arrow keys and Sidebar Jump fold it too.
+	 */
+	private group(container: HTMLElement, key: string, value: string, count: string): HTMLElement {
+		const shut = this.collapsed.has(key);
+		const item = container.createDiv({ cls: "bases-table tree-item hours-section" + (shut ? " is-collapsed" : "") });
+		const head = item.createDiv({ cls: "bases-group-heading mod-collapsible tree-item-self hours-section-title", attr: { role: "button", tabindex: "0", "aria-expanded": String(!shut), "data-hours-focus": `section-${key}` } });
+		head.createDiv({ cls: "bases-group-value", text: value });
+		if (count) head.createDiv({ cls: "bases-group-property hours-group-count", text: count });
+		const arrow = head.createDiv({ cls: "collapse-indicator collapse-icon" + (shut ? " is-collapsed" : "") });
+		setIcon(arrow, "chevron-right");
+		const body = item.createDiv({ cls: "bases-tbody tree-item-children" });
+		body.toggle(!shut);
+		const flip = () => {
+			const nowShut = !this.collapsed.has(key);
+			if (nowShut) this.collapsed.add(key);
+			else this.collapsed.delete(key);
+			item.toggleClass("is-collapsed", nowShut);
+			arrow.toggleClass("is-collapsed", nowShut);
+			head.setAttr("aria-expanded", String(!nowShut));
+			body.toggle(!nowShut);
+		};
+		head.addEventListener("click", flip);
+		head.addEventListener("keydown", (ev) => {
+			if (ev.key === "Enter" || ev.key === " ") {
+				ev.preventDefault();
+				flip();
+			}
+		});
+		return body;
 	}
 
 	private dayFlair(d: Day): string {
@@ -334,9 +375,17 @@ export class ReviewView extends ItemView {
 			this.empty(words.length ? "No entries match." : "Nothing tracked in this time.");
 			return;
 		}
+		const table = this.table("diary", [
+			["time", "Time", "clock"],
+			["path", "Path", "folder-tree"],
+			["note", "Note", "text"],
+			["rating", "How it went", "smile"],
+			["min", "Duration", "timer"],
+		]);
+		const md = { component: this.part, sourcePath: "" };
 		for (const d of shown.slice(0, 200)) {
-			const list = this.daySection(d, words.length ? `${d.entries.length}` : this.dayFlair(d));
-			for (const e of d.entries) entryRow(list, e, this.plugin, { markdown: { component: this.part, sourcePath: "" }, mark: words });
+			const rows = this.group(table, `day-${d.date}`, longDate(d.date), words.length ? `${d.entries.length}` : this.dayFlair(d));
+			for (const e of newestFirst(d.entries) as DayEntry[]) entryTableRow(rows, e, this.plugin, { markdown: md, mark: words });
 		}
 	}
 
@@ -356,15 +405,20 @@ export class ReviewView extends ItemView {
 		// Per day: Good time against tracked time. A day opens on its own.
 		const shown = [...days].reverse().filter((d) => d.total);
 		if (shown.length > 1) {
-			const per = section(this.body, "worth-days", "Each day", this.collapsed);
+			const rows = this.group(this.table("days", [
+				["day", "Day", "calendar"],
+				["meter", "Worth it", "smile"],
+				["good", "Good", "check"],
+				["min", "Tracked", "timer"],
+			]), "worth-days", "Each day", "");
 			for (const d of shown) {
-				const self = per.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self hours-worth-day" });
-				const inner = self.createDiv({ cls: "tree-item-inner" });
-				inner.createSpan({ cls: "hours-bars-date", text: parseYmd(d.date)!.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) });
-				const m = inner.createDiv({ cls: "hours-meter" });
+				const tr = rows.createDiv({ cls: "bases-tr tree-item-self hours-tr", attr: { "data-hours-focus": `worth-${d.date}` } });
+				tableCell(tr, "day").setText(parseYmd(d.date)!.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }));
+				const m = tableCell(tr, "meter").createDiv({ cls: "hours-meter" });
 				m.createDiv({ cls: "hours-meter-fill is-good" }).setCssStyles({ width: `${Math.round((d.good / d.total) * 100)}%` });
-				self.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: `${duration(d.good)} / ${duration(d.total)}` });
-				clickable(self, `Open ${longDate(d.date)}`, () => {
+				tableCell(tr, "good").setText(duration(d.good));
+				tableCell(tr, "min").setText(duration(d.total));
+				clickable(tr, `Open ${longDate(d.date)}`, () => {
 					this.range = "day";
 					this.anchor = d.date;
 					void this.draw();
@@ -374,17 +428,23 @@ export class ReviewView extends ItemView {
 		// Average rating per top path.
 		const tops = [...s.ratings.entries()].filter(([k]) => !k.includes("/")).sort((a, b) => (s.rolled.get(b[0]) ?? 0) - (s.rolled.get(a[0]) ?? 0));
 		if (tops.length) {
-			const box = section(this.body, "worth-paths", "Rating by path", this.collapsed);
-			const rows = this.plugin.store.rowMap();
+			const rows = this.group(this.table("paths", [
+				["path", "Path", "folder-tree"],
+				["rating", "How it went", "smile"],
+				["stars", "Rating", "star"],
+				["min", "Time", "timer"],
+			]), "worth-paths", "Rating by path", "");
+			const map = this.plugin.store.rowMap();
 			for (const [k, r] of tops) {
 				const name = s.names.get(k) ?? k;
-				const self = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self hours-rating-path" });
-				const inner = self.createDiv({ cls: "tree-item-inner" });
-				dot(inner, name, rows);
-				inner.createSpan({ cls: "hours-total-name", text: segments(name)[0] });
+				const tr = rows.createDiv({ cls: "bases-tr hours-tr" });
+				const path = tableCell(tr, "path");
+				dot(path, name, map);
+				path.createSpan({ text: segments(name)[0] });
 				const avg = Math.round((r.sum / r.min) * 10) / 10;
-				ratingMark(inner, Math.round(avg), scale);
-				self.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: `★${avg.toFixed(1)} · ${duration(s.rolled.get(k) ?? 0)}` });
+				ratingMark(tableCell(tr, "rating"), Math.round(avg), scale);
+				tableCell(tr, "stars").setText(`★${avg.toFixed(1)}`);
+				tableCell(tr, "min").setText(duration(s.rolled.get(k) ?? 0));
 			}
 		}
 	}
@@ -399,10 +459,18 @@ export class ReviewView extends ItemView {
 		const s = sumDays(days);
 		this.countEl.setText(`${duration(s.untracked)} not tracked`);
 		const shown = [...days].reverse().filter((d) => d.gaps.length);
-		if (!shown.length) this.empty("No gaps.");
+		if (!shown.length) {
+			this.empty("No gaps.");
+			return;
+		}
+		const table = this.table("gaps", [
+			["time", "Time", "clock"],
+			["gap", "Not tracked", "circle-dashed"],
+			["fill", "", "plus"],
+		]);
 		for (const d of shown) {
-			const list = this.daySection(d, `${duration(d.untracked)} not tracked`);
-			for (const g of d.gaps) gapRow(list, d.date, g, this.plugin);
+			const rows = this.group(table, `day-${d.date}`, longDate(d.date), `${duration(d.untracked)} not tracked`);
+			for (const g of [...d.gaps].reverse()) gapTableRow(rows, d.date, g, this.plugin);
 		}
 	}
 }

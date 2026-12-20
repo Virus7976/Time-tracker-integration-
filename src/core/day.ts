@@ -226,3 +226,14 @@ export function staleKeys(present: string[], fresh: Map<string, number | null>, 
 	for (const p of known) for (const a of ancestors(p)) ours.add(pathKey(a, o.prefix));
 	return present.filter((k) => ours.has(k) && !fresh.has(k));
 }
+
+/**
+ * A day's list, newest first: entries and gaps (gaps shorter than `minGap` minutes left out) by start
+ * time, latest on top, so what runs now comes first and each gap sits between its two neighbours.
+ */
+export function newestFirst<E extends { id: string; start: number }>(entries: E[], gaps: Gap[] = [], minGap = 0): (E | Gap)[] {
+	const items: (E | Gap)[] = [...entries, ...gaps.filter((g) => g.end - g.start >= minGap)];
+	const isGap = (x: E | Gap) => Number(!("id" in x));
+	// The same start minute: the entry above the gap.
+	return items.sort((a, b) => b.start - a.start || isGap(a) - isGap(b));
+}
