@@ -1,4 +1,4 @@
-import { Notice, PluginSettingTab, type App, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
+import { Notice, Platform, PluginSettingTab, type App, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
 import type { KeyName } from "./core/day";
 import { cleanDevice } from "./core/doc";
 import { templatePath } from "./core/daily";
@@ -9,6 +9,7 @@ import { shownHex } from "./render";
 import { askText, confirm } from "./ui";
 import type HoursPlugin from "./main";
 import { memberDesc, otherMembers } from "./obsiFamily";
+import { saveSwitcher } from "./winSwitcher";
 
 const MODES: Record<StorageMode, string> = { "daily-note": "Daily notes", month: "One file per month", year: "One file per year" };
 const KEYS: [KeyName, string, string][] = [
@@ -156,6 +157,14 @@ export class HoursSettingTab extends PluginSettingTab {
 					{ name: "Timer in the status bar", desc: "Shows what runs and for how long. Click it to switch.", control: { type: "toggle", key: "statusBar" } },
 					{ name: "Sync after timer changes", desc: "Pushes your vault with Obsidian Git right after a timer starts or stops, so your phone has it when you open ObsiTime.", visible: () => this.plugin.hasGit(), control: { type: "toggle", key: "syncAfterTimer" } },
 					{ name: "Weeks start on", control: { type: "dropdown", key: "weekStart", options: { "1": "Monday", "0": "Sunday" } } },
+					{
+						name: "Windows task switcher",
+						desc: "A small always-on-top window to start, switch and stop timers from any app. Needs AutoHotkey v2.",
+						visible: () => Platform.isWin && Platform.isDesktopApp,
+						render: (setting) => {
+							setting.addButton((b) => b.setButtonText("Save .ahk file").onClick(() => void saveSwitcher(this.plugin)));
+						},
+					},
 				],
 			},
 			{

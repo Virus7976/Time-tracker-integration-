@@ -1,0 +1,67 @@
+/**
+ * The Windows task switcher: an AutoHotkey v2 script (src/switcher.ahk) that shows a small always-on-top window
+ * to start, switch and stop timers from any app. It reads and writes the vault the same way the store does.
+ *
+ * The script is the same for every vault; this file puts the vault's own settings at the top as plain variables,
+ * so a person can read and change them. A check date and path at the end of them let the script refuse to write
+ * when it would name a note differently from Hours.
+ */
+import body from "./switcher.ahk";
+
+export const SWITCHER_FILE = "Hours switcher.ahk";
+export const SWITCHER_KEY = "^!t";
+
+export interface SwitcherSettings {
+	/** The vault's folder on disk. */
+	vault: string;
+	device: string;
+	storage: string;
+	/** Daily notes as Hours finds them (its own settings first, then Obsidian's). */
+	dailyFolder: string;
+	dailyFormat: string;
+	/** Folder of month and year files. */
+	folder: string;
+	monthName: string;
+	yearName: string;
+	heading: string;
+	listEntries: boolean;
+	/** A date and the file Hours writes it to, so the script can check that it names files the same way. */
+	checkDate: string;
+	checkPath: string;
+}
+
+/** A value as an AutoHotkey v2 string: one line, with ` and " escaped. */
+export function ahkString(s: string): string {
+	return `"${s.replace(/[\r\n]+/g, " ").replace(/`/g, "``").replace(/"/g, '`"')}"`;
+}
+
+/** The whole script, with Windows line endings. */
+export function switcherScript(o: SwitcherSettings): string {
+	const head = [
+		"#Requires AutoHotkey v2.0",
+		"#SingleInstance Force",
+		"",
+		"; Hours switcher: a small window to start, switch and stop Hours timers from any app.",
+		"; Made by the Hours plugin for one vault. Double-click this file to run it (needs AutoHotkey v2).",
+		"; If you change where Hours keeps entries, save this file again from Settings > Hours.",
+		"",
+		`VaultPath   := ${ahkString(o.vault)}`,
+		`Device      := ${ahkString(o.device)}   ; entries go under this device name, as in Hours settings`,
+		`Storage     := ${ahkString(o.storage)}   ; daily-note, month or year`,
+		`DailyFolder := ${ahkString(o.dailyFolder)}`,
+		`DailyFormat := ${ahkString(o.dailyFormat)}`,
+		`LogFolder   := ${ahkString(o.folder)}   ; month and year files`,
+		`MonthName   := ${ahkString(o.monthName)}`,
+		`YearName    := ${ahkString(o.yearName)}`,
+		`Heading     := ${ahkString(o.heading)}`,
+		`ListEntries := ${o.listEntries ? "true" : "false"}`,
+		`ShowHideKey := ${ahkString(SWITCHER_KEY)}   ; Ctrl+Alt+T shows and hides the window (^ Ctrl, ! Alt, + Shift, # Win)`,
+		`Favourites  := ""   ; paths to list first, split by commas, like "Sleep, School/Math"`,
+		"",
+		"; Checks, so the window never writes to the wrong note. Do not change these.",
+		`CheckDate   := ${ahkString(o.checkDate)}`,
+		`CheckPath   := ${ahkString(o.checkPath)}`,
+		"",
+	];
+	return (head.join("\n") + "\n" + body).replace(/\r?\n/g, "\r\n");
+}
