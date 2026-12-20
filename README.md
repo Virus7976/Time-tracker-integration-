@@ -1,4 +1,37 @@
-# Hours
+<p align="center">
+  <a href="https://github.com/Virus7976/Time-tracker-integration-/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Virus7976/Time-tracker-integration-?style=for-the-badge&label=release&color=7C4DFF&labelColor=000000"></a>
+  <a href="https://community.obsidian.md/plugins/hours"><img alt="Downloads" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fobsidianmd%2Fobsidian-releases%2Fmaster%2Fcommunity-plugin-stats.json&query=%24%5B%22hours%22%5D.downloads&label=downloads&style=for-the-badge&color=7C4DFF&labelColor=000000"></a>
+  <img alt="Obsidian 1.13.2 or newer" src="https://img.shields.io/badge/Obsidian-1.13.2%2B-7C4DFF?style=for-the-badge&labelColor=000000">
+  <a href="LICENSE"><img alt="Licence MIT" src="https://img.shields.io/badge/licence-MIT-7C4DFF?style=for-the-badge&labelColor=000000"></a>
+</p>
+
+<p align="center"><img src="docs/ecosystem/icons/hours-large.png" width="112" alt="Hours icon"></p>
+
+<h1 align="center">Hours</h1>
+
+<p align="center">
+  <b>Your day, in your daily notes.</b><br>
+  Start what you are doing, stop when you are done, rate how it went. Read your days back like a diary. The same timer as ObsiTime on your phone.
+</p>
+
+<p align="center">
+  <a href="https://community.obsidian.md/plugins/hours"><b>Get it in Obsidian</b></a>
+</p>
+
+<!-- obsi-family:start -->
+<p align="center">
+  <a href="https://github.com/Virus7976/obsidian-web-clipper-YouTube-android-Private"><img src="docs/ecosystem/icons/obsitube.png" width="30" alt="ObsiTube"></a>
+  <a href="https://github.com/Virus7976/obsiread"><img src="docs/ecosystem/icons/obsiread.png" width="30" alt="ObsiRead"></a>
+  <a href="https://github.com/Virus7976/Obsi-Learn"><img src="docs/ecosystem/icons/obsilearn.png" width="30" alt="ObsiLearn"></a>
+  <a href="https://github.com/Virus7976/Obsitime"><img src="docs/ecosystem/icons/obsitime.png" width="30" alt="ObsiTime"></a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://community.obsidian.md/plugins/hours"><img src="docs/ecosystem/icons/hours.png" width="30" alt="Hours"></a>
+  <a href="https://community.obsidian.md/plugins/clips"><img src="docs/ecosystem/icons/clips.png" width="30" alt="Clips"></a>
+  <a href="https://community.obsidian.md/plugins/reel"><img src="docs/ecosystem/icons/reel.png" width="30" alt="Reel"></a>
+  <a href="https://community.obsidian.md/plugins/spaced-writing"><img src="docs/ecosystem/icons/spaced-writing.png" width="30" alt="Spaced Writing"></a>
+  <br><sub>Part of the <a href="#part-of-the-obsi-family">Obsi family</a>: four Android apps and four Obsidian plugins that share one vault.</sub>
+</p>
+<!-- obsi-family:end -->
 
 Track your day in your daily notes. Start what you are doing, stop when you are done, rate how it went and add a line about it. Later, read your days back like a diary and see where the time went and whether it was worth it.
 
@@ -18,6 +51,49 @@ While something runs, the status bar shows it and its time. Click it to switch.
 One search box. Type a bit of each part: `sch/ma` finds `School/Math`. Press Enter on **Start …** to make a new path.
 
 Add `-15` at the end to start 15 minutes ago: `Gym -15`.
+
+<!-- obsi-ecosystem:start -->
+## Part of the Obsi family
+
+<p align="center"><img src="docs/ecosystem/banner.png" width="880" alt="Four Android apps and four Obsidian plugins around one Obsidian vault. ObsiTube, ObsiRead, ObsiLearn and ObsiTime write into Obsi/ and your daily notes. Spaced Writing, Reel, Clips and Hours read them. GitSync on Android and Obsidian Git on your computer keep the notes the same."></p>
+
+**Four Android apps and four Obsidian plugins. One vault, in plain markdown.**
+Each app writes its notes into its own folder under `Obsi/` in your Obsidian vault. The plugins read them on
+your computer. Nothing runs on a server, and every part works on its own.
+
+| | Name | What it does | Get it |
+|:-:|---|---|---|
+| <img src="docs/ecosystem/icons/obsitube.png" width="40" alt=""> | [**ObsiTube**](https://github.com/Virus7976/obsidian-web-clipper-YouTube-android-Private)<br><sub>Android app</sub> | Watch YouTube and films with the words on screen. Highlight what is said and keep it as a note. | [APK](https://github.com/Virus7976/obsidian-web-clipper-YouTube-android-Private/releases/latest) |
+| <img src="docs/ecosystem/icons/obsiread.png" width="40" alt=""> | [**ObsiRead**](https://github.com/Virus7976/obsiread)<br><sub>Android app</sub> | Read web pages, books and PDFs in a clean reader. Highlight them and clip them to your vault. | [APK](https://github.com/Virus7976/obsiread/releases/latest) |
+| <img src="docs/ecosystem/icons/obsilearn.png" width="40" alt=""> | [**ObsiLearn**](https://github.com/Virus7976/Obsi-Learn)<br><sub>Android app</sub> | Your video courses from a folder, a NAS, Drive or a feed. Highlight what the teacher says. | [APK](https://github.com/Virus7976/Obsi-Learn/releases/latest) |
+| <img src="docs/ecosystem/icons/obsitime.png" width="40" alt=""> | [**ObsiTime**](https://github.com/Virus7976/Obsitime)<br><sub>Android app</sub> | Track your time with one tap, rate how it went, and find it in your daily notes. | [APK](https://github.com/Virus7976/Obsitime/releases/latest) |
+| <img src="docs/ecosystem/icons/hours.png" width="40" alt=""> | [**Hours**](https://github.com/Virus7976/Time-tracker-integration-)<br><sub>Obsidian plugin<br><b>you are here</b></sub> | The ObsiTime timer inside Obsidian. Start, stop, and read your days back like a diary. | [Plugin](https://community.obsidian.md/plugins/hours) |
+| <img src="docs/ecosystem/icons/clips.png" width="40" alt=""> | [**Clips**](https://github.com/Virus7976/Obsi-Clips)<br><sub>Obsidian plugin</sub> | Puts the highlights that fit the note you are writing beside it, and brings back ones you forgot. | [Plugin](https://community.obsidian.md/plugins/clips) |
+| <img src="docs/ecosystem/icons/reel.png" width="40" alt=""> | [**Reel**](https://github.com/Virus7976/2026-08-16_obsidian_plugin-movie-tracker_v1)<br><sub>Obsidian plugin</sub> | Tracks films and series. A film you watch in ObsiTube shows in its diary, with your quotes. | [Plugin](https://community.obsidian.md/plugins/reel) |
+| <img src="docs/ecosystem/icons/spaced-writing.png" width="40" alt=""> | [**Spaced Writing**](https://github.com/Virus7976/obsidian-spaced-witing-repetition)<br><sub>Obsidian plugin</sub> | Spaced repetition by writing. The words and quotes you save in the apps come in too. | [Plugin](https://community.obsidian.md/plugins/spaced-writing) |
+
+The four apps are built on one shared library, [obsi-core](https://github.com/Virus7976/obsi-core): one look, one vault setup, one review.
+
+### How they work together
+
+- **Highlight on the phone, use it at the desk.** Save a highlight in ObsiTube, ObsiRead or ObsiLearn. It lands in `Obsi/<App>/`. On your computer, **Clips** shows it beside the note you are writing.
+- **Films go to Reel.** Watch a film in ObsiTube and keep a quote. **Reel** logs the day in its diary and shows your quotes on the film's page.
+- **One timer, two screens.** Start a timer in ObsiTime. The entry goes into today's daily note, and **Hours** on your computer shows it running. Stop it on the computer and Hours asks Obsidian Git to push, so the phone has it when you open ObsiTime.
+- **The timer peeks in every app.** While ObsiTime runs, ObsiTube, ObsiRead and ObsiLearn show it now and then. Tap it for Stop, Switch or Open ObsiTime.
+- **One tap between apps.** Hold the bottom bar to switch apps, or swipe it sideways for the next one. A link shared to the wrong app is passed to the right one.
+- **Set up once.** A new app offers "Set up like ObsiRead": the same vault and the same tags, in one tap. Your look, your saved words and your review are shared too.
+- **Words you save, written about later.** A word saved in any app joins one vocabulary. **Spaced Writing** brings it into your list, and a review on either side sets the same next date.
+
+### Sync
+
+It is all plain markdown in your vault, so any sync that moves files works. With git, the apps and plugins
+help each other:
+
+- **On Android, [GitSync](https://play.google.com/store/apps/details?id=com.viscouspot.gitsync).** The apps ask GitSync to pull when one opens, and to push about 25 seconds after the last write. Four apps make one request. It turns itself on when the vault is a git repo (Settings › Obsidian › Git).
+- **On your computer, [Obsidian Git](https://github.com/Vinzent03/obsidian-git).** Hours pushes a few seconds after you start or stop a timer.
+
+How it avoids merge conflicts: [obsi-core/docs/gitsync.md](https://github.com/Virus7976/obsi-core/blob/main/docs/gitsync.md).
+<!-- obsi-ecosystem:end -->
 
 ## Commands
 

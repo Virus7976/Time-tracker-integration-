@@ -2,6 +2,8 @@
 
 ## 0.1.6
 
+- Settings end with Part of the Obsi family: ObsiTube, ObsiRead, ObsiLearn, ObsiTime, Clips, Reel and Spaced Writing, each with Get it.
+
 **Review looks like it shipped with Obsidian.**
 
 - The top is a Bases view's: **Diary ⇕** picks the view (Diary, Worth it, Where it went, Gaps) from a menu, the count sits next to it, and the dates sit on the right with **‹ ›** and **Today**. Click the dates to pick Day, Week or Month.

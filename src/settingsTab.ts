@@ -8,6 +8,7 @@ import { WAITING_PATH } from "./core/store";
 import { shownHex } from "./render";
 import { askText, confirm } from "./ui";
 import type HoursPlugin from "./main";
+import { memberDesc, otherMembers } from "./obsiFamily";
 
 const MODES: Record<StorageMode, string> = { "daily-note": "Daily notes", month: "One file per month", year: "One file per year" };
 const KEYS: [KeyName, string, string][] = [
@@ -219,6 +220,18 @@ export class HoursSettingTab extends PluginSettingTab {
 				emptyState: "Paths show here once you track something.",
 				search: { placeholder: "Find a path", match: (def, q) => def.name.toLowerCase().includes(q.trim().toLowerCase()) },
 				items: this.pathItems(),
+			},
+			{
+				type: "group",
+				heading: "Part of the Obsi family",
+				items: otherMembers("hours").map((m): SettingDefinition => ({
+					name: m.name,
+					desc: memberDesc(m),
+					aliases: ["Obsi"],
+					render: (setting) => {
+						setting.addButton((b) => b.setButtonText("Get it").onClick(() => window.open(m.url, "_blank")));
+					},
+				})),
 			},
 		];
 	}
