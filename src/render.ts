@@ -103,6 +103,8 @@ export interface BarOptions {
 	onGap?: (g: Gap) => void;
 	/** Draws hour marks under the bar. */
 	ticks?: boolean;
+	/** Entries to show faded (a tag filter is on and they do not have it). */
+	dim?: (e: DayEntry) => boolean;
 }
 
 /** The 24-hour bar: one block per entry, gaps left open (and clickable to fill). */
@@ -112,7 +114,7 @@ export function dayBar(parent: HTMLElement, day: Day, o: BarOptions): HTMLElemen
 	const pct = (m: number) => `${(Math.max(0, Math.min(DAY, m)) / DAY) * 100}%`;
 	const block = (e: DayEntry, s: number, t: number) => {
 		if (t <= s) return;
-		const b = bar.createDiv({ cls: "hours-bar-block" + (e.running ? " is-running" : "") });
+		const b = bar.createDiv({ cls: "hours-bar-block" + (e.running ? " is-running" : "") + (o.dim?.(e) ? " is-dim" : "") });
 		b.setCssStyles({ left: pct(s), width: pct(t - s) });
 		paintPath(b, e.shown, o.rows);
 		setTooltip(b, `${e.shown} · ${rangeText(e)} · ${duration(e.min)}`);
@@ -137,6 +139,53 @@ export function dayBar(parent: HTMLElement, day: Day, o: BarOptions): HTMLElemen
 			s.setCssStyles({ left: pct(h * 60) });
 		}
 	}
+	return wrap;
+}
+
+/** Minutes rated good, OK and bad in a day (on any scale: 4–5 good, 3 OK, 1–2 bad). */
+export function moodMinutes(entries: DayEntry[]): { good: number; ok: number; bad: number } {
+	const m = { good: 0, ok: 0, bad: 0 };
+	for (const e of entries) if (e.rating !== null) m[faceOf(e.rating)] += e.min;
+	return m;
+}
+
+/**
+ * "How it felt": a thin second line under the day bar, the same 24 hours, each rated entry in green (good),
+ * grey (OK) or red (bad). Unrated time stays empty. Nothing is drawn when nothing is rated.
+ */
+export function moodBar(parent: HTMLElement, day: Day, o: { scale: RatingScale; onEntry?: (e: DayEntry) => void; dim?: (e: DayEntry) => boolean }): HTMLElement | null {
+	if (o.scale === "off") return null;
+	const rated = day.entries.filter((e) => e.rating !== null);
+	if (!rated.length) return null;
+	const m = moodMinutes(day.entries);
+	// Inside a day bar's box: right under the bar, above its hour marks, so both lines share them.
+	const ticks = parent.querySelector(":scope > .hours-ticks");
+	const wrap = createDiv({ cls: "hours-mood-wrap" });
+	parent.insertBefore(wrap, ticks);
+	const bar = wrap.createDiv({ cls: "hours-bar hours-mood", attr: { role: "img", "aria-label": `How it felt: good ${duration(m.good)}, OK ${duration(m.ok)}, bad ${duration(m.bad)}` } });
+	const pct = (x: number) => `${(Math.max(0, Math.min(DAY, x)) / DAY) * 100}%`;
+	for (const e of rated) {
+		const end = Math.min(DAY, e.until);
+		if (end <= e.start) continue;
+		const f = faceOf(e.rating!);
+		const b = bar.createDiv({ cls: `hours-bar-block hours-mood-block is-${f}` + (o.dim?.(e) ? " is-dim" : "") });
+		b.setCssStyles({ left: pct(e.start), width: pct(end - e.start) });
+		setTooltip(b, `${ratingLabel(e.rating!, o.scale)} · ${e.shown} · ${rangeText(e)} · ${duration(e.min)}`);
+		if (o.onEntry) {
+			b.addClass("is-clickable");
+			b.addEventListener("click", () => o.onEntry!(e));
+		}
+	}
+	const legend = parent.createDiv({ cls: "hours-mood-legend" });
+	const part = (cls: string, label: string, min: number) => {
+		if (!min) return;
+		const s = legend.createSpan({ cls: "hours-mood-part" });
+		s.createSpan({ cls: `hours-mood-key is-${cls}` });
+		s.createSpan({ text: `${label} ${duration(min)}` });
+	};
+	part("good", "Good", m.good);
+	part("ok", "OK", m.ok);
+	part("bad", "Bad", m.bad);
 	return wrap;
 }
 

@@ -104,3 +104,49 @@ test("never throws: a broken host or a failing command", () => {
 	assert.doesNotThrow(() => k.kick());
 	assert.equal(k.pending, false);
 });
+
+test("the default wait is long enough for a switch, its rating and a tag", async () => {
+	const { SYNC_DELAY_MS } = await import("../src/core/sync");
+	assert.ok(SYNC_DELAY_MS >= 15000);
+});
+
+test("busy (a box open, typing) holds the sync until it ends, then syncs once", () => {
+	const ran: string[] = [];
+	const timers = new FakeTimers();
+	let busy = true;
+	const k = new SyncKicker({ enabledPlugins: () => new Set(["obsidian-git"]), run: (id) => (ran.push(id), true) }, () => true, timers, 5000, () => busy);
+	k.kick();
+	timers.advance(5000);
+	assert.deepEqual(ran, []);
+	assert.ok(k.pending);
+	timers.advance(20000);
+	assert.deepEqual(ran, []);
+	busy = false;
+	timers.advance(5000);
+	assert.deepEqual(ran, [GIT_SYNC_COMMAND]);
+	assert.equal(k.pending, false);
+});
+
+test("busy for ever still syncs after the longest wait", async () => {
+	const { BUSY_MAX_MS, BUSY_RETRY_MS } = await import("../src/core/sync");
+	const ran: string[] = [];
+	const timers = new FakeTimers();
+	const k = new SyncKicker({ enabledPlugins: () => new Set(["obsidian-git"]), run: (id) => (ran.push(id), true) }, () => true, timers, 5000, () => true);
+	k.kick();
+	timers.advance(5000);
+	for (let t = 0; t < BUSY_MAX_MS; t += BUSY_RETRY_MS) timers.advance(BUSY_RETRY_MS);
+	assert.deepEqual(ran, [GIT_SYNC_COMMAND]);
+	timers.advance(BUSY_MAX_MS);
+	assert.equal(ran.length, 1);
+});
+
+test("a busy check that throws does not stop the sync", () => {
+	const ran: string[] = [];
+	const timers = new FakeTimers();
+	const k = new SyncKicker({ enabledPlugins: () => new Set(["obsidian-git"]), run: (id) => (ran.push(id), true) }, () => true, timers, 5000, () => {
+		throw new Error("x");
+	});
+	k.kick();
+	timers.advance(5000);
+	assert.deepEqual(ran, [GIT_SYNC_COMMAND]);
+});

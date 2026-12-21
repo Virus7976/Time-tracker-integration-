@@ -30,9 +30,25 @@ export interface SwitcherSettings {
 	checkPath: string;
 }
 
-/** A value as an AutoHotkey v2 string: one line, with ` and " escaped. */
+/**
+ * A value as an AutoHotkey v2 expression: one line, with ` and " escaped. Letters outside ASCII ("Zoë", "Время")
+ * are written as Chr() so the file stays plain ASCII and reads the same whatever code page opens it:
+ * "C:\Users\Zo" Chr(0xEB) "\Vault".
+ */
 export function ahkString(s: string): string {
-	return `"${s.replace(/[\r\n]+/g, " ").replace(/`/g, "``").replace(/"/g, '`"')}"`;
+	const parts: string[] = [];
+	let lit = "";
+	for (const ch of s.replace(/[\r\n]+/g, " ")) {
+		const cp = ch.codePointAt(0) ?? 0;
+		if (cp < 0x80) lit += ch === "`" ? "``" : ch === '"' ? '`"' : ch;
+		else {
+			if (lit || !parts.length) parts.push(`"${lit}"`);
+			lit = "";
+			parts.push(`Chr(0x${cp.toString(16).toUpperCase()})`);
+		}
+	}
+	if (lit || !parts.length) parts.push(`"${lit}"`);
+	return parts.join(" ");
 }
 
 /** The whole script, with Windows line endings. */

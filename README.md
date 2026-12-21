@@ -90,7 +90,7 @@ It is all plain markdown in your vault, so any sync that moves files works. With
 help each other:
 
 - **On Android, [GitSync](https://play.google.com/store/apps/details?id=com.viscouspot.gitsync).** The apps ask GitSync to pull when one opens, and to push about 25 seconds after the last write. Four apps make one request. It turns itself on when the vault is a git repo (Settings › Obsidian › Git).
-- **On your computer, [Obsidian Git](https://github.com/Vinzent03/obsidian-git).** Hours pushes a few seconds after you start or stop a timer.
+- **On your computer, [Obsidian Git](https://github.com/Vinzent03/obsidian-git).** Hours pushes once you are done: 20 seconds after your last timer, rating, tag or note change, and not while "How was it?" is open or you are typing in Hours. A switch, its rating and a tag make one push, not three.
 
 How it avoids merge conflicts: [obsi-core/docs/gitsync.md](https://github.com/Virus7976/obsi-core/blob/main/docs/gitsync.md).
 <!-- obsi-ecosystem:end -->
@@ -203,6 +203,19 @@ Hours needs nothing else. If you also use the ObsiTime app on your Android phone
 ## Paths
 
 **Settings → Hours → Paths** lists every path. Give one a colour (paths under it get a lighter shade), rename it, merge it into another or archive it. A rename leaves old lines as they are: the old name points to the new one.
+
+Right-click a path anywhere in Today (or press the Menu key on it) and pick **Colour…** for the same colours Obsidian uses, **Custom…** for any other, or **Default colour**.
+
+## Tags
+
+- **+ Tag** turns into a small box in place. Type, pick from the list, press Enter. The box stays open for the next tag. Esc closes it and the keyboard stays where it was, so Sidebar Jump keeps working.
+- Today has a **Tags** section: today's tags, most time first. Click one (or press Enter) to show only its entries. The bar fades the others. Click **Clear** to show all again.
+- Right-click a tag for **Colour…**, **Show only this tag**, **Search the vault** and **Remove**. Tag colours are kept in `Obsi/ObsiTime/ObsiTime.md` as `tag-colours`, so every device shows the same ones.
+- **Review › Where it went** lists time per tag, with how it went. Click a tag to see its entries.
+
+## How it felt
+
+Under the day bar, a thin second line shows the same day by rating: green for good, grey for OK, red for bad. Below it: how much time was each. Nothing shows until you rate something.
 
 ## For Dataview
 

@@ -7,12 +7,13 @@
 import { Component, ItemView, setIcon, type WorkspaceLeaf } from "obsidian";
 import { newestFirst, type Day, type DayEntry } from "./core/day";
 import { keyOf } from "./core/paths";
-import { joinNote, tagsOf, withoutTags } from "./core/tags";
+import { hasTag, joinNote, tagsOf, withoutTags } from "./core/tags";
 import { clock, duration, hhmm } from "./core/time";
 import type { PathRow } from "./core/paths";
-import { choiceFor, dayBar, dot, icon, pathText, rangeText, ratingChoices } from "./render";
+import { choiceFor, dayBar, dot, icon, moodBar, pathText, rangeText, ratingChoices } from "./render";
+import { colourDot, tagColour } from "./colours";
 import { badLinesRow, editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, pathMenu, rowKeys, section } from "./rows";
-import { tagChips } from "./tags";
+import { tagChips, tagMenu } from "./tags";
 import type HoursPlugin from "./main";
 
 export const TODAY_VIEW = "hours-today";
@@ -27,6 +28,8 @@ export class TodayView extends ItemView {
 	focusAsk = false;
 	/** Sections folded shut in this panel. */
 	private collapsed = new Set<string>();
+	/** "Show only this tag": today's bar and list show only entries with it. */
+	private filter: string | null = null;
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -182,6 +185,72 @@ export class TodayView extends ItemView {
 		skip.addEventListener("click", () => plugin.endReflect());
 	}
 
+	/** Turns "Show only this tag" on (or off, for the same tag again). */
+	setFilter(tag: string | null) {
+		this.filter = tag && this.filter?.toLowerCase() !== tag.toLowerCase() ? tag : null;
+		this.collapsed.delete("today");
+		void this.draw().then(() => {
+			// The keyboard goes to the filter line (or the Today heading once it is off), where the change shows.
+			const at = this.body.querySelector<HTMLElement>(this.filter ? ".hours-filter-row" : '[data-hours-focus="section-today"]');
+			at?.focus();
+		});
+	}
+
+	/** "Only #physics · 1h 10m · Clear" above the list while a tag filter is on. */
+	private filterRow(parent: HTMLElement, tag: string, shown: DayEntry[]) {
+		const min = shown.reduce((n, e) => n + e.min, 0);
+		const row = parent.createDiv({ cls: "tree-item-self is-clickable hours-filter-row", attr: { tabindex: "0", role: "button", "aria-label": `Showing only #${tag}. Enter shows all.`, "data-hours-focus": "filter", "data-hours-tag": tag } });
+		const inner = row.createDiv({ cls: "tree-item-inner" });
+		setIcon(inner.createSpan({ cls: "hours-filter-icon" }), "filter");
+		inner.createSpan({ text: "Only" });
+		inner.createSpan({ cls: "hours-filter-tag", text: `#${tag}` });
+		row.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: `${duration(min)} · Clear` });
+		const clear = () => this.setFilter(null);
+		row.addEventListener("click", clear);
+		row.addEventListener("keydown", (ev) => {
+			if (ev.key === "Enter" || ev.key === " " || ev.key === "Delete" || ev.key === "Backspace") {
+				ev.preventDefault();
+				ev.stopPropagation();
+				clear();
+			}
+		});
+	}
+
+	/**
+	 * Today's tags, most time first, like the Tags pane: a dot in the tag's colour, its name and time. Click
+	 * (or Enter) shows only that tag's entries; right-click for its colour.
+	 */
+	private tagsSection(parent: HTMLElement, day: Day) {
+		const time = new Map<string, { tag: string; min: number }>();
+		for (const e of day.entries)
+			for (const t of tagsOf(e.note)) {
+				const k = t.toLowerCase();
+				const c = time.get(k) ?? { tag: t, min: 0 };
+				c.min += e.min;
+				time.set(k, c);
+			}
+		if (!time.size) return;
+		const list = [...time.values()].sort((a, b) => b.min - a.min || a.tag.localeCompare(b.tag));
+		const box = this.section(parent, "tags", "Tags", String(list.length));
+		for (const c of list) {
+			const on = this.filter?.toLowerCase() === c.tag.toLowerCase();
+			const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-tag-row" + (on ? " is-active" : ""), attr: { tabindex: "0", role: "button", "aria-pressed": String(on), "aria-label": on ? `Show all, not only #${c.tag}` : `Show only #${c.tag}`, "data-hours-focus": `tagrow-${c.tag.toLowerCase()}`, "data-hours-tag": c.tag, "data-sidebar-jump-label": c.tag } });
+			const inner = row.createDiv({ cls: "tree-item-inner" });
+			colourDot(inner, tagColour(this.plugin, c.tag));
+			inner.createSpan({ cls: "hours-tag-name", text: `#${c.tag}` });
+			row.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: duration(c.min) });
+			const go = () => this.setFilter(c.tag);
+			row.addEventListener("click", go);
+			row.addEventListener("keydown", (ev) => {
+				if (ev.key === "Enter" || ev.key === " ") {
+					ev.preventDefault();
+					go();
+				}
+			});
+			onMenu(row, (at) => tagMenu(this.plugin, c.tag, at, { back: row, filter: (t) => this.setFilter(t) }));
+		}
+	}
+
 	/** The keyboard stays in the panel (as Sidebar Jump leaves it) instead of falling to the page. */
 	private keepFocus() {
 		const pane = this.containerEl;
@@ -224,7 +293,7 @@ export class TodayView extends ItemView {
 			});
 			onMenu(top, (at) => entryMenu(this.plugin, run, at));
 			now.createDiv({ cls: "hours-now-meta", text: `Since ${hhmm(run.start)}${run.device !== store.device ? ` · on ${run.device}` : ""} · ${duration(day.total)} today` });
-			tagChips(now, this.plugin, { note: () => run.note, save: (note) => this.plugin.setNote(run, note) });
+			tagChips(now, this.plugin, { note: () => run.note, save: (note) => this.plugin.setNote(run, note), filter: (t) => this.setFilter(t) });
 			const note = noteRow(now).createEl("input", { cls: "hours-now-note", attr: { type: "text", placeholder: "Add a note…", "aria-label": "Note for the running entry", "data-hours-focus": "now-note" } });
 			note.value = withoutTags(run.note);
 			const save = () => {
@@ -269,7 +338,8 @@ export class TodayView extends ItemView {
 				if (min) row.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: duration(min) });
 				const go = () => void this.plugin.startPath(p);
 				row.addEventListener("click", go);
-				onMenu(row, (at) => pathMenu(this.plugin, p, at));
+				row.setAttr("data-sidebar-jump-label", p);
+				onMenu(row, (at) => pathMenu(this.plugin, p, at, row));
 				row.addEventListener("keydown", (ev) => {
 					if (ev.key === "Enter" || ev.key === " ") {
 						ev.preventDefault();
@@ -280,16 +350,24 @@ export class TodayView extends ItemView {
 		}
 
 		// Today's bar and entries, gaps in between.
+		const f = this.filter;
+		if (f && !day.entries.some((e) => hasTag(e.note, f))) this.filter = null;
+		const filter = this.filter;
+		const shows = (e: DayEntry) => !filter || hasTag(e.note, filter);
+		const dim = filter ? (e: DayEntry) => !shows(e) : undefined;
 		const box = this.section(b, "today", "Today", day.total ? duration(day.total) : "");
-		dayBar(box, day, { rows, onEntry: (e) => editEntry(this.plugin, e), onGap: (g) => fillGap(this.plugin, day.date, g) });
+		const bar = dayBar(box, day, { rows, onEntry: (e) => editEntry(this.plugin, e), onGap: (g) => fillGap(this.plugin, day.date, g), dim });
+		moodBar(bar, day, { scale: store.shared.rating, onEntry: (e) => editEntry(this.plugin, e), dim });
+		if (filter) this.filterRow(box, filter, day.entries.filter(shows));
 		const ul = box.createDiv({ cls: "hours-entries" });
-		// Newest first: what runs now on top, gaps between their neighbours.
-		const items = newestFirst(day.entries, day.gaps, 5);
+		// Newest first: what runs now on top, gaps between their neighbours. With a tag filter, no gaps.
+		const items = filter ? newestFirst(day.entries.filter(shows), [], 5) : newestFirst(day.entries, day.gaps, 5);
 		if (!day.entries.length) ul.createDiv({ cls: "hours-empty", text: "Nothing tracked yet today." });
 		for (const it of items) {
 			if ("id" in it) entryRow(ul, it, this.plugin, { rate: true, markdown: { component: this.part, sourcePath: "" } });
 			else gapRow(ul, day.date, it, this.plugin);
 		}
+		this.tagsSection(b, day);
 		if (focusKey) {
 			// A tag that was just removed: the keyboard goes to the tags' "Add tag" in the same block.
 			const block = focusKey.startsWith("tag-") ? (focused?.closest(".hours-ask") ? ".hours-ask " : ".hours-now:not(.hours-ask) ") : "";
@@ -299,6 +377,8 @@ export class TodayView extends ItemView {
 				(el as HTMLInputElement).setSelectionRange(kept.at, kept.at);
 			}
 			if (el) el.focus({ preventScroll: true });
+			// The tag box was open when a tag was added: open it again, so the next tag can be typed.
+			if (el && focusKey === "tag-input" && el.hasClass("hours-tag-add")) el.click();
 			// What had the keyboard is gone (a row that ended): keep it in this panel, so its keys still work.
 			else this.keepFocus();
 		} else if (focused) this.keepFocus();

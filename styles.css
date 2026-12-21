@@ -593,7 +593,9 @@
 .hours-cell-rating { justify-content: center; }
 .hours-cell-rating .hours-face,
 .hours-cell-rating .hours-stars { margin: 0; }
-.hours-cell-path .hours-dot { margin: 0; }
+.hours-cell-path .hours-dot,
+.hours-cell-tag .hours-dot { margin: 0; }
+.hours-cell-tag { gap: var(--size-4-2); }
 .hours-entry.is-running .hours-cell-min { color: var(--text-accent); }
 .hours-cell-meter .hours-meter { flex: 1; }
 .hours-cell-gap { color: var(--text-muted); }
@@ -699,3 +701,67 @@ body:not(.is-grabbing) .hours-review .bases-tbody .bases-tr.is-clickable:hover {
 
 /* Reads a path's colour as a hex for the colour picker. */
 .hours-probe { display: none; color: var(--hours-c); }
+
+/* ---------------------------------------------------------------- How it felt (under the day bar) */
+
+.hours-mood-wrap { margin-top: 3px; }
+.hours-bar.hours-mood {
+	height: 5px;
+	border-radius: var(--radius-s);
+	background: var(--background-modifier-border);
+}
+.hours-mood-block.is-good { background: rgb(var(--color-green-rgb)); }
+.hours-mood-block.is-ok { background: var(--text-faint); }
+.hours-mood-block.is-bad { background: rgb(var(--color-red-rgb)); }
+.hours-mood-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--size-2-1) var(--size-4-3);
+	margin-top: var(--size-2-1);
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	font-variant-numeric: tabular-nums;
+}
+.hours-mood-part { display: inline-flex; align-items: center; gap: var(--size-2-2); }
+.hours-mood-key { width: 8px; height: 8px; border-radius: 2px; }
+.hours-mood-key.is-good { background: rgb(var(--color-green-rgb)); }
+.hours-mood-key.is-ok { background: var(--text-faint); }
+.hours-mood-key.is-bad { background: rgb(var(--color-red-rgb)); }
+
+/* A tag filter: other entries fade in both lines. */
+.hours-bar-block.is-dim { opacity: 0.18; }
+
+/* ---------------------------------------------------------------- Tag filter and the Tags section */
+
+.hours-filter-row {
+	margin: 0 0 var(--size-2-2);
+	border-radius: var(--radius-s);
+	background: var(--background-modifier-hover);
+	--hours-tag: var(--text-accent);
+}
+.hours-filter-row .tree-item-inner { display: flex; align-items: center; gap: var(--size-2-1); }
+.hours-filter-icon { display: inline-flex; color: var(--hours-tag); }
+.hours-filter-icon .svg-icon { width: 14px; height: 14px; }
+.hours-filter-tag { color: var(--hours-tag); font-weight: var(--font-medium); }
+.hours-tag-row .tree-item-inner { display: flex; align-items: center; min-width: 0; }
+.hours-tag-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hours-tag-row.is-active { background: var(--nav-item-background-active); color: var(--nav-item-color-active); }
+.hours-dot.is-tag { background: var(--tag-color, var(--text-accent)); opacity: 0.6; }
+
+/* The tag box that "+ Tag" turns into: the size of a pill, no frame of its own. */
+.hours-tags .hours-tag-input {
+	flex: 1 1 6em;
+	min-width: 6em;
+	max-width: 100%;
+	height: auto;
+	padding: var(--size-2-1) var(--size-2-3);
+	font-size: var(--font-ui-smaller);
+	border: none;
+	background: transparent;
+	box-shadow: none;
+}
+.hours-tags .hours-tag-input:focus { box-shadow: none; }
+
+/* Colour menus: the circle icon filled with its colour. */
+.menu-item-icon.hours-swatch .svg-icon { color: var(--hours-c); fill: var(--hours-c); }
+.hours-colour-sample { display: flex; align-items: center; font-variant-numeric: tabular-nums; }

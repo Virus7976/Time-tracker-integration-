@@ -10,6 +10,9 @@
 ;   %% /hours desk %%
 ; Every write reads the file fresh, changes one line inside our region, checks
 ; that none of your own lines changed, and replaces the file in one step.
+; A note with a git sync conflict in it (<<<<<<< lines) is never written: Hours
+; in Obsidian merges those, and the window says so. A daily note it cannot
+; write sends the entry to the Waiting file instead, so a start is never lost.
 ; ---------------------------------------------------------------------------
 
 SharedPath := "Obsi/ObsiTime/ObsiTime.md"
@@ -23,51 +26,62 @@ OpenRe := "^\s*%%\s*hours\s+([\w-]+)\s*(%%)?\s*$"
 CloseRe := "^\s*(%%)?\s*/hours\s+([\w-]+)\s*(%%)?\s*$"
 HeadRe := "^(#{1,6})\s+(.*?)\s*#*\s*$"
 DayHeadRe := "^#{1,6}\s+(\d{4}-\d{2}-\d{2})\s*$"
+EmptyBulletRe := "^\s*[-*+]\s*$"
+ConflictRe := "m)^(<{7}|\|{7}|>{7})(?:\s.*)?$"
 FenceRe := "^\s*(" BT BT BT "+|~~~+)"
 HoursFenceRe := "^\s*(" BT BT BT "+|~~~+)\s*hours\b"
 MonthNames := ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 DayNames := ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 B36 := "0123456789abcdefghijklmnopqrstuvwxyz"
 
-Live := {heading: Heading, listEntries: ListEntries, rows: [], aliases: Map(), colours: Map(), extras: Map(), archived: Map(), problem: ""}
+Live := {heading: Heading, listEntries: ListEntries, rows: [], aliases: Map(), colours: Map(), extras: Map(), archived: Map(), problem: "", readFailed: false}
 CurRun := ""            ; what runs now, any device
 RecentList := []        ; recent paths, most likely first
 SeenPaths := []         ; every path of the last two weeks
-LocalStart := {id: "", tick: 0}   ; an entry started here: its clock starts at 0:00
+LocalStart := {id: "", tick: 0, date: "", start: -1}   ; an entry started here: its clock starts at 0:00
 Stamps := ""            ; the watched files as last read
 RowItems := []          ; what each row button stands for
 SelRow := 1
 ShownByKey := false
 TickCount := 0
+StatusIsError := false
+StatusH := 0            ; the message line's height
 NowOverride := ""       ; tests: a fixed time, YYYYMMDDHHMISS
 TestIds := []           ; tests: entry ids to hand out, in order
 RowCount := 7
+WinW := 300             ; window width, in 96-dpi units
 BaseName := RegExReplace(A_ScriptName, "\.[^.]*$")
-IniFile := A_ScriptDir "\" BaseName ".ini"
+DataDir := EnvGet("LOCALAPPDATA") != "" ? EnvGet("LOCALAPPDATA") "\Hours switcher" : A_ScriptDir
+IniFile := DataDir "\" BaseName ".ini"          ; window place, kept per computer (not in the vault)
+OldIniFile := A_ScriptDir "\" BaseName ".ini"   ; where older versions kept it
+ErrorLog := DataDir "\errors.log"
 StartupLink := A_Startup "\" BaseName ".lnk"
 Headless := A_Args.Length >= 1 && A_Args[1] = "--headless"   ; tests: no window, no hotkey
 ShotMode := A_Args.Length >= 1 && A_Args[1] = "--shot"       ; tests: window far off screen, no hotkey
+StartHidden := A_Args.Length >= 1 && A_Args[1] = "--hidden"  ; started with Windows: tray icon only
+ShowItem := "Show" Chr(9) HotkeyText(ShowHideKey)            ; tray menu item, with its key on the right
 
-UI := {Bg: "202020", Footer: "1B1B1B", Border: "505050", Text: "FFFFFF", Muted: "9D9D9D", Error: "FF99A4",
-    Btn: "2D2D2D", BtnHot: "323232", BtnDown: "272727", RowHot: "2D2D2D", RowSel: "383838"}
-UI.Accent := AccentColor()
-UI.AccentHot := Mix(UI.Accent, "FFFFFF", 0.10)
-UI.AccentDown := Mix(UI.Accent, UI.Footer, 0.20)
-UI.AccentText := "000000"
+UI := {}
 OwnerBtns := Map()
 OwnerBoxes := Map()
 G := "", PathTxt := "", ClockTxt := "", StopBtn := "", Search := "", StatusTxt := "", RowBtns := []
+SetTheme()
 
 if !Headless {
+    OnError(OnScriptError)            ; never an AutoHotkey error box: a message in the window instead
     EnableDarkMode()
     BuildGui()
     SetupTray()
     HotIf (*) => IsObject(G) && WinActive("ahk_id " G.Hwnd)
     Hotkey "Up", (*) => MoveSel(-1)
     Hotkey "Down", (*) => MoveSel(1)
+    Hotkey "PgUp", (*) => MoveSel(-RowCount, true)
+    Hotkey "PgDn", (*) => MoveSel(RowCount, true)
     Hotkey "Enter", (*) => StartSel()
     Hotkey "NumpadEnter", (*) => StartSel()
     Hotkey "Escape", (*) => EscapeKey()
+    Hotkey "!s", (*) => DoStop()      ; Alt+S: Stop, as the underlined S on the button says
+    Hotkey "^BS", (*) => DeleteWord() ; Ctrl+Backspace deletes a word, as in other Windows text boxes
     HotIf
     KeyProblem := ""
     if !ShotMode {
@@ -80,14 +94,21 @@ if !Headless {
     OnMessage(0x2A3, OnHover)         ; WM_MOUSELEAVE
     OnMessage(0x201, OnDrag)          ; WM_LBUTTONDOWN: drag the window by its background
     OnMessage(0x232, OnMoved)         ; WM_EXITSIZEMOVE: remember where it was put
+    OnMessage(0x7E, OnDisplayChange)  ; WM_DISPLAYCHANGE: a screen was added, removed or resized
+    OnMessage(0x1A, OnThemeChange)    ; WM_SETTINGCHANGE: light or dark mode
+    OnMessage(0x320, OnThemeChange)   ; WM_DWMCOLORIZATIONCOLORCHANGED: accent colour
     RefreshAll()
     if ShotMode && A_Args.Length >= 2 {                 ; tests: a query typed in
         Search.Value := A_Args[2]
         FillRows()
     }
-    ShowWin(false)
+    if !ShotMode
+        RepairStartup()
+    if !StartHidden
+        ShowWin(false)
     if KeyProblem != ""
         SetStatus(KeyProblem, true)
+    SetTimer WatchHidden, 5000        ; keeps the tray tip and what runs fresh while the window is hidden
 }
 
 ; ================================================================= time
@@ -214,51 +235,80 @@ FileStamp(p) {
 ; {text, bom, stamp}, or "" when the file is not there.
 ReadNote(rel) {
     p := VaultFile(rel)
-    stamp := FileStamp(p)
-    if stamp = ""
-        return ""
-    buf := FileRead(p, "RAW")
-    size := buf.Size
-    bom := size >= 3 && NumGet(buf, 0, "UChar") = 0xEF && NumGet(buf, 1, "UChar") = 0xBB && NumGet(buf, 2, "UChar") = 0xBF
-    skip := bom ? 3 : 0
-    text := size > skip ? StrGet(buf.Ptr + skip, size - skip, "UTF-8") : ""
-    return {text: text, bom: bom, stamp: stamp}
+    loop 5 {
+        stamp := FileStamp(p)
+        if stamp = ""
+            return ""
+        try {
+            buf := FileRead(p, "RAW")
+        } catch OSError as x {
+            if A_Index < 5 && IsBusy(x.Number) {     ; held for a moment by sync, a backup or a virus scan
+                Sleep 120
+                continue
+            }
+            throw Error("Could not read " rel ". " CleanOsMessage(x))
+        }
+        size := buf.Size
+        bom := size >= 3 && NumGet(buf, 0, "UChar") = 0xEF && NumGet(buf, 1, "UChar") = 0xBB && NumGet(buf, 2, "UChar") = 0xBF
+        skip := bom ? 3 : 0
+        text := size > skip ? StrGet(buf.Ptr + skip, size - skip, "UTF-8") : ""
+        return {text: text, bom: bom, stamp: stamp}
+    }
 }
+
+; Windows errors that pass: a file another program has open for a moment.
+IsBusy(code) => code = 5 || code = 32 || code = 33 || code = 1224
+
+CleanOsMessage(x) => Trim(RegExReplace(x.Message, "^\(\d+\)\s*"), WS)
 
 ; Writes a new file next to the note, then puts it in the note's place in one
 ; step. "changed" when the note changed since it was read (nothing written).
+; An existing note is swapped with ReplaceFileW, which keeps its created date.
 WriteNoteFile(rel, text, bom, stamp) {
     p := VaultFile(rel)
     SplitPath p, , &dir
     if !DirExist(dir)
         DirCreate dir
     tmp := dir "\.hours-switcher-" A_TickCount "-" Random(1000, 9999) ".tmp"
-    f := FileOpen(tmp, "w", bom ? "UTF-8" : "UTF-8-RAW")
-    f.Write(text)
-    f.Close()
-    if FileStamp(p) !== stamp {
-        try FileDelete tmp
-        return "changed"
+    try {
+        f := FileOpen(tmp, "w", bom ? "UTF-8" : "UTF-8-RAW")
+        f.Write(text)
+        f.Close()
+        loop 5 {
+            if FileStamp(p) !== stamp
+                return "changed"
+            if stamp != "" && DllCall("ReplaceFileW", "Str", p, "Str", tmp, "Ptr", 0, "UInt", 0x6, "Ptr", 0, "Ptr", 0)
+                return "ok"      ; 0x6: go on when attributes or permissions cannot be copied
+            flags := stamp = "" ? 0x8 : 0x9   ; MOVEFILE_WRITE_THROUGH, + REPLACE_EXISTING for a file that is there
+            if DllCall("MoveFileExW", "Str", tmp, "Str", p, "UInt", flags)
+                return "ok"
+            code := A_LastError
+            if stamp = "" && FileStamp(p) != ""
+                return "changed"
+            if A_Index = 5 || !IsBusy(code)
+                throw Error("Could not save " rel ". " CleanOsMessage(OSError(code)))
+            Sleep 150
+        }
+    } finally {
+        if FileExist(tmp)
+            try FileDelete tmp
     }
-    flags := stamp = "" ? 0x8 : 0x9       ; MOVEFILE_WRITE_THROUGH, + REPLACE_EXISTING for a file that is there
-    if !DllCall("MoveFileExW", "Str", tmp, "Str", p, "UInt", flags) {
-        code := A_LastError
-        try FileDelete tmp
-        if stamp = "" && FileStamp(p) != ""
-            return "changed"
-        throw OSError(code)
-    }
-    return "ok"
 }
+
+; True when a note holds a git conflict: a <<<<<<<, ||||||| or >>>>>>> line
+; (a lone ======= is a heading underline in markdown, as in Hours).
+HasConflict(text) => RegExMatch(text, ConflictRe) > 0
 
 ; Changes a note from a fresh read. fn gets the text and returns the new text.
 ProcessNote(rel, fn) {
     loop 4 {
         n := ReadNote(rel)
         if !n
-            throw Error("Missing " rel)
+            throw Error("Could not find " rel " any more. Try again.")
         if InStr(n.text, Chr(0xFFFD))
             throw UnsafeWrite(rel " is not plain UTF-8 text, so it was left as it was.")
+        if HasConflict(n.text)
+            throw UnsafeWrite(rel " has a git sync conflict, so it was left as it was. Open Obsidian: Hours merges its own lines; settle the rest, then try again.")
         nx := fn(n.text)
         if nx == n.text
             return
@@ -525,7 +575,8 @@ ParseDoc(l, date := "") {
         i := r.open + 1
         while i <= r.end {
             t := l.lines[i]
-            if Trim(t, WS) != "" {
+            ; a blank line, or an empty bullet left by Enter at the end of the list, is not a mistake
+            if Trim(t, WS) != "" && !RegExMatch(t, EmptyBulletRe) {
                 if RegExMatch(t, DayHeadRe, &dh) {
                     if IsYmd(dh[1])
                         day := dh[1]
@@ -908,6 +959,8 @@ ReadSettings() {
     again := " Save the .ahk file again from Hours settings."
     if !DirExist(VaultPath)
         problem := "Cannot find the vault at " VaultPath "."
+    else if !n && Storage != "daily-note"
+        problem := "Cannot find " SharedPath " in the vault, so this window does not write."
     else if mode !== Storage
         problem := "Hours now keeps entries in " ModeName(mode) "." again
     else if mode = "daily-note" && ((val("daily-folder") != "" && CleanFolder(val("daily-folder")) !== DailyFolder) || (Trim(val("daily-format"), WS) != "" && Trim(val("daily-format"), WS) !== DailyFormat))
@@ -927,6 +980,8 @@ ReadSettings() {
     Live.listEntries := YamlBool(val("list-entries"), n ? true : ListEntries)
     Live.rows := rows
     Live.aliases := Map(), Live.colours := Map(), Live.extras := Map(), Live.archived := Map()
+    for r in rows                    ; each row's own spelling first; an old name on another row wins over it
+        Live.aliases[StrLower(r.path)] := r.path
     for r in rows {
         k := StrLower(r.path)
         for a in r.aliases
@@ -960,8 +1015,10 @@ ResolvePath(p) {
             }
             i--
         }
-        if hit = "" || KeyOf(hit) == KeyOf(cur)
+        if hit = ""
             return cur
+        if KeyOf(hit) == KeyOf(cur)      ; the same path in other capitals: the row's spelling
+            return hit
         cur := hit
     }
     return cur
@@ -1021,8 +1078,28 @@ ReadDate(date, waiting) {
     for e in waiting
         if e.date = date
             out.Push(e)
+    return OncePerEntry(out)
+}
+
+; One entry per device, day and id. A git conflict shows both sides of a line;
+; the fuller one counts, as Hours merges it: an end over none, the later end,
+; then the one with more of rating and note.
+OncePerEntry(list) {
+    out := [], at := Map()
+    for e in list {
+        k := e.device "|" e.date "|" e.id
+        if !at.Has(k) {
+            out.Push(e), at[k] := out.Length
+            continue
+        }
+        had := out[at[k]]
+        if FullerRank(e) > FullerRank(had)
+            out[at[k]] := e
+    }
     return out
 }
+
+FullerRank(e) => (e.end != "" ? 1e9 : 0) + (e.end != "" ? (e.end + 1) * 10 : 0) + (e.rating != "" ? 1 : 0) + (e.note != "" ? 1 : 0)
 
 SortAfter(p, q) => p.a > q.a || (p.a = q.a && (p.e.end = "" ? 1 : 0) > (q.e.end = "" ? 1 : 0))
 
@@ -1199,8 +1276,9 @@ StoreStart(path, ago := 0) {
     if cur && cur.device == Device
         ended := Finish(cur, whenPt)
     entry := {id: NewId(), start: whenPt.minute, end: "", path: p, rating: "", note: "", hasId: true}
-    WriteEntry(WriteTarget(whenPt.date), whenPt.date, entry)
-    return {entry: entry, date: whenPt.date, ended: ended}
+    target := WriteTarget(whenPt.date)
+    used := WriteEntry(target, whenPt.date, entry)
+    return {entry: entry, date: whenPt.date, ended: ended, waiting: used.path != target.path}
 }
 
 ; Stops what runs (on any device). Returns the ended entry ({removed} when it
@@ -1406,8 +1484,8 @@ BuildItems(query) {
             break
         add(s.path, "match")
     }
-    if isNew
-        items.Push({path: typed, kind: "new", ago: ago})
+    if isNew        ; an archived path is hidden from the list, but typing it in full still starts it
+        items.Push({path: ResolvePath(typed), kind: Live.archived.Has(StrLower(typed)) ? "archived" : "new", ago: ago})
     return items
 }
 
@@ -1418,25 +1496,27 @@ BuildGui() {
     G := Gui("+AlwaysOnTop -Caption +ToolWindow", "Hours switcher")
     G.BackColor := UI.Bg
     G.MarginX := 0, G.MarginY := 0
-    G.SetFont("s9 w400 c" UI.Muted, "Segoe UI")
+    G.OnEvent("Close", (*) => (HideWin(), true))   ; Alt+F4 hides it; Exit is in the tray menu
+    UiFont("s9 w400 c" UI.Muted)
     G.Add("Text", "x16 y10 w200 h18 +0x200", "Hours")
     G.SetFont("s8 w400 c" UI.Muted, "Segoe MDL2 Assets")
+    G.SetFont(, "Segoe Fluent Icons")       ; Windows 11's icon font, when there
     hide := G.Add("Text", "x266 y6 w26 h24 Center +0x200 +0x100", Chr(0xE711))
     hide.OnEvent("Click", (*) => HideWin())
-    G.SetFont("s12 w600 c" UI.Text, "Segoe UI")
+    UiFont("s12 w600 c" UI.Text)
     PathTxt := G.Add("Text", "x16 y30 w268 h26 +0x200 +0x4000", "")
-    G.SetFont("s20 w400 c" UI.Text, "Segoe UI")
+    UiFont("s20 w400 c" UI.Text, "Display")
     ClockTxt := G.Add("Text", "x16 y58 w170 h40 +0x200", "")
-    G.SetFont("s10 w600 c" UI.Text, "Segoe UI")
-    StopBtn := OwnerButton(G, "x192 y60 w100 h38", "Stop", "accent")
+    UiFont("s10 w600 c" UI.Text)
+    StopBtn := OwnerButton(G, "x192 y60 w100 h38", "&Stop", "accent")
     StopBtn.OnEvent("Click", (*) => DoStop())
-    G.SetFont("s10 w400 c" UI.Text, "Segoe UI")
+    UiFont("s10 w400 c" UI.Text)
     Search := InputLine(G, "x16 y106 w268", "", 32)
-    SendMessage(0x1501, 1, StrPtr("Start a path, like School/Math"), Search)   ; EM_SETCUEBANNER
+    SendMessage(0x1501, 1, StrPtr("Type a path to start, like School/Math"), Search)   ; EM_SETCUEBANNER
     Search.OnEvent("Change", (*) => (SetStatus(""), FillRows()))
-    G.SetFont("s9 w400 c" UI.Muted, "Segoe UI")
-    StatusTxt := G.Add("Text", "x16 y142 w268 h34 Hidden", "")
-    G.SetFont("s10 w400 c" UI.Text, "Segoe UI")
+    UiFont("s9 w400 c" UI.Muted)
+    StatusTxt := G.Add("Text", "x16 y144 w268 h34 Hidden +0x80", "")   ; SS_NOPREFIX: an & shows as itself
+    UiFont("s10 w400 c" UI.Text)
     RowBtns := []
     loop RowCount {
         idx := A_Index
@@ -1444,19 +1524,48 @@ BuildGui() {
         b.OnEvent("Click", RowClick.Bind(idx))
         RowBtns.Push(b)
     }
-    DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", G.Hwnd, "Int", 33, "Int*", 2, "Int", 4)            ; rounded corners
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", G.Hwnd, "Int", 33, "Int*", 2, "Int", 4)            ; rounded corners
     try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", G.Hwnd, "Int", 34, "UInt*", BGR(UI.Border), "Int", 4)   ; border colour
+}
+
+; Segoe UI, or Segoe UI Variable where Windows 11 has it (a missing font
+; leaves the one set before).
+UiFont(opts, variant := "Text") {
+    G.SetFont(opts, "Segoe UI")
+    G.SetFont(, "Segoe UI Variable " variant)
 }
 
 RowClick(idx, *) {
     global SelRow
     SelRow := idx
     StartSel()
+    FocusSearch()
+}
+
+; Typing always goes to the search box, also after a click on a row or Stop.
+FocusSearch() {
+    if IsObject(G) && WinActive("ahk_id " G.Hwnd) && Search.Enabled
+        Search.Focus()
 }
 
 ; The rows sit right under the search box, or under the message line when there is one.
-RowTop() => IsObject(StatusTxt) && StatusTxt.Value != "" ? 178 : 146
+RowTop() => IsObject(StatusTxt) && StatusTxt.Value != "" ? 144 + StatusH + 4 : 146
+
+; The message line's height, in 96-dpi units: as many lines as the text needs.
+StatusHeight(text) {
+    if text = ""
+        return 0
+    hdc := DllCall("GetDC", "Ptr", StatusTxt.Hwnd, "Ptr")
+    old := DllCall("SelectObject", "Ptr", hdc, "Ptr", SendMessage(0x31, 0, 0, StatusTxt), "Ptr")
+    rc := Buffer(16, 0)
+    NumPut("Int", Scale(268), rc, 8)
+    DllCall("DrawTextW", "Ptr", hdc, "Str", text, "Int", -1, "Ptr", rc, "UInt", 0x400 | 0x10 | 0x2000 | 0x800)   ; CALCRECT WORDBREAK EDITCONTROL NOPREFIX
+    DllCall("SelectObject", "Ptr", hdc, "Ptr", old)
+    DllCall("ReleaseDC", "Ptr", StatusTxt.Hwnd, "Ptr", hdc)
+    return Min(100, Ceil(NumGet(rc, 12, "Int") / (A_ScreenDPI / 96)) + 2)
+}
 WinHeight() => RowTop() + Max(RowItems.Length, 1) * 32 + 10
+Scale(n) => Round(n * A_ScreenDPI / 96)
 
 Layout() {
     StatusTxt.Visible := StatusTxt.Value != ""
@@ -1470,26 +1579,29 @@ ResizeWin() {
     if !DllCall("IsWindowVisible", "Ptr", G.Hwnd) || ShotMode
         return
     WinGetPos(, , , &hh, "ahk_id " G.Hwnd)
-    if Abs(hh - Round(WinHeight() * A_ScreenDPI / 96)) > 2
-        G.Show("NoActivate w300 h" WinHeight())
+    if Abs(hh - Scale(WinHeight())) > 2 {
+        G.Show("NoActivate w" WinW " h" WinHeight())
+        KeepOnScreen()
+    }
 }
 
 ShowWin(activate) {
     global ShownByKey
     if Live.problem != "" || !activate
         ShownByKey := false
-    x := "", y := ""
     if ShotMode
         pos := "x12000 y40"
     else {
-        x := IniRead(IniFile, "window", "x", ""), y := IniRead(IniFile, "window", "y", "")
-        if x = "" || y = "" || !OnScreen(Integer(x), Integer(y)) {
+        x := SavedPos("x"), y := SavedPos("y")
+        ww := Scale(WinW), wh := Scale(WinHeight())
+        if x = "" || y = "" {
             MonitorGetWorkArea(MonitorGetPrimary(), &wl, &wt, &wr, &wb)
-            x := wr - Round(300 * A_ScreenDPI / 96) - 24, y := wt + 24
+            x := wr - ww - Scale(24), y := wt + Scale(24)
         }
+        ClampToScreen(&x, &y, ww, wh)
         pos := "x" x " y" y
     }
-    G.Show(pos " w300 h" WinHeight() (activate && !ShotMode ? "" : " NoActivate"))
+    G.Show(pos " w" WinW " h" WinHeight() (activate && !ShotMode ? "" : " NoActivate"))
     if activate && !ShotMode {
         Search.Focus()
         SendMessage(0xB1, 0, -1, Search)   ; EM_SETSEL: all
@@ -1497,13 +1609,53 @@ ShowWin(activate) {
     SetTimer Tick, 1000
 }
 
-OnScreen(x, y) {
-    loop MonitorGetCount() {
-        MonitorGetWorkArea(A_Index, &l, &t, &r, &b)
-        if x >= l - 50 && x < r - 50 && y >= t - 10 && y < b - 50
-            return true
+; A saved window corner, or "" (none yet, or not a number).
+SavedPos(key) {
+    for f in [IniFile, OldIniFile] {
+        v := ""
+        try v := Trim(IniRead(f, "window", key, ""), WS)
+        if RegExMatch(v, "^-?\d{1,6}$")
+            return Integer(v)
     }
-    return false
+    return ""
+}
+
+; Moves a window of w x h at x, y fully onto the screen that holds most of it
+; (the nearest one when a screen was unplugged).
+ClampToScreen(&x, &y, ww, wh) {
+    cx := x + ww // 2, cy := y + wh // 2
+    mon := 0, best := ""
+    loop MonitorGetCount() {
+        MonitorGetWorkArea(A_Index, &ml, &mt, &mr, &mb)
+        if cx >= ml && cx < mr && cy >= mt && cy < mb {
+            mon := A_Index
+            break
+        }
+        dx := cx < ml ? ml - cx : cx >= mr ? cx - mr + 1 : 0
+        dy := cy < mt ? mt - cy : cy >= mb ? cy - mb + 1 : 0
+        dist := dx * dx + dy * dy
+        if best = "" || dist < best
+            best := dist, mon := A_Index
+    }
+    if !mon
+        mon := MonitorGetPrimary()
+    MonitorGetWorkArea(mon, &ml, &mt, &mr, &mb)
+    x := Max(ml, Min(x, mr - ww))
+    y := Max(mt, Min(y, mb - wh))
+}
+
+KeepOnScreen() {
+    if !IsObject(G) || ShotMode || !DllCall("IsWindowVisible", "Ptr", G.Hwnd)
+        return
+    WinGetPos(&x, &y, &ww, &wh, "ahk_id " G.Hwnd)
+    nx := x, ny := y
+    ClampToScreen(&nx, &ny, ww, wh)
+    if nx != x || ny != y
+        WinMove(nx, ny, , , "ahk_id " G.Hwnd)
+}
+
+OnDisplayChange(*) {
+    SetTimer KeepOnScreen, -700
 }
 
 HideWin() {
@@ -1531,12 +1683,30 @@ ToggleWin() {
     SendMessage(0xB1, 0, -1, Search)
 }
 
+; The tray icon: a click shows the window, or hides it when it is showing.
+TrayShow(*) {
+    if DllCall("IsWindowVisible", "Ptr", G.Hwnd) {
+        HideWin()
+        return
+    }
+    RefreshAll()
+    ShowWin(true)
+}
+
 EscapeKey() {
     if Search.Value != "" {
         Search.Value := ""
         FillRows()
     } else
         HideWin()
+}
+
+; Ctrl+Backspace: the word before the caret goes, as in other text boxes.
+DeleteWord() {
+    if G.FocusedCtrl != Search
+        return
+    sel := SendMessage(0xB0, 0, 0, Search)          ; EM_GETSEL: start and end of the selection
+    Send(((sel & 0xFFFF) != ((sel >> 16) & 0xFFFF)) ? "{Del}" : "^+{Left}{Del}")
 }
 
 OnDrag(wParam, lParam, msg, hwnd) {
@@ -1547,20 +1717,32 @@ OnDrag(wParam, lParam, msg, hwnd) {
 OnMoved(wParam, lParam, msg, hwnd) {
     if !IsObject(G) || hwnd != G.Hwnd || ShotMode
         return
+    KeepOnScreen()
     WinGetPos(&x, &y, , , "ahk_id " G.Hwnd)
-    IniWrite x, IniFile, "window", "x"
-    IniWrite y, IniFile, "window", "y"
+    try {
+        DirCreate DataDir
+        IniWrite x, IniFile, "window", "x"
+        IniWrite y, IniFile, "window", "y"
+    }
 }
 
 SetStatus(text, isError := false) {
+    global StatusIsError
+    StatusIsError := isError
+    global StatusH
     StatusTxt.SetFont("c" (isError ? UI.Error : UI.Muted))
     StatusTxt.Value := text
+    StatusH := StatusHeight(text)
+    if StatusH
+        StatusTxt.Move(, , , StatusH)
     Layout()
 }
 
 ; Reads everything again: settings, what runs, recents.
 RefreshAll() {
     global CurRun, RecentList, Stamps
+    hadProblem := Live.problem
+    Live.readFailed := false
     try {
         ReadSettings()
         Stamps := WatchStamps()
@@ -1572,18 +1754,23 @@ RefreshAll() {
             RecentList := Recents(8)
         }
     } catch as x {
-        Live.problem := x.Message
+        Live.problem := FriendlyError(x)
+        Live.readFailed := true     ; tried again in a few seconds
+        CurRun := ""
     }
+    UpdateTrayTip()
     if !Headless {
         DrawTop()
-        FillRows()
+        FillRows(true)
         if Live.problem != ""
             SetStatus(Live.problem, true)
+        else if hadProblem != "" && StatusTxt.Value == hadProblem
+            SetStatus("")                  ; the problem went away: so does its message
     }
 }
 
 WatchStamps() {
-    s := FileStamp(VaultFile(SharedPath)) "|" FileStamp(VaultFile(WaitingPath))
+    s := FileStamp(VaultFile(SharedPath)) "|" FileStamp(VaultFile(WaitingPath)) "|" DirExist(VaultPath)
     if Live.problem = "" {
         today := NowPoint().date
         loop 3
@@ -1592,20 +1779,94 @@ WatchStamps() {
     return s
 }
 
+; Every second while the window shows: the clock; every 3 seconds, the files.
 Tick() {
     global TickCount
     TickCount++
     try {
-        if Mod(TickCount, 3) = 0 && WatchStamps() !== Stamps
+        if Mod(TickCount, 3) = 0 && (Live.readFailed || WatchStamps() !== Stamps)
             RefreshAll()
         else
             DrawClock()
     }
 }
 
+; Every 5 seconds while the window is hidden: the files, for the tray tip.
+WatchHidden() {
+    if !IsObject(G) || DllCall("IsWindowVisible", "Ptr", G.Hwnd)
+        return
+    try {
+        if Live.readFailed || WatchStamps() !== Stamps
+            RefreshAll()
+        else
+            UpdateTrayTip()
+    }
+}
+
+; "Hours: School/Math, 1h 5m" in the tray icon's tip (at most 127 characters).
+UpdateTrayTip() {
+    if Headless
+        return
+    keyText := HotkeyText(ShowHideKey)
+    if Live.problem != ""
+        tip := "Hours: cannot track right now"
+    else if CurRun {
+        mins := RunSeconds(CurRun) // 60
+        tail := ", " Duration(mins)
+        room := 120 - StrLen("Hours: " tail) - StrLen(keyText) - 2
+        name := StrLen(CurRun.shown) > room ? SubStr(CurRun.shown, 1, room - 3) "..." : CurRun.shown
+        tip := "Hours: " name tail
+    } else
+        tip := "Hours: no timer running"
+    tip .= "`n" keyText
+    if A_IconTip !== tip
+        A_IconTip := tip
+}
+
+; Seconds since a running entry started, in real time: a night the clocks
+; change does not add or take away an hour.
+RunSeconds(cur) {
+    ts := DateTs(cur.date, cur.start)
+    return DateDiff(A_NowUTC, LocalToUtc(ts), "Seconds")
+}
+
+; A local time (YYYYMMDDHHMISS) in UTC, with the summer-time rule of that day.
+LocalToUtc(ts) {
+    st := Buffer(16, 0), out := Buffer(16, 0)
+    NumPut("UShort", Integer(SubStr(ts, 1, 4)), "UShort", Integer(SubStr(ts, 5, 2)), "UShort", 0, "UShort", Integer(SubStr(ts, 7, 2))
+        , "UShort", Integer(SubStr(ts, 9, 2)), "UShort", Integer(SubStr(ts, 11, 2)), "UShort", Integer(SubStr(ts, 13, 2)), "UShort", 0, st)
+    if !DllCall("TzSpecificLocalTimeToSystemTime", "Ptr", 0, "Ptr", st, "Ptr", out)
+        return DateAdd(ts, DateDiff(A_NowUTC, A_Now, "Seconds"), "Seconds")
+    return Format("{:04}{:02}{:02}{:02}{:02}{:02}", NumGet(out, 0, "UShort"), NumGet(out, 2, "UShort"), NumGet(out, 6, "UShort")
+        , NumGet(out, 8, "UShort"), NumGet(out, 10, "UShort"), NumGet(out, 12, "UShort"))
+}
+
+; "^!t" as people read it: "Ctrl+Alt+T".
+HotkeyText(k) {
+    mods := "", i := 1
+    while i <= StrLen(k) {
+        ch := SubStr(k, i, 1)
+        if ch = "^"
+            mods .= "Ctrl+"
+        else if ch = "!"
+            mods .= "Alt+"
+        else if ch = "+"
+            mods .= "Shift+"
+        else if ch = "#"
+            mods .= "Win+"
+        else if ch = "<" || ch = ">" || ch = "*" || ch = "~" || ch = "$"
+            mods .= ""
+        else
+            break
+        i++
+    }
+    rest := SubStr(k, i)
+    return mods (StrLen(rest) = 1 ? StrUpper(rest) : rest)
+}
+
 DrawTop() {
     if Live.problem != "" {
-        PathTxt.Value := "Cannot track from here"
+        PathTxt.Value := "Cannot track right now"
         ClockTxt.Value := ""
         StopBtn.Enabled := false
         Search.Enabled := false
@@ -1616,7 +1877,7 @@ DrawTop() {
         PathTxt.Value := CurRun.shown
         StopBtn.Enabled := true
     } else {
-        PathTxt.Value := "Nothing runs now"
+        PathTxt.Value := "No timer running"
         StopBtn.Enabled := false
     }
     DrawClock()
@@ -1628,26 +1889,36 @@ DrawClock() {
             ClockTxt.Value := ""
         return
     }
-    if LocalStart.id == CurRun.id && LocalStart.tick
+    ; started here: the clock counts from the moment of the tap, not the minute
+    if LocalStart.id == CurRun.id && LocalStart.tick && LocalStart.date = CurRun.date && LocalStart.start = CurRun.start
         sec := (A_TickCount - LocalStart.tick) // 1000
     else
-        sec := DateDiff(A_Now, DateTs(CurRun.date, CurRun.start), "Seconds")
+        sec := RunSeconds(CurRun)
     t := ClockText(sec)
     if ClockTxt.Value !== t
         ClockTxt.Value := t
 }
 
-FillRows() {
+; keepSel: a refresh from the files keeps the row you had picked with the arrows.
+FillRows(keepSel := false) {
     global RowItems, SelRow
+    was := keepSel && SelRow >= 1 && SelRow <= RowItems.Length ? RowItems[SelRow].path : ""
     RowItems := Live.problem != "" ? [] : BuildItems(Search.Value)
     SelRow := 1
+    if was != ""
+        for i, it in RowItems
+            if it.path == was {
+                SelRow := i
+                break
+            }
     for i, b in RowBtns {
         st := OwnerBtns[b.Hwnd]
         if i <= RowItems.Length {
             it := RowItems[i]
-            st.text := it.kind = "new" ? "Start " it.path : it.path
-            st.dot := it.kind = "new" ? "" : ColourOf(it.path)
-            st.aux := it.ago ? it.ago " min ago" : it.kind = "new" ? "new" : it.kind = "fav" ? Chr(0x2605) : ""
+            fresh := it.kind = "new" || it.kind = "archived"
+            st.text := fresh ? "Start " it.path : it.path
+            st.dot := fresh ? "" : ColourOf(it.path)
+            st.aux := it.ago ? it.ago " min ago" : fresh ? it.kind : it.kind = "fav" ? Chr(0x2605) : ""
             st.sel := i = SelRow
             b.Visible := true
             DllCall("InvalidateRect", "Ptr", b.Hwnd, "Ptr", 0, "Int", false)
@@ -1659,11 +1930,15 @@ FillRows() {
     ResizeWin()
 }
 
-MoveSel(d) {
+; d rows up or down; a page (clamp) stops at the first or last row.
+MoveSel(d, clamp := false) {
     global SelRow
     if !RowItems.Length
         return
-    SelRow := Mod(SelRow - 1 + d + RowItems.Length, RowItems.Length) + 1
+    if clamp
+        SelRow := Max(1, Min(RowItems.Length, SelRow + d))
+    else
+        SelRow := Mod(SelRow - 1 + d + RowItems.Length * 8, RowItems.Length) + 1
     for i, b in RowBtns {
         if i > RowItems.Length
             break
@@ -1673,6 +1948,10 @@ MoveSel(d) {
 }
 
 StartSel() {
+    if G.FocusedCtrl = StopBtn {      ; Enter on a focused Stop presses it
+        DoStop()
+        return
+    }
     if SelRow >= 1 && SelRow <= RowItems.Length {
         it := RowItems[SelRow]
         DoStart(it.path, it.ago)
@@ -1687,31 +1966,70 @@ DoStart(path, ago) {
     msg := "", isErr := false
     try {
         r := StoreStart(path, ago)
-        LocalStart := {id: r.entry.id, tick: ago ? 0 : A_TickCount}
+        LocalStart := {id: r.entry.id, tick: ago ? 0 : A_TickCount, date: r.date, start: r.entry.start}
         if r.ended
             msg := "Stopped " r.ended.shown " after " Duration(r.ended.mins) "."
+        if r.waiting
+            msg := (msg = "" ? "" : msg " ") "The daily note could not take it safely, so it went to the Waiting file. Hours moves it in."
     } catch as x {
-        msg := x.Message, isErr := true
+        msg := FriendlyError(x), isErr := true
     }
     Search.Value := ""
     RefreshAll()
     SetStatus(msg, isErr)
     if ShownByKey && !isErr
         HideWin()
+    else
+        FocusSearch()
 }
 
 DoStop() {
-    if Live.problem != ""
+    if Live.problem != "" || !StopBtn.Enabled
         return
     msg := "", isErr := false
     try {
         r := StoreStop()
-        msg := !r ? "Nothing runs now." : r.HasOwnProp("removed") ? "Took out " r.shown ": it ran under a minute." : "Stopped " r.shown " after " Duration(r.mins) "."
+        msg := !r ? "No timer was running." : r.HasOwnProp("removed") ? "Removed " r.shown ": it ran under a minute." : "Stopped " r.shown " after " Duration(r.mins) "."
     } catch as x {
-        msg := x.Message, isErr := true
+        msg := FriendlyError(x), isErr := true
     }
     RefreshAll()
     SetStatus(msg, isErr)
+    FocusSearch()
+}
+
+; What a person reads for an error: our own messages as they are; a Windows
+; error with what to do.
+FriendlyError(x) {
+    if !(x is Error)
+        return "Something went wrong: " String(x)
+    if x is OSError
+        return "Windows would not let the window read or save a note: " CleanOsMessage(x)
+    return x.Message
+}
+
+; The last guard: an error nothing else caught shows in the window (or as a
+; tray message) and goes to errors.log, never as an AutoHotkey error box.
+OnScriptError(x, mode) {
+    static busy := false
+    if busy
+        return 1
+    busy := true
+    try {
+        DirCreate DataDir
+        FileAppend FormatTime(, "yyyy-MM-dd HH:mm:ss") " " (x is Error ? x.Message " (" x.What ", line " x.Line ")" : String(x)) "`n", ErrorLog, "UTF-8"
+    }
+    try {
+        msg := "Something went wrong: " (x is Error ? x.Message : String(x))
+        if mode = "ExitApp"
+            MsgBox "The Hours switcher could not start. " msg "`n`nDetails are in " ErrorLog, "Hours switcher", 0x10
+        else if IsObject(G) && IsObject(StatusTxt) && DllCall("IsWindowVisible", "Ptr", G.Hwnd)
+            SetStatus(msg, true)
+        else
+            TrayTip msg, "Hours switcher", 0x13
+    }
+    busy := false
+    return 1
 }
 
 SetupTray() {
@@ -1719,46 +2037,136 @@ SetupTray() {
     A_TrayMenu.Delete()
     A_TrayMenu.Add("Hours switcher", (*) => 0)
     A_TrayMenu.Disable("Hours switcher")
-    A_TrayMenu.Add("Show", (*) => (RefreshAll(), ShowWin(true)))
+    A_TrayMenu.Add()
+    A_TrayMenu.Add(ShowItem, TrayShow)
     A_TrayMenu.Add("Start with Windows", ToggleStartup)
     A_TrayMenu.Add()
     A_TrayMenu.Add("Exit", (*) => ExitApp())
-    A_TrayMenu.Default := "Show"
+    A_TrayMenu.Default := ShowItem
     A_TrayMenu.ClickCount := 1
     if FileExist(StartupLink)
         A_TrayMenu.Check("Start with Windows")
 }
 
+; Start with Windows: a shortcut in your Startup folder that runs this file
+; with AutoHotkey, the window hidden (the tray icon shows it).
+MakeStartupLink() {
+    FileCreateShortcut A_AhkPath, StartupLink, A_ScriptDir, '"' A_ScriptFullPath '" --hidden', "Hours switcher: start, switch and stop timers", A_AhkPath
+}
+
 ToggleStartup(*) {
-    if FileExist(StartupLink) {
-        FileDelete StartupLink
-        A_TrayMenu.Uncheck("Start with Windows")
-    } else {
-        FileCreateShortcut A_ScriptFullPath, StartupLink, A_ScriptDir
-        A_TrayMenu.Check("Start with Windows")
+    try {
+        if FileExist(StartupLink) {
+            FileDelete StartupLink
+            A_TrayMenu.Uncheck("Start with Windows")
+        } else {
+            MakeStartupLink()
+            A_TrayMenu.Check("Start with Windows")
+        }
+    } catch as x {
+        TrayTip "Could not change Start with Windows: " FriendlyError(x), "Hours switcher", 0x13
+    }
+}
+
+; A Startup shortcut made before this file moved, or by an older version,
+; points at this file again.
+RepairStartup() {
+    if !FileExist(StartupLink)
+        return
+    try {
+        FileGetShortcut StartupLink, &target, , &args
+        if target = A_AhkPath && InStr(args, '"' A_ScriptFullPath '"')
+            return
+        MakeStartupLink()
     }
 }
 
 ; ================================================================= theme
 ; From the AHK dark dialog kit (FilenameGen, QuickNote): Windows 11 greys,
 ; your Windows accent on the main button, painted buttons and input box.
+; Light or dark follows Windows (Settings > Personalization > Colors), live.
 
+IsLightTheme() {
+    try return RegRead("HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") = 1
+    return false
+}
+
+SetTheme() {
+    global UI
+    light := IsLightTheme()
+    if light
+        UI := {Bg: "F9F9F9", Footer: "F3F3F3", Border: "D9D9D9", Text: "1B1B1B", Muted: "5F5F5F", Error: "C42B1C",
+            Btn: "FDFDFD", BtnHot: "F5F5F5", BtnDown: "EFEFEF", RowHot: "EFEFEF", RowSel: "E6E6E6"}
+    else
+        UI := {Bg: "202020", Footer: "1B1B1B", Border: "505050", Text: "FFFFFF", Muted: "9D9D9D", Error: "FF99A4",
+            Btn: "2D2D2D", BtnHot: "323232", BtnDown: "272727", RowHot: "2D2D2D", RowSel: "383838"}
+    UI.Light := light
+    UI.Accent := AccentColor(light)
+    UI.AccentHot := Mix(UI.Accent, light ? "000000" : "FFFFFF", 0.10)
+    UI.AccentDown := Mix(UI.Accent, UI.Footer, 0.20)
+    UI.AccentText := Luma(UI.Accent) > 0.55 ? "000000" : "FFFFFF"
+}
+
+; Windows' own accent: the light shade on dark, the dark shade on light, as
+; Windows 11 uses them.
+AccentColor(light) {
+    try {
+        pal := RegRead("HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentPalette")
+        hx := SubStr(pal, light ? 33 : 9, 6)
+        if RegExMatch(hx, "^[0-9A-Fa-f]{6}$")
+            return StrUpper(hx)
+    }
+    return light ? "005FB8" : "60CDFF"
+}
+
+Luma(hex) {
+    n := Integer("0x" hex)
+    return (0.299 * ((n >> 16) & 0xFF) + 0.587 * ((n >> 8) & 0xFF) + 0.114 * (n & 0xFF)) / 255
+}
+
+; Menus and the text box's own menu in the same mode as the window.
 EnableDarkMode() {
     try {
         ux := DllCall("GetModuleHandle", "Str", "uxtheme", "Ptr")
         if !ux
             ux := DllCall("LoadLibrary", "Str", "uxtheme", "Ptr")
-        DllCall(DllCall("GetProcAddress", "Ptr", ux, "Ptr", 135, "Ptr"), "Int", 2)
-        DllCall(DllCall("GetProcAddress", "Ptr", ux, "Ptr", 136, "Ptr"))
+        DllCall(DllCall("GetProcAddress", "Ptr", ux, "Ptr", 135, "Ptr"), "Int", UI.Light ? 3 : 2)   ; SetPreferredAppMode
+        DllCall(DllCall("GetProcAddress", "Ptr", ux, "Ptr", 136, "Ptr"))                           ; FlushMenuThemes
     }
 }
 
-AccentColor(fallback := "60CDFF") {
-    try {
-        pal := RegRead("HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentPalette")
-        return SubStr(pal, 9, 6)
-    }
-    return fallback
+OnThemeChange(*) {
+    SetTimer ThemeCheck, -600          ; Windows sends many of these at once
+}
+
+ThemeCheck() {
+    light := IsLightTheme()
+    if light = UI.Light && AccentColor(light) = UI.Accent
+        return
+    RebuildGui()
+}
+
+; Builds the window again in the new colours, keeping what was typed, the
+; message line, and whether it showed.
+RebuildGui() {
+    global G
+    old := G
+    shown := IsObject(old) && DllCall("IsWindowVisible", "Ptr", old.Hwnd)
+    typed := IsObject(Search) ? Search.Value : ""
+    msg := IsObject(StatusTxt) ? StatusTxt.Value : "", wasErr := StatusIsError
+    SetTheme()
+    EnableDarkMode()
+    OwnerBtns.Clear(), OwnerBoxes.Clear()
+    BuildGui()
+    if IsObject(old)
+        old.Destroy()
+    Search.Value := typed
+    DrawTop()
+    FillRows()
+    if msg != ""
+        SetStatus(msg, wasErr)
+    if shown
+        ShowWin(false)
 }
 
 Mix(a, b, t) {
@@ -1878,10 +2286,11 @@ DrawButton(lParam, h, b) {
     DllCall("SetBkMode", "Ptr", dc, "Int", 1)
     DllCall("SetTextColor", "Ptr", dc, "UInt", BGR(off ? UI.Muted : b.fg))
     of := DllCall("SelectObject", "Ptr", dc, "Ptr", SendMessage(0x31, 0, 0, , "ahk_id " h), "Ptr")
-    DllCall("DrawTextW", "Ptr", dc, "Str", b.text, "Int", -1, "Ptr", rc, "UInt", 0x25)
+    ; "&Stop": the S is underlined only while Alt is held (ODS_NOACCEL 0x100 -> DT_HIDEPREFIX)
+    DllCall("DrawTextW", "Ptr", dc, "Str", b.text, "Int", -1, "Ptr", rc, "UInt", 0x25 | (state & 0x100 ? 0x100000 : 0))
     DllCall("SelectObject", "Ptr", dc, "Ptr", of)
     if (state & 0x10) && !(state & 0x200) {
-        pen := DllCall("CreatePen", "Int", 0, "Int", Round(2 * s), "UInt", 0xFFFFFF, "Ptr")
+        pen := DllCall("CreatePen", "Int", 0, "Int", Round(2 * s), "UInt", BGR(UI.Text), "Ptr")
         op := DllCall("SelectObject", "Ptr", dc, "Ptr", pen, "Ptr")
         ob := DllCall("SelectObject", "Ptr", dc, "Ptr", DllCall("GetStockObject", "Int", 5, "Ptr"), "Ptr")
         o := Round(1.5 * s)

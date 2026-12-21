@@ -125,3 +125,15 @@ test("totalsWriterOf: the named writer once seen, else the first seen device, el
 	assert.equal(totalsWriterOf({ totalsWriter: "My Laptop", devices: { "my-laptop": "UTC", desk: "UTC" } }), "my-laptop");
 	assert.equal(totalsWriterOf(readShared(DESIGN_SETTINGS)), "phone");
 });
+
+test("tag colours: read, written back, junk dropped", async () => {
+	const { readShared, setShared, newSharedFile } = await import("../src/core/shared");
+	const { Lines } = await import("../src/core/text");
+	const s = readShared(`---\ntag-colours: { Physics: "#4C7BD9", math: "#abc", bad: nope, "#eat": "#123456" }\n---\n`);
+	assert.deepEqual(s.tagColours, { physics: "#4c7bd9", math: "#aabbcc", eat: "#123456" });
+	const l = new Lines(newSharedFile());
+	setShared(l, "tagColours", { physics: "#4c7bd9", "school/math": "#112233" });
+	const back = readShared(l.toString());
+	assert.deepEqual(back.tagColours, { physics: "#4c7bd9", "school/math": "#112233" });
+	assert.deepEqual(readShared("---\nstorage: month\n---\n").tagColours, {});
+});

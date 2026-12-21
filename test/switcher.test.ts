@@ -45,3 +45,24 @@ test("the script is plain ASCII with Windows line endings throughout", () => {
 	assert.ok(!/[^\x00-\x7f]/.test(s), "non-ASCII is written as Chr() so a copy read as ANSI still works");
 	assert.ok(!/[^\r]\n/.test(s), "every line ends in CRLF");
 });
+
+test("letters outside ASCII are written as Chr(), so the script stays plain ASCII", () => {
+	assert.equal(ahkString("Zoë"), '"Zo" Chr(0xEB)');
+	assert.equal(ahkString("École/Maths"), '"" Chr(0xC9) "cole/Maths"');
+	assert.equal(ahkString("a😀b"), '"a" Chr(0x1F600) "b"', "one Chr for a letter outside the BMP, not two halves");
+	assert.equal(ahkString(""), '""');
+	assert.equal(ahkString("Время"), '"" Chr(0x412) Chr(0x440) Chr(0x435) Chr(0x43C) Chr(0x44F)');
+	const s = switcherScript({ ...base, vault: "C:\\Users\\Zoë\\Мой сейф", heading: "Zeit ⏱", checkPath: "Täglich/2026-12-20.md" });
+	assert.ok(!/[^\x00-\x7f]/.test(s));
+	assert.ok(s.includes('VaultPath   := "C:\\Users\\Zo" Chr(0xEB) "\\" Chr(0x41C)'));
+});
+
+test("the body has no unescaped non-ASCII and no em dash in what it shows", () => {
+	const s = switcherScript(base);
+	const body = s.slice(s.indexOf("SharedPath := "));
+	assert.ok(!body.includes("\u2014"));
+	// The window keeps its place per computer, never in the vault folder the script may sit in.
+	assert.ok(body.includes('EnvGet("LOCALAPPDATA")'));
+	// A note with a git conflict is never written.
+	assert.ok(/HasConflict\(n\.text\)/.test(body));
+});

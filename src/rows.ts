@@ -10,6 +10,7 @@ import { PathPicker } from "./picker";
 import { choiceFor, dot, pathText, rangeText, ratingChoices, ratingMark } from "./render";
 import { searchTag, TagsModal, wireTags } from "./tags";
 import { confirm } from "./ui";
+import { pathColourMenu } from "./colours";
 import type HoursPlugin from "./main";
 
 export interface RowOptions {
@@ -75,9 +76,10 @@ async function renameTo(plugin: HoursPlugin, from: string, to: string): Promise<
 }
 
 /** A path's menu (a Recent row): start it, or rename it. */
-export function pathMenu(plugin: HoursPlugin, path: string, at: { x: number; y: number }): Menu {
+export function pathMenu(plugin: HoursPlugin, path: string, at: { x: number; y: number }, back?: HTMLElement | null): Menu {
 	const m = new Menu();
 	m.addItem((i) => i.setTitle("Start").setIcon("play").onClick(() => void plugin.startPath(path)));
+	m.addItem((i) => i.setTitle("Colour…").setIcon("palette").onClick(() => pathColourMenu(plugin, path, at, back)));
 	m.addItem((i) => i.setTitle("Rename path…").setIcon("pencil-line").onClick(() => renamePath(plugin, path)));
 	m.showAtPosition(at);
 	return m;
@@ -235,6 +237,7 @@ export function entryMenu(plugin: HoursPlugin, e: DayEntry, at: { x: number; y: 
 	const m = new Menu();
 	m.addItem((i) => i.setTitle("Edit…").setIcon("pencil").onClick(() => editEntry(plugin, e)));
 	m.addItem((i) => i.setTitle("Rename path…").setIcon("pencil-line").onClick(() => renamePath(plugin, e.shown)));
+	m.addItem((i) => i.setTitle("Colour…").setIcon("palette").onClick(() => pathColourMenu(plugin, e.shown, at)));
 	if (scale !== "off") {
 		m.addSeparator();
 		const now = choiceFor(e.rating, scale);
@@ -403,7 +406,7 @@ export interface SectionOptions {
 export function section(parent: HTMLElement, key: string, title: string, collapsed: Set<string>, o: SectionOptions = {}): HTMLElement {
 	const shut = collapsed.has(key);
 	const item = parent.createDiv({ cls: `tree-item hours-section${o.itemCls ? " " + o.itemCls : ""}${shut ? " is-collapsed" : ""}` });
-	const self = item.createDiv({ cls: `tree-item-self is-clickable mod-collapsible hours-section-title${o.selfCls ? " " + o.selfCls : ""}`, attr: { role: "button", tabindex: "0", "aria-expanded": String(!shut), "data-hours-focus": `section-${key}` } });
+	const self = item.createDiv({ cls: `tree-item-self is-clickable mod-collapsible hours-section-title${o.selfCls ? " " + o.selfCls : ""}`, attr: { role: "button", tabindex: "0", "aria-expanded": String(!shut), "data-hours-focus": `section-${key}`, "data-sidebar-jump-group": "" } });
 	const arrow = self.createDiv({ cls: "tree-item-icon collapse-icon" + (shut ? " is-collapsed" : "") });
 	setIcon(arrow, "right-triangle");
 	self.createDiv({ cls: "tree-item-inner", text: title });

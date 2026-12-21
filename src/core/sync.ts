@@ -11,8 +11,15 @@
 
 export const GIT_PLUGIN = "obsidian-git";
 export const GIT_SYNC_COMMAND = `${GIT_PLUGIN}:push`;
-/** A stop then a start (a switch) lands well inside this, so it makes one sync. */
-export const SYNC_DELAY_MS = 5000;
+/**
+ * Quiet time after the last change before a sync. A switch, its "How was it?", a tag and a note all land
+ * well inside this, so they make one sync at the end instead of one each.
+ */
+export const SYNC_DELAY_MS = 20000;
+/** While the person is still busy in Hours (typing, rating), look again this often. */
+export const BUSY_RETRY_MS = 5000;
+/** Never wait longer than this for "busy" to end, so a box left open still syncs. */
+export const BUSY_MAX_MS = 120000;
 
 /** The parts of Obsidian's app this needs. Both are internal APIs, so each may be missing. */
 export interface GitHost {
@@ -41,16 +48,36 @@ export class SyncKicker {
 		private wanted: () => boolean,
 		private timers: Timers,
 		private delay = SYNC_DELAY_MS,
+		/** True while the person is still doing something in Hours (a box open, typing). */
+		private busy: () => boolean = () => false,
 	) {}
 
-	/** A timer started, stopped or switched. */
+	private waited = 0;
+
+	/** Something changed: a timer, a rating, a tag or a note. The sync waits for quiet. */
 	kick() {
 		if (!this.check()) return;
+		this.waited = 0;
+		this.arm(this.delay);
+	}
+
+	private arm(ms: number) {
 		this.timers.clear(this.timer);
 		this.timer = this.timers.set(() => {
 			this.timer = 0;
+			let busy = false;
+			try {
+				busy = this.busy();
+			} catch {
+				busy = false;
+			}
+			if (busy && this.waited < BUSY_MAX_MS) {
+				this.waited += BUSY_RETRY_MS;
+				this.arm(BUSY_RETRY_MS);
+				return;
+			}
 			this.fire();
-		}, this.delay);
+		}, ms);
 	}
 
 	/** True while a sync waits to run. */
@@ -71,7 +98,7 @@ export class SyncKicker {
 		}
 	}
 
-	/** Checks again: Obsidian Git may have been turned off in the 5 seconds. */
+	/** Checks again: Obsidian Git may have been turned off while it waited. */
 	private fire() {
 		if (!this.check()) return;
 		try {

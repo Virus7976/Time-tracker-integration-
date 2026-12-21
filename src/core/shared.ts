@@ -40,6 +40,8 @@ export interface Shared {
 	awake: string;
 	daysOff: string[];
 	devices: Record<string, string>;
+	/** Colours of tags, by tag in lower case: { physics: "#4c7bd9" }. */
+	tagColours: Record<string, string>;
 }
 
 export const DEFAULT_SHARED: Shared = {
@@ -65,6 +67,7 @@ export const DEFAULT_SHARED: Shared = {
 	awake: "06:30-22:30",
 	daysOff: [],
 	devices: {},
+	tagColours: {},
 };
 
 /** Field → front matter key. */
@@ -91,6 +94,7 @@ export const KEY_OF: Record<keyof Shared, string> = {
 	awake: "awake",
 	daysOff: "days-off",
 	devices: "devices",
+	tagColours: "tag-colours",
 };
 
 const ALL_KEYS: KeyName[] = ["total", "untracked", "good", "rating", "paths"];
@@ -133,7 +137,20 @@ export function readShared(text: string): Shared {
 		awake: str(f["awake"], d.awake),
 		daysOff: list(f["days-off"], []),
 		devices: typeof f["devices"] === "object" && !Array.isArray(f["devices"]) ? { ...f["devices"] } : {},
+		tagColours: tagColoursOf(f["tag-colours"]),
 	};
+}
+
+/** Tag colours from the front matter: tag names in lower case, colours as #rrggbb; anything else dropped. */
+function tagColoursOf(v: Yaml | undefined): Record<string, string> {
+	const out: Record<string, string> = {};
+	if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+	for (const [k, c] of Object.entries(v)) {
+		const tag = k.trim().replace(/^#/, "").toLowerCase();
+		const hex = typeof c === "string" ? normColour(c) : "";
+		if (tag && hex) out[tag] = hex;
+	}
+	return out;
 }
 
 export function cleanFolder(p: string): string {

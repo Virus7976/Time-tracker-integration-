@@ -13,7 +13,7 @@ import { buildDays, keyValues, resolveEnds, staleKeys, type Day, type DayEntry, 
 import { cleanDevice, parseDoc, putEntry, removeEntry, removeRegion, replaceEntry, type DocEntry, type Place } from "./doc";
 import { fmRange, keysOf, readFrontmatter, removeKey, setKey, yamlText } from "./frontmatter";
 import { type Entry, newId } from "./line";
-import { Aliases, cleanPath, isUnder, keyOf, type PathRow } from "./paths";
+import { Aliases, cleanPath, isUnder, keyOf, normColour, type PathRow } from "./paths";
 import { DEFAULT_SHARED, SHARED_PATH, emptyRow, newSharedFile, readRows, readShared, removeRow, setRow, setShared, totalsWriterOf, type Shared, type StorageMode } from "./shared";
 import { checkWrite, isRefusal } from "./safety";
 import { Lines } from "./text";
@@ -209,6 +209,17 @@ export class TimeStore {
 
 	async setSetting<K extends keyof Shared>(field: K, value: Shared[K]): Promise<void> {
 		await this.editShared((l) => setShared(l, field, value));
+	}
+
+	/** Sets (or clears, with "") the colour of a tag, for every device. */
+	async setTagColour(tag: string, colour: string): Promise<void> {
+		const k = tag.trim().replace(/^#/, "").toLowerCase();
+		if (!k) return;
+		const next = { ...this.shared.tagColours };
+		const hex = normColour(colour);
+		if (hex) next[k] = hex;
+		else delete next[k];
+		await this.editShared((l) => setShared(l, "tagColours", next));
 	}
 
 	/** Records this device's time zone in the settings file once. */

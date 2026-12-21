@@ -155,7 +155,7 @@ export class HoursSettingTab extends PluginSettingTab {
 				items: [
 					{ name: "Device name", desc: "This device's entries are kept under this name. If you track on more than one device, give each its own name.", control: { type: "text", key: "device", placeholder: "desk" } },
 					{ name: "Timer in the status bar", desc: "Shows what runs and for how long. Click it to switch.", control: { type: "toggle", key: "statusBar" } },
-					{ name: "Sync after timer changes", desc: "Pushes your vault with Obsidian Git right after a timer starts or stops, so your phone has it when you open ObsiTime.", visible: () => this.plugin.hasGit(), control: { type: "toggle", key: "syncAfterTimer" } },
+					{ name: "Sync after timer changes", desc: "Pushes your vault with Obsidian Git once you are done: 20 seconds after your last timer, rating, tag or note change. Your phone then has it when you open ObsiTime.", visible: () => this.plugin.hasGit(), control: { type: "toggle", key: "syncAfterTimer" } },
 					{ name: "Weeks start on", control: { type: "dropdown", key: "weekStart", options: { "1": "Monday", "0": "Sunday" } } },
 					{
 						name: "Windows task switcher",

@@ -1,4 +1,5 @@
 import { Events, Notice, Plugin, TFile, type WorkspaceLeaf } from "obsidian";
+import { applyTagColours, removeTagColours } from "./colours";
 import type { DailyConfig } from "./core/daily";
 import type { DayEntry } from "./core/day";
 import { cleanDevice } from "./core/doc";
@@ -89,6 +90,8 @@ export default class HoursPlugin extends Plugin {
 			},
 			() => this.prefs.syncAfterTimer,
 			{ set: (fn, ms) => window.setTimeout(fn, ms), clear: (id) => window.clearTimeout(id) },
+			undefined,
+			() => this.busy(),
 		);
 
 		this.registerView(TODAY_VIEW, (leaf) => new TodayView(leaf, this));
@@ -113,6 +116,7 @@ export default class HoursPlugin extends Plugin {
 			window.clearTimeout(this.refreshTimer);
 			this.reflection.close();
 			this.sync.cancel();
+			removeTagColours();
 		});
 
 		this.app.workspace.onLayoutReady(() => void this.start());
@@ -206,6 +210,7 @@ export default class HoursPlugin extends Plugin {
 		} catch {
 			this.running = null;
 		}
+		applyTagColours(this);
 		this.updateTicker();
 		this.drawStatus();
 		this.events.trigger("change");
@@ -298,6 +303,17 @@ export default class HoursPlugin extends Plugin {
 		this.changed();
 	}
 
+	/**
+	 * Still doing something in Hours: "How was it?" is open, or the keyboard is in one of its boxes (a note,
+	 * a tag, the edit box). The sync waits for it, so one sync carries everything at the end.
+	 */
+	busy(): boolean {
+		if (this.reflecting || this.reflection.isOpen) return true;
+		const a = activeDocument.activeElement as HTMLElement | null;
+		if (!a || !(a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable)) return false;
+		return !!a.closest(".hours-today, .hours-edit, .hours-tags-modal, .hours-reflect, .hours-block");
+	}
+
 	/** Obsidian Git is on in this vault, on this device. */
 	hasGit(): boolean {
 		return !!(this.app as unknown as { plugins?: { enabledPlugins?: Set<string> } }).plugins?.enabledPlugins?.has(GIT_PLUGIN);
@@ -343,6 +359,7 @@ export default class HoursPlugin extends Plugin {
 	async setNote(e: DayEntry, note: string) {
 		await this.store.edit(e.date, e.id, { note });
 		this.changed();
+		this.sync.kick();
 	}
 
 	async noteRunning() {

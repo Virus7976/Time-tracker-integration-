@@ -1,5 +1,17 @@
 # What's new
 
+## 0.2.0
+
+**A big clean-up of the side bar.**
+
+- Sync waits until you are done. It runs 20 seconds after your last change, and not while "How was it?" is open or you are typing. A switch, its rating and a tag now make one sync, not three.
+- **+ Tag** turns into a small box in place, with the list under it. Enter adds a tag and keeps the box open. Esc closes it and the keyboard stays in the side bar, so Sidebar Jump works.
+- Colours for paths and tags. Right-click one and pick **Colour…**: Obsidian's own colours, Custom… or Default. Tag colours are shared with every device.
+- A new **Tags** section in Today: today's tags, most time first. Click one to show only its entries.
+- A thin "How it felt" line under the day bar: green good, grey OK, red bad, with the time for each.
+- Review › Where it went lists time per tag, with how it went.
+- Windows task switcher: refuses to write into a note with a git conflict, follows the Windows light or dark theme, never shows an AutoHotkey error box, keeps its window on a screen you can see, and starts with Windows from its tray menu.
+
 ## 0.1.10
 
 **Sync conflicts merge by themselves.**

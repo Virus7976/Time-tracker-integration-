@@ -13,7 +13,10 @@ import type { DocEntry } from "./core/doc";
 import { segments } from "./core/paths";
 import { addDays, duration, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
 import { dot, ratingMark, totalsTree, worthLine } from "./render";
-import { clickable, entryTableRow, gapTableRow, rowKeys, tableCell } from "./rows";
+import { clickable, entryTableRow, gapTableRow, onMenu, rowKeys, tableCell } from "./rows";
+import { tagsOf } from "./core/tags";
+import { colourDot, tagColour } from "./colours";
+import { tagMenu } from "./tags";
 import type HoursPlugin from "./main";
 
 export const REVIEW_VIEW = "hours-review";
@@ -453,6 +456,53 @@ export class ReviewView extends ItemView {
 		const s = sumDays(days);
 		this.countEl.setText(`${duration(s.total)} tracked`);
 		totalsTree(this.body, s.rolled, s.names, { rows: this.plugin.store.rowMap(), ratings: s.ratings, scale: this.plugin.store.shared.rating, open: 1 });
+		this.tagTotals(days);
+	}
+
+	/** Time per tag, most first, with how it went. A row opens the diary searched for that tag. */
+	private tagTotals(days: Day[]) {
+		const per = new Map<string, { tag: string; min: number; sum: number; rated: number }>();
+		for (const d of days)
+			for (const e of d.entries)
+				for (const t of tagsOf(e.note)) {
+					const k = t.toLowerCase();
+					const c = per.get(k) ?? { tag: t, min: 0, sum: 0, rated: 0 };
+					c.min += e.min;
+					if (e.rating !== null) {
+						c.sum += e.rating * e.min;
+						c.rated += e.min;
+					}
+					per.set(k, c);
+				}
+		if (!per.size) return;
+		const scale = this.plugin.store.shared.rating;
+		const rows = this.group(this.table("paths", [
+			["tag", "Tag", "tag"],
+			["rating", "How it went", "smile"],
+			["stars", "Rating", "star"],
+			["min", "Time", "timer"],
+		]), "where-tags", "Tags", String(per.size));
+		for (const c of [...per.values()].sort((a, b) => b.min - a.min || a.tag.localeCompare(b.tag))) {
+			const tr = rows.createDiv({ cls: "bases-tr tree-item-self hours-tr", attr: { "data-hours-focus": `tag-${c.tag.toLowerCase()}`, "data-hours-tag": c.tag } });
+			const cell = tableCell(tr, "tag");
+			colourDot(cell, tagColour(this.plugin, c.tag));
+			cell.createSpan({ text: `#${c.tag}` });
+			const avg = c.rated ? Math.round((c.sum / c.rated) * 10) / 10 : null;
+			if (avg !== null && scale !== "off") {
+				ratingMark(tableCell(tr, "rating"), Math.round(avg), scale);
+				tableCell(tr, "stars").setText(`★${avg.toFixed(1)}`);
+			} else {
+				tableCell(tr, "rating");
+				tableCell(tr, "stars");
+			}
+			tableCell(tr, "min").setText(duration(c.min));
+			clickable(tr, `Show entries with #${c.tag}`, () => {
+				this.tab = "diary";
+				this.searchInput.value = `#${c.tag}`;
+				this.setQuery(`#${c.tag}`);
+			});
+			onMenu(tr, (at) => tagMenu(this.plugin, c.tag, at, { back: tr }));
+		}
 	}
 
 	private gaps(days: Day[]) {

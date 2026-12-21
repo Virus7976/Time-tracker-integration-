@@ -19,6 +19,11 @@ export class Reflection {
 
 	constructor(private plugin: HoursPlugin) {}
 
+	/** The floating "How was it?" box is on screen. */
+	get isOpen(): boolean {
+		return !!this.el?.isConnected;
+	}
+
 	close(): void {
 		window.clearTimeout(this.timer);
 		this.picking = false;

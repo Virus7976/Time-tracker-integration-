@@ -3,7 +3,9 @@
  * style, the vault's tags plus recent ones, or a new one), and a click on a tag opens global search.
  * Tags are written into the entry's note as #tags (see core/tags.ts).
  */
-import { Modal, prepareFuzzySearch, renderMatches, setIcon, SuggestModal, type App, type SearchResult } from "obsidian";
+import { AbstractInputSuggest, Menu, Modal, prepareFuzzySearch, renderMatches, setIcon, SuggestModal, type App, type SearchResult } from "obsidian";
+import { tagColourMenu } from "./colours";
+import { onMenu } from "./rows";
 import type { DayEntry } from "./core/day";
 import { addTag, normTag, removeTag, tagsOf } from "./core/tags";
 import { addDays } from "./core/time";
@@ -61,6 +63,70 @@ interface TagItem {
 	match: SearchResult | null;
 }
 
+/** The tags to offer for what was typed: recent ones first, then the vault's, then the typed one as new. */
+function tagSuggestions(app: App, recentList: string[], skipList: string[], raw: string): TagItem[] {
+	const q = raw.trim().replace(/^#/, "");
+	const skip = new Set(skipList.map((t) => t.toLowerCase()));
+	const seen = new Set<string>();
+	const recent = new Set(recentList.map((t) => t.toLowerCase()));
+	const fuzzy = q ? prepareFuzzySearch(q) : null;
+	const items: (TagItem & { score: number })[] = [];
+	for (const tag of [...recentList, ...vaultTags(app)]) {
+		const k = tag.toLowerCase();
+		if (seen.has(k) || skip.has(k)) continue;
+		seen.add(k);
+		const match = fuzzy ? fuzzy(tag) : null;
+		if (fuzzy && !match) continue;
+		items.push({ tag, isNew: false, recent: recent.has(k), match, score: match?.score ?? 0 });
+	}
+	if (fuzzy) items.sort((a, b) => b.score - a.score || Number(b.recent) - Number(a.recent));
+	const typed = normTag(q);
+	if (typed && !seen.has(typed.toLowerCase()) && !skip.has(typed.toLowerCase())) {
+		const item = { tag: typed, isNew: true, recent: false, match: null, score: -1e9 };
+		// What was typed exactly, as a new tag, goes first only when nothing else matches it well.
+		items.push(item);
+	}
+	return items.slice(0, 50);
+}
+
+function renderTagItem(item: TagItem, el: HTMLElement): void {
+	el.addClass("mod-complex");
+	const title = el.createDiv({ cls: "suggestion-content" }).createDiv({ cls: "suggestion-title" });
+	title.createSpan({ cls: "hours-muted", text: "#" });
+	if (item.match) renderMatches(title.createSpan(), item.tag, item.match.matches);
+	else title.createSpan({ text: item.tag });
+	if (item.isNew || item.recent) el.createDiv({ cls: "suggestion-aux" }).createSpan({ cls: "suggestion-flair", text: item.isNew ? "new" : "recent" });
+}
+
+/** The tag list under an inline tag box, as Obsidian shows it under a property box. */
+class TagSuggest extends AbstractInputSuggest<TagItem> {
+	recent: string[] = [];
+
+	constructor(
+		app: App,
+		private input: HTMLInputElement,
+		private skip: () => string[],
+		private onPick: (tag: string) => void,
+	) {
+		super(app, input);
+		this.limit = 50;
+	}
+
+	protected getSuggestions(raw: string): TagItem[] {
+		return tagSuggestions(this.app, this.recent, this.skip(), raw);
+	}
+
+	renderSuggestion(item: TagItem, el: HTMLElement): void {
+		renderTagItem(item, el);
+	}
+
+	selectSuggestion(item: TagItem): void {
+		this.input.value = "";
+		this.onPick(item.tag);
+		this.close();
+	}
+}
+
 /** Pick a tag: recent ones first, then the vault's; type to filter; a new one is offered too. */
 export class TagPicker extends SuggestModal<TagItem> {
 	private recent: string[] = [];
@@ -91,33 +157,11 @@ export class TagPicker extends SuggestModal<TagItem> {
 	}
 
 	getSuggestions(raw: string): TagItem[] {
-		const q = raw.trim().replace(/^#/, "");
-		const skip = new Set(this.skip.map((t) => t.toLowerCase()));
-		const seen = new Set<string>();
-		const recent = new Set(this.recent.map((t) => t.toLowerCase()));
-		const fuzzy = q ? prepareFuzzySearch(q) : null;
-		const items: (TagItem & { score: number })[] = [];
-		for (const tag of [...this.recent, ...vaultTags(this.app)]) {
-			const k = tag.toLowerCase();
-			if (seen.has(k) || skip.has(k)) continue;
-			seen.add(k);
-			const match = fuzzy ? fuzzy(tag) : null;
-			if (fuzzy && !match) continue;
-			items.push({ tag, isNew: false, recent: recent.has(k), match, score: match?.score ?? 0 });
-		}
-		if (fuzzy) items.sort((a, b) => b.score - a.score || Number(b.recent) - Number(a.recent));
-		const typed = normTag(q);
-		if (typed && !seen.has(typed.toLowerCase()) && !skip.has(typed.toLowerCase())) items.push({ tag: typed, isNew: true, recent: false, match: null, score: -1e9 });
-		return items;
+		return tagSuggestions(this.app, this.recent, this.skip, raw);
 	}
 
 	renderSuggestion(item: TagItem, el: HTMLElement): void {
-		el.addClass("mod-complex");
-		const title = el.createDiv({ cls: "suggestion-content" }).createDiv({ cls: "suggestion-title" });
-		title.createSpan({ cls: "hours-muted", text: "#" });
-		if (item.match) renderMatches(title.createSpan(), item.tag, item.match.matches);
-		else title.createSpan({ text: item.tag });
-		if (item.isNew || item.recent) el.createDiv({ cls: "suggestion-aux" }).createSpan({ cls: "suggestion-flair", text: item.isNew ? "new" : "recent" });
+		renderTagItem(item, el);
 	}
 
 	onChooseSuggestion(item: TagItem): void {
@@ -130,21 +174,41 @@ export interface ChipOptions {
 	note: () => string;
 	/** Saves the note with a tag added or removed. */
 	save: (note: string) => void | Promise<void>;
-	/** Called while the tag picker is open (true) and after it closes (false). */
+	/** Called while the tag box is open (true) and after it closes (false). */
 	picking?: (open: boolean) => void;
+	/** "Show only this tag" in a chip's menu. */
+	filter?: (tag: string) => void;
+}
+
+/** The menu of one tag: colour, show only it, search the vault for it, remove it. */
+export function tagMenu(plugin: HoursPlugin, tag: string, at: { x: number; y: number }, o: { back?: HTMLElement | null; remove?: () => void; filter?: (tag: string) => void }): Menu {
+	const m = new Menu();
+	m.addItem((i) => i.setTitle("Colour…").setIcon("palette").onClick(() => tagColourMenu(plugin, tag, at, o.back)));
+	if (o.filter) m.addItem((i) => i.setTitle("Show only this tag").setIcon("filter").onClick(() => o.filter!(tag)));
+	m.addItem((i) => i.setTitle("Search the vault").setIcon("search").onClick(() => searchTag(plugin.app, tag)));
+	if (o.remove) {
+		m.addSeparator();
+		m.addItem((i) => i.setTitle("Remove from this entry").setIcon("x").setSection("danger").onClick(() => o.remove!()));
+	}
+	m.showAtPosition(at);
+	return m;
 }
 
 /**
- * The tags of a note as chips (the Properties panel's tag pills) with an × each and "Add tag" at the end.
- * A chip's name opens search for it.
+ * The tags of a note as chips (the Properties panel's tag pills) with an × each and "+ Tag" at the end.
+ * "+ Tag" turns into a small box right there, with Obsidian's suggestion list under it, so the eyes and the
+ * keyboard stay in place: Enter adds and keeps the box open for the next tag, Esc (or an empty Enter) closes
+ * it and puts the keyboard back on "+ Tag". A chip's name opens search for it; right-click for its menu.
  */
 export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOptions): HTMLElement {
 	const box = parent.createDiv({ cls: "hours-tags multi-select-container" });
+	let typing = false;
+	let recent: string[] | null = null;
 	const draw = () => {
 		box.empty();
 		const tags = tagsOf(o.note());
 		for (const t of tags) {
-			const pill = box.createDiv({ cls: "multi-select-pill" });
+			const pill = box.createDiv({ cls: "multi-select-pill", attr: { "data-tag": t } });
 			const content = pill.createDiv({ cls: "multi-select-pill-content", attr: { role: "button", tabindex: "0", "aria-label": `Search #${t}`, "data-hours-focus": `tag-${t}` } });
 			content.createSpan({ text: t });
 			content.addEventListener("click", () => searchTag(plugin.app, t));
@@ -158,7 +222,8 @@ export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOption
 					void remove().then(() => box.querySelector<HTMLElement>(".multi-select-pill-content, .hours-tag-add")?.focus());
 				}
 			});
-			content.setAttr("aria-description", "Delete to remove");
+			content.setAttr("aria-description", "Delete to remove, menu key for more");
+			onMenu(content, (at) => tagMenu(plugin, t, at, { back: content, remove: () => void remove(), filter: o.filter }));
 			const x = pill.createDiv({ cls: "multi-select-pill-remove-button", attr: { "aria-hidden": "true", "data-sidebar-jump-ignore": "" } });
 			setIcon(x, "x");
 			const remove = async () => {
@@ -170,25 +235,17 @@ export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOption
 				void remove();
 			});
 		}
+		if (typing) openBox(tags);
+		else addButton();
+	};
+	const addButton = () => {
 		const add = box.createDiv({ cls: "hours-tag-add clickable-icon", attr: { role: "button", tabindex: "0", "aria-label": "Add tag", "data-hours-focus": "tag-add" } });
 		setIcon(add, "plus");
 		add.createSpan({ text: "Tag" });
 		const open = () => {
+			typing = true;
 			o.picking?.(true);
-			const picker = new TagPicker(plugin.app, plugin, tags, (tag) => {
-				void Promise.resolve(o.save(addTag(o.note(), tag))).then(draw);
-			});
-			const close = picker.onClose.bind(picker);
-			picker.onClose = () => {
-				close();
-				o.picking?.(false);
-				// Back to "Tag" once the list is gone, so the keyboard is where it was (not lost on the page).
-				box.win.setTimeout(() => {
-					const again = box.querySelector<HTMLElement>(".hours-tag-add");
-					if (again?.isConnected && (box.doc.activeElement === box.doc.body || !box.doc.activeElement)) again.focus();
-				}, 50);
-			};
-			picker.open();
+			draw();
 		};
 		add.addEventListener("click", open);
 		add.addEventListener("keydown", (ev) => {
@@ -197,6 +254,82 @@ export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOption
 				open();
 			}
 		});
+	};
+	const openBox = (tags: string[]) => {
+		const input = box.createEl("input", { cls: "multi-select-input hours-tag-input", attr: { type: "text", placeholder: "Add a tag", "aria-label": "Add a tag", "data-hours-focus": "tag-input", enterkeyhint: "done", autocapitalize: "off", spellcheck: "false" } });
+		let closing = false;
+		const close = (focusAdd: boolean) => {
+			if (closing) return;
+			closing = true;
+			typing = false;
+			win.removeEventListener("keydown", onEsc, true);
+			suggest.close();
+			o.picking?.(false);
+			draw();
+			if (focusAdd) box.querySelector<HTMLElement>(".hours-tag-add")?.focus();
+		};
+		const add = (tag: string) => {
+			const t = normTag(tag);
+			if (!t) return;
+			// The box stays open for the next tag; the panel may draw again and open a new one in its place.
+			void Promise.resolve(o.save(addTag(o.note(), t))).then(() => {
+				if (box.isConnected && typing) {
+					draw();
+					box.querySelector<HTMLInputElement>(".hours-tag-input")?.focus();
+				}
+			});
+		};
+		const suggest = new TagSuggest(plugin.app, input, () => tagsOf(o.note()), add);
+		// Esc closes the list and the box together. Obsidian's list takes Esc for itself first, so listen
+		// before it, on the window, while the box is open.
+		const win = box.win;
+		const onEsc = (ev: KeyboardEvent) => {
+			// The panel drew again and this box is gone: stop listening.
+			if (!input.isConnected) {
+				win.removeEventListener("keydown", onEsc, true);
+				return;
+			}
+			if (ev.key !== "Escape" || ev.isComposing || box.doc.activeElement !== input) return;
+			ev.preventDefault();
+			ev.stopPropagation();
+			close(true);
+		};
+		win.addEventListener("keydown", onEsc, true);
+		if (recent) suggest.recent = recent;
+		else
+			void recentTags(plugin).then((r) => {
+				recent = r;
+				suggest.recent = r;
+				if (input.isConnected && box.doc.activeElement === input) input.dispatchEvent(new Event("input"));
+			});
+		input.addEventListener("keydown", (ev) => {
+			if (ev.isComposing) return;
+			if (ev.key === "Escape") {
+				ev.preventDefault();
+				ev.stopPropagation();
+				close(true);
+			} else if (ev.key === "Enter" && !input.value.trim()) {
+				ev.preventDefault();
+				ev.stopPropagation();
+				close(true);
+			} else if (ev.key === "Backspace" && !input.value && tags.length) {
+				// As in Properties: Backspace in an empty box goes to the last tag.
+				ev.preventDefault();
+				const pills = box.querySelectorAll<HTMLElement>(".multi-select-pill-content");
+				pills[pills.length - 1]?.focus();
+			}
+		});
+		input.addEventListener("blur", () => {
+			// A click in the suggestion list blurs the box first; wait to see where the keyboard went.
+			box.win.setTimeout(() => {
+				if (!input.isConnected || box.doc.activeElement === input || closing) return;
+				const left = input.value.trim();
+				if (left) add(left);
+				close(false);
+			}, 200);
+		});
+		box.win.setTimeout(() => input.isConnected && input.focus(), 0);
+		void tags;
 	};
 	draw();
 	return box;
