@@ -765,3 +765,11 @@ body:not(.is-grabbing) .hours-review .bases-tbody .bases-tr.is-clickable:hover {
 /* Colour menus: the circle icon filled with its colour. */
 .menu-item-icon.hours-swatch .svg-icon { color: var(--hours-c); fill: var(--hours-c); }
 .hours-colour-sample { display: flex; align-items: center; font-variant-numeric: tabular-nums; }
+
+/* A tag with its own colour (Colour… on a tag). */
+.hours-tag-coloured,
+a.tag.hours-tag-coloured,
+.multi-select-pill.hours-tag-coloured {
+	background-color: color-mix(in srgb, var(--hours-tag) 24%, transparent);
+	color: color-mix(in srgb, var(--hours-tag) 72%, var(--text-normal));
+}

@@ -20,8 +20,8 @@ function title(c: string): string {
 
 /** A CSS colour (a var, rgb() or a hex) as #rrggbb, read from the page. */
 export function hexOf(css: string): string {
-	const probe = activeDocument.body.createSpan();
-	probe.setCssStyles({ color: css, display: "none" });
+	const probe = activeDocument.body.createSpan({ cls: "hours-probe" });
+	probe.setCssProps({ color: css });
 	const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(probe.win.getComputedStyle(probe).color);
 	probe.remove();
 	if (!m) return "";
@@ -161,7 +161,6 @@ export function tagColourMenu(plugin: HoursPlugin, tag: string, at: { x: number;
 		back,
 		pick: async (hex) => {
 			await store.setTagColour(tag, hex);
-			applyTagColours(plugin);
 			plugin.changed();
 		},
 	});
@@ -172,40 +171,23 @@ export function tagColour(plugin: HoursPlugin, tag: string): string {
 	return plugin.store.shared.tagColours[tag.toLowerCase()] ?? "";
 }
 
-const SCOPE = [".hours-today", ".hours-review", ".hours-block", ".hours-edit", ".hours-tags-modal", ".hours-reflect"];
-const SHEET_ID = "hours-tag-colours";
-
-function cssString(s: string): string {
-	return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-}
-
-/** Writes the style sheet that colours tags inside Hours. Safe to call again at any time. */
-export function applyTagColours(plugin: HoursPlugin, doc: Document = activeDocument): void {
-	let sheet = doc.getElementById(SHEET_ID);
+/**
+ * Paints the tags inside el in their own colours: pills (data-tag) and #tags rendered in a note (a.tag).
+ * Tags with no colour of their own keep the theme's look.
+ */
+export function paintTags(plugin: HoursPlugin, el: HTMLElement): void {
 	const colours = plugin.store?.shared?.tagColours ?? {};
-	const rules: string[] = [];
-	for (const [tag, hex] of Object.entries(colours)) {
-		const c = normColour(hex);
-		if (!c) continue;
-		const q = cssString(tag);
-		const href = cssString("#" + tag);
-		const pills = SCOPE.flatMap((s) => [`${s} a.tag[href=${href} i]`, `${s} .multi-select-pill[data-tag=${q} i]`]).join(",\n");
-		rules.push(`${pills} { --hours-tag: ${c}; background-color: color-mix(in srgb, ${c} 24%, transparent); color: color-mix(in srgb, ${c} 72%, var(--text-normal)); }`);
-		rules.push(SCOPE.map((s) => `${s} [data-hours-tag=${q} i]`).join(",\n") + ` { --hours-tag: ${c}; }`);
-	}
-	if (!rules.length) {
-		sheet?.remove();
-		return;
-	}
-	if (!sheet) {
-		sheet = doc.head.createEl("style", { attr: { id: SHEET_ID } });
-	}
-	sheet.textContent = rules.join("\n");
-}
-
-/** Removes the style sheet (when the plugin unloads). */
-export function removeTagColours(doc: Document = activeDocument): void {
-	doc.getElementById(SHEET_ID)?.remove();
+	const paint = (node: HTMLElement, tag: string) => {
+		const c = colours[tag.replace(/^#/, "").toLowerCase()] ?? "";
+		node.toggleClass("hours-tag-coloured", !!c);
+		if (c) node.setCssProps({ "--hours-tag": c });
+	};
+	el.querySelectorAll<HTMLElement>(".multi-select-pill[data-tag]").forEach((n) => paint(n, n.getAttr("data-tag") ?? ""));
+	el.querySelectorAll<HTMLElement>("a.tag").forEach((n) => paint(n, n.getAttr("href") ?? n.getText()));
+	el.querySelectorAll<HTMLElement>("[data-hours-tag]").forEach((n) => {
+		const c = colours[(n.getAttr("data-hours-tag") ?? "").toLowerCase()];
+		if (c) n.setCssProps({ "--hours-tag": c });
+	});
 }
 
 /** A small "circle" icon in a colour, for rows that show one (the Tags section). */

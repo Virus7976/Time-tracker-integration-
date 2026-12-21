@@ -10,7 +10,7 @@ import { PathPicker } from "./picker";
 import { choiceFor, dot, pathText, rangeText, ratingChoices, ratingMark } from "./render";
 import { searchTag, TagsModal, wireTags } from "./tags";
 import { confirm } from "./ui";
-import { pathColourMenu } from "./colours";
+import { paintTags, pathColourMenu } from "./colours";
 import type HoursPlugin from "./main";
 
 export interface RowOptions {
@@ -286,6 +286,7 @@ function noteInto(plugin: HoursPlugin, n: HTMLElement, note: string, o: RowOptio
 			if (p && n.childElementCount === 1) p.replaceWith(...Array.from(p.childNodes));
 			if (o.mark?.length) markWords(n, o.mark);
 			wireTags(plugin.app, n);
+			paintTags(plugin, n);
 			// Clicking a link opens it, not the edit box.
 			n.querySelectorAll("a").forEach((a) => a.addEventListener("click", (ev) => ev.stopPropagation()));
 		});
@@ -344,6 +345,7 @@ function plainNote(plugin: HoursPlugin, el: HTMLElement, note: string): void {
 			});
 		} else el.appendText(part);
 	}
+	paintTags(plugin, el);
 }
 
 export function gapRow(parent: HTMLElement, date: string, g: Gap, plugin: HoursPlugin): HTMLElement {

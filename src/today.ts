@@ -11,7 +11,7 @@ import { hasTag, joinNote, tagsOf, withoutTags } from "./core/tags";
 import { clock, duration, hhmm } from "./core/time";
 import type { PathRow } from "./core/paths";
 import { choiceFor, dayBar, dot, icon, moodBar, pathText, rangeText, ratingChoices } from "./render";
-import { colourDot, tagColour } from "./colours";
+import { colourDot, paintTags, tagColour } from "./colours";
 import { badLinesRow, editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, pathMenu, rowKeys, section } from "./rows";
 import { tagChips, tagMenu } from "./tags";
 import type HoursPlugin from "./main";
@@ -205,6 +205,7 @@ export class TodayView extends ItemView {
 		inner.createSpan({ text: "Only" });
 		inner.createSpan({ cls: "hours-filter-tag", text: `#${tag}` });
 		row.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: `${duration(min)} · Clear` });
+		paintTags(this.plugin, parent);
 		const clear = () => this.setFilter(null);
 		row.addEventListener("click", clear);
 		row.addEventListener("keydown", (ev) => {

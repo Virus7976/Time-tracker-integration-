@@ -1,5 +1,4 @@
 import { Events, Notice, Plugin, TFile, type WorkspaceLeaf } from "obsidian";
-import { applyTagColours, removeTagColours } from "./colours";
 import type { DailyConfig } from "./core/daily";
 import type { DayEntry } from "./core/day";
 import { cleanDevice } from "./core/doc";
@@ -116,7 +115,6 @@ export default class HoursPlugin extends Plugin {
 			window.clearTimeout(this.refreshTimer);
 			this.reflection.close();
 			this.sync.cancel();
-			removeTagColours();
 		});
 
 		this.app.workspace.onLayoutReady(() => void this.start());
@@ -210,7 +208,6 @@ export default class HoursPlugin extends Plugin {
 		} catch {
 			this.running = null;
 		}
-		applyTagColours(this);
 		this.updateTicker();
 		this.drawStatus();
 		this.events.trigger("change");

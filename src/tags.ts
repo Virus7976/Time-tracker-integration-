@@ -4,7 +4,7 @@
  * Tags are written into the entry's note as #tags (see core/tags.ts).
  */
 import { AbstractInputSuggest, Menu, Modal, prepareFuzzySearch, renderMatches, setIcon, SuggestModal, type App, type SearchResult } from "obsidian";
-import { tagColourMenu } from "./colours";
+import { paintTags, tagColourMenu } from "./colours";
 import { onMenu } from "./rows";
 import type { DayEntry } from "./core/day";
 import { addTag, normTag, removeTag, tagsOf } from "./core/tags";
@@ -235,6 +235,7 @@ export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOption
 				void remove();
 			});
 		}
+		paintTags(plugin, box);
 		if (typing) openBox(tags);
 		else addButton();
 	};
