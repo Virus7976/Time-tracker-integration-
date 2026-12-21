@@ -77,6 +77,7 @@ export default class HoursPlugin extends Plugin {
 			daily: () => this.daily,
 			templateFormats: () => this.formats,
 			zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+			onConflictMerged: (path, n) => mergedNotice(path, n),
 		});
 		this.api = new HoursApi(this);
 		this.reflection = new Reflection(this);
@@ -127,7 +128,12 @@ export default class HoursPlugin extends Plugin {
 					this.settingTab.update();
 					this.refreshSoon();
 				});
-			else if (this.store.isOurs(path)) this.refreshSoon();
+			else if (this.store.isOurs(path)) {
+				// A pull by git may leave a conflict in our lines: it is merged now (once; the merge's own write
+				// finds nothing left to do).
+				void this.store.resolveFile(path).catch(() => -1);
+				this.refreshSoon();
+			}
 		};
 		this.registerEvent(this.app.vault.on("modify", (f) => f instanceof TFile && onFile(f.path)));
 		this.registerEvent(this.app.vault.on("delete", (f) => f instanceof TFile && onFile(f.path)));
@@ -144,6 +150,7 @@ export default class HoursPlugin extends Plugin {
 			if (this.store.dateOf(f.path) && this.app.vault.getFileByPath(WAITING_PATH)) window.setTimeout(() => void this.store.flushWaiting().then((n) => n && this.changed()), 1500);
 		}));
 		await this.store.noteZone();
+		await this.store.resolveRecent().catch(() => undefined);
 		if (this.app.vault.getFileByPath(WAITING_PATH)) await this.store.flushWaiting();
 		await this.refresh();
 		this.settingTab.update();
@@ -172,6 +179,7 @@ export default class HoursPlugin extends Plugin {
 			daily: () => this.daily,
 			templateFormats: () => this.formats,
 			zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+			onConflictMerged: (path, n) => mergedNotice(path, n),
 		});
 		await this.store.loadShared();
 		this.changed();
@@ -441,4 +449,11 @@ export default class HoursPlugin extends Plugin {
 		this.addCommand({ id: "merge-copies", name: "Merge entries from conflict copies", callback: () => void this.mergeCopies() });
 		this.addCommand({ id: "update-totals", name: "Update today's totals", callback: () => void this.updateTotals() });
 	}
+}
+
+/** "Merged a sync conflict in 2026-12-21: 2 entries kept from both sides." Once per merge, no dialog. */
+function mergedNotice(path: string, n: number): void {
+	const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
+	if (n <= 0) new Notice(`Merged a sync conflict in ${name}.`);
+	else new Notice(`Merged a sync conflict in ${name}: ${n === 1 ? "1 entry" : `${n} entries`} kept from both sides.`);
 }

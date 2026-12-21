@@ -3,8 +3,10 @@
  * the lines of its regions that it can read (markers, entry lines, day headings) and front matter keys holding
  * a plain number (or nothing), which is what totals look like. Everything else in the old text (the person's
  * writing, other plugins' blocks, keys with words or lists, lines in a region it cannot read) must still be in
- * the new text, in the same order. Blank lines may come and go (a region brings one with it). (TimeSafety.kt)
+ * the new text, in the same order. Blank lines may come and go (a region brings one with it). A git conflict
+ * made only of such lines is ours too, its markers included. (TimeSafety.kt)
  */
+import { conflictZones } from "./conflict";
 import { findRegions } from "./doc";
 import { fmRange, splitComment } from "./frontmatter";
 import { parseLine } from "./line";
@@ -80,6 +82,8 @@ export function theirLines(l: Lines, ownKey: (key: string) => boolean = () => tr
 			if (parseLine(t) !== null || DAY_HEADING.test(t)) ours[i] = true;
 		}
 	}
+	// A git conflict made only of our lines (conflict.ts), markers and all: merging it takes those away.
+	for (const z of conflictZones(l)) if (z.ours) for (let i = z.from; i <= z.to; i++) ours[i] = true;
 	const out: string[] = [];
 	for (let i = 0; i < l.length; i++) if (!ours[i] && l.lines[i].trim()) out.push(i === 0 ? stripBom(l.lines[i]) : l.lines[i]);
 	return out;

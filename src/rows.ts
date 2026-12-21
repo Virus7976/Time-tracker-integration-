@@ -99,7 +99,14 @@ export function badLinesRow(parent: HTMLElement, plugin: HoursPlugin, date: stri
 			const row = box.createDiv({ cls: "tree-item-self is-clickable hours-bad-line" });
 			row.createSpan({ cls: "hours-bad-text", text: b.text.trim() });
 			row.createSpan({ cls: "tree-item-flair", text: "Fix" });
-			clickable(row, `Open ${b.path} at line ${b.line + 1} to fix: ${b.text.trim()}`, () => void openAtLine(plugin, b.path, b.line));
+			// A git conflict with the person's own text in it: Hours merges only its own lines, so say what to do.
+			const go = b.conflict
+				? () => {
+						new Notice("A sync conflict from git, with your own text in it. Hours merges its own lines by itself but leaves your writing to you: keep the side you want, then delete the <<<<<<<, ======= and >>>>>>> lines.", 12000);
+						void openAtLine(plugin, b.path, b.line);
+					}
+				: () => void openAtLine(plugin, b.path, b.line);
+			clickable(row, b.conflict ? `Open ${b.path} at line ${b.line + 1}: a sync conflict to settle` : `Open ${b.path} at line ${b.line + 1} to fix: ${b.text.trim()}`, go);
 			row.setAttr("title", `${b.path}, line ${b.line + 1}`);
 		}
 	});

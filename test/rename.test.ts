@@ -81,5 +81,5 @@ test("an empty bullet in the list is not an unreadable line; other odd lines are
 	const s = makeStore(v, new Clock("2026-12-21 07:00"));
 	await s.loadShared();
 	assert.equal((await s.day("2026-12-21")).bad, 1);
-	assert.deepEqual(await s.badLines("2026-12-21"), [{ path: DAY, line: 6, text: "- 05:49 CLaude" }]);
+	assert.deepEqual(await s.badLines("2026-12-21"), [{ path: DAY, line: 6, text: "- 05:49 CLaude", conflict: false }]);
 });

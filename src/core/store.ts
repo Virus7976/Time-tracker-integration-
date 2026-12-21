@@ -6,6 +6,7 @@
  * through Io.process, so nothing else in the note changes, ever. Each change is checked before it is written
  * (safety.ts): one that would drop or alter the person's text is refused, and nothing is written.
  */
+import { isConflictMarker, mayHaveConflict, resolveConflicts } from "./conflict";
 import { type DateFormatter } from "./dateFormat";
 import { dailyPath, dateOfDaily, fillTemplate, templatePath, type DailyConfig } from "./daily";
 import { buildDays, keyValues, resolveEnds, staleKeys, type Day, type DayEntry, type Now } from "./day";
@@ -46,6 +47,8 @@ export interface StoreEnv {
 	clock?: () => Date;
 	rand?: () => number;
 	zone?: string;
+	/** A git conflict of ours was merged in this file (see conflict.ts); `entries` it held, each kept once. */
+	onConflictMerged?: (path: string, entries: number) => void;
 }
 
 export const WAITING_PATH = "Obsi/ObsiTime/Waiting.md";
@@ -98,6 +101,8 @@ export class TimeStore {
 	private queue: Promise<unknown> = Promise.resolve();
 	/** Parsed Waiting and archive files, by path; good while the file's time and size stay the same. */
 	private files = new Map<string, FileIndex>();
+	/** Entries in the git conflicts the last write merged, or -1 (see resolved). */
+	private lastMerge = -1;
 	/**
 	 * The vault, through which every write also forgets that file's parse, and is checked: a change that would
 	 * drop or alter a line that is not ours is not made (keepsTheirText; the settings file is ours alone, so only
@@ -111,12 +116,18 @@ export class TimeStore {
 		this.io = {
 			read: (path) => io.read(path),
 			process: async (path, fn) => {
+				let merged = -1;
 				try {
 					await io.process(path, (t) => {
-						const next = fn(t);
+						// A git conflict of ours is merged first, so no write keeps or copies its markers.
+						const r = this.resolved(path, t);
+						merged = r ? r.entries : -1;
+						this.lastMerge = merged;
+						const next = fn(r ? r.text : t);
 						checkWrite(path, t, next, path === SHARED_PATH ? null : (k) => this.ownKey(k));
 						return next;
 					});
+					if (merged >= 0) this.env.onConflictMerged?.(path, merged);
 				} catch (e) {
 					if (isRefusal(e)) console.warn("[hours]", e instanceof Error ? e.message : String(e));
 					throw e;
@@ -333,6 +344,52 @@ export class TimeStore {
 		return [...this.files.keys()];
 	}
 
+	/**
+	 * The note with its git conflicts of ours merged (conflict.ts), or null when it has none. Only for our own
+	 * files; never the settings file.
+	 */
+	private resolved(path: string, text: string): { text: string; entries: number; zones: [number, number][] } | null {
+		if (path === SHARED_PATH || !mayHaveConflict(text) || !this.isOurs(path)) return null;
+		return resolveConflicts(text, this.dateOf(path) ?? "");
+	}
+
+	/** The text to read entries from: with git conflicts of ours merged, as they will be once written. */
+	private view(path: string, text: string): string {
+		return this.resolved(path, text)?.text ?? text;
+	}
+
+	/**
+	 * Merges the git conflicts of ours in a file and writes it. Done when a file changes and on start; also
+	 * before every write to it. Returns how many entries the conflicts held, or -1 when there was nothing to do.
+	 */
+	resolveFile(path: string): Promise<number> {
+		return this.serial(async () => {
+			const text = await this.io.read(path);
+			if (text === null || !this.resolved(path, text)) return -1;
+			this.lastMerge = -1;
+			try {
+				await this.io.process(path, (t) => t);
+			} catch (x) {
+				if (!isRefusal(x)) throw x;
+				return -1;
+			}
+			const n = this.lastMerge;
+			const date = this.dateOf(path);
+			if (n >= 0 && date) await this.totalsFor([date]);
+			return n;
+		});
+	}
+
+	/** Merges git conflicts in the files of the last days, Waiting and the archives. On start. */
+	async resolveRecent(days = 7): Promise<void> {
+		const today = this.nowPoint().date;
+		const paths = new Set<string>();
+		for (let i = -days; i <= 1; i++) paths.add(this.sourceFor(addDays(today, i)).path);
+		paths.add(WAITING_PATH);
+		for (const p of this.io.list(this.shared.folder.replace(/\/+$/, ""))) if (this.isArchive(p)) paths.add(p);
+		for (const p of paths) if ((await this.io.read(p)) !== null) await this.resolveFile(p).catch(() => -1);
+	}
+
 	/** True when a change to this file may change what we show. */
 	isOurs(path: string): boolean {
 		if (path === SHARED_PATH || path === WAITING_PATH || this.isArchive(path)) return true;
@@ -356,7 +413,7 @@ export class TimeStore {
 			this.files.delete(path);
 			return null;
 		}
-		const l = new Lines(text);
+		const l = new Lines(this.view(path, text));
 		const p = parseDoc(l);
 		const byDate = new Map<string, DocEntry[]>();
 		for (const e of p.entries) {
@@ -404,8 +461,9 @@ export class TimeStore {
 		const out: DocEntry[] = [];
 		const ids = new Set<string>();
 		let bad = 0;
-		const text = await this.io.read(src.path);
-		if (text !== null) {
+		const raw = await this.io.read(src.path);
+		if (raw !== null) {
+			const text = this.view(src.path, raw);
 			const p = parseDoc(text, src.dayHeadings ? "" : date);
 			// Every line of the date's own file counts, even two with one id (one per device).
 			for (const e of p.entries)
@@ -439,8 +497,8 @@ export class TimeStore {
 	 * The lines of a date that could not be read, with where they are: its own file (only the part under the
 	 * date in a file with day headings) and the Waiting file.
 	 */
-	async badLines(date: string): Promise<{ path: string; line: number; text: string }[]> {
-		const out: { path: string; line: number; text: string }[] = [];
+	async badLines(date: string): Promise<{ path: string; line: number; text: string; conflict: boolean }[]> {
+		const out: { path: string; line: number; text: string; conflict: boolean }[] = [];
 		const src = this.sourceFor(date);
 		const paths = [src.path, ...(this.shared.storage === "daily-note" ? [WAITING_PATH] : [])];
 		for (const path of paths) {
@@ -448,7 +506,12 @@ export class TimeStore {
 			if (text === null) continue;
 			const l = new Lines(text);
 			const whole = path === src.path && !src.dayHeadings;
-			for (const b of parseDoc(l, whole ? date : "").bad) if (whole || dayAbove(l, b.line) === date) out.push({ path, line: b.line, text: b.text });
+			// Lines in a git conflict that merges by itself are not shown: they are gone at the next write.
+			const merged = this.resolved(path, text)?.zones ?? [];
+			for (const b of parseDoc(l, whole ? date : "").bad) {
+				if (merged.some(([a, z]) => b.line >= a && b.line <= z)) continue;
+				if (whole || dayAbove(l, b.line) === date) out.push({ path, line: b.line, text: b.text, conflict: isConflictMarker(b.text) });
+			}
 		}
 		return out;
 	}

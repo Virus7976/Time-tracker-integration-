@@ -55,6 +55,16 @@ const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const DAY_HEADING = /^#{1,6}\s+(\d{4}-\d{2}-\d{2})\s*$/;
 const FENCE = /^\s*(```+|~~~+)/;
 
+/** A region's opening or closing marker line. */
+export function isRegionMarker(t: string): boolean {
+	return OPEN.test(t) || CLOSE.test(t);
+}
+
+/** A day heading as month and year files have them: "## 2026-12-19". */
+export function isDayHeading(t: string): boolean {
+	return DAY_HEADING.test(t);
+}
+
 /** Device names are a word: letters, digits, "_" and "-". */
 export function cleanDevice(name: string): string {
 	return name.trim().toLowerCase().replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "") || "desk";
