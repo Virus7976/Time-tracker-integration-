@@ -27,9 +27,19 @@ export class TodayView extends ItemView {
 	/** Put the keyboard on "How was it?" when it next draws (Stop was pressed in this panel). */
 	focusAsk = false;
 	/** Sections folded shut in this panel. */
-	private collapsed = new Set<string>();
+	private collapsed = new Set<string>(["tags"]);
 	/** "Show only this tag": today's bar and list show only entries with it. */
 	private filter: string | null = null;
+	/** Header buttons, shown or hidden for what runs. */
+	private head: Record<"start" | "stop" | "switch" | "tag" | "note", HTMLElement> | null = null;
+	/** Opens the tag box of what runs (set each draw). */
+	private openTag: (() => void) | null = null;
+	/** The tag box of what runs is open (it stays open through a redraw). */
+	private tagOpen = false;
+	/** The note box of what runs is open. */
+	private noteOpen = false;
+	/** Put the keyboard on this row after the next draw. */
+	private focusNext: string | null = null;
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -53,9 +63,17 @@ export class TodayView extends ItemView {
 		this.contentEl.addClass("hours-today");
 		const head = this.contentEl.createDiv({ cls: "nav-header" });
 		const buttons = head.createDiv({ cls: "nav-buttons-container" });
-		// Only what the panel has no other place for. Start, Stop, Switch, tags and the note are in the panel
-		// itself (and stay commands, for hotkeys).
-		icon(buttons, "calendar-range", "Open review", () => void this.plugin.openReview(), "clickable-icon nav-action-button");
+		// The pane's actions as icons in its header, the way the File explorer has New note and New folder.
+		// They show for what runs (Stop, Switch, Tag, Note) or for nothing running (Start).
+		const nav = (name: string, label: string, go: () => void) => icon(buttons, name, label, go, "clickable-icon nav-action-button");
+		this.head = {
+			start: nav("play", "Start a timer", () => this.plugin.pick()),
+			stop: nav("square", "Stop", () => void this.plugin.stopNow()),
+			switch: nav("arrow-left-right", "Switch to another timer", () => this.plugin.pick()),
+			tag: nav("tag", "Add a tag", () => this.openTag?.()),
+			note: nav("pencil", "Add a note", () => this.openNote()),
+		};
+		nav("calendar-range", "Open review", () => void this.plugin.openReview());
 		this.body = this.contentEl.createDiv({ cls: "hours-today-body" });
 		this.body.addEventListener("keydown", (ev) => rowKeys(this.body, ev));
 		this.registerEvent(this.plugin.events.on("change", () => void this.draw()));
@@ -252,6 +270,18 @@ export class TodayView extends ItemView {
 		}
 	}
 
+	/** Opens the note box of what runs, in place. */
+	private openNote() {
+		if (!this.plugin.running) return;
+		this.noteOpen = true;
+		void this.draw().then(() => this.body.querySelector<HTMLInputElement>(".hours-now-note")?.focus());
+	}
+
+	/** Back to the running row, after a box closed from the keyboard. */
+	private focusNow() {
+		this.body.querySelector<HTMLElement>('[data-hours-focus="now-top"]')?.focus();
+	}
+
 	/** The keyboard stays in the panel (as Sidebar Jump leaves it) instead of falling to the page. */
 	private keepFocus() {
 		const pane = this.containerEl;
@@ -280,11 +310,19 @@ export class TodayView extends ItemView {
 
 		// What runs now.
 		const now = b.createDiv({ cls: "tree-item hours-now" + (run ? " is-running" : "") + (asking && !run ? " hours-hidden" : "") });
+		const h = this.head;
+		if (h) {
+			h.start.toggleClass("hours-hidden", !!run);
+			for (const el of [h.stop, h.switch, h.tag, h.note]) el.toggleClass("hours-hidden", !run);
+		}
+		this.openTag = null;
 		if (run) {
-			const top = now.createDiv({ cls: "tree-item-self hours-now-top is-clickable", attr: { role: "button", tabindex: "0", "aria-label": `Edit ${run.shown}`, "data-hours-focus": "now-top" } });
-			dot(top, run.shown, rows);
-			pathText(top, run.shown, "hours-now-path");
-			this.timeEl = top.createDiv({ cls: "hours-now-time", text: clock(this.plugin.elapsed()) });
+			// One row, like a file in the File explorer: dot, name, and the clock where a count would be.
+			const top = now.createDiv({ cls: "tree-item-self hours-now-top is-clickable", attr: { role: "button", tabindex: "0", "aria-label": `Edit ${run.shown}`, "data-hours-focus": "now-top", "data-sidebar-jump-label": run.shown } });
+			const inner = top.createDiv({ cls: "tree-item-inner" });
+			dot(inner, run.shown, rows);
+			pathText(inner, run.shown, "hours-now-path");
+			this.timeEl = top.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair hours-now-time", text: clock(this.plugin.elapsed()) });
 			top.addEventListener("click", () => editEntry(this.plugin, run));
 			top.addEventListener("keydown", (ev) => {
 				if (ev.key === "Enter" || ev.key === " ") {
@@ -293,41 +331,79 @@ export class TodayView extends ItemView {
 				}
 			});
 			onMenu(top, (at) => entryMenu(this.plugin, run, at));
-			now.createDiv({ cls: "hours-now-meta", text: `Since ${hhmm(run.start)}${run.device !== store.device ? ` · on ${run.device}` : ""} · ${duration(day.total)} today` });
-			tagChips(now, this.plugin, { note: () => run.note, save: (note) => this.plugin.setNote(run, note), filter: (t) => this.setFilter(t) });
-			const note = noteRow(now).createEl("input", { cls: "hours-now-note", attr: { type: "text", placeholder: "Add a note…", "aria-label": "Note for the running entry", "data-hours-focus": "now-note" } });
-			note.value = withoutTags(run.note);
-			const save = () => {
-				const v = joinNote(note.value, tagsOf(run.note));
-				if (v !== run.note) void this.plugin.setNote(run, v);
-			};
-			note.addEventListener("keydown", (ev) => {
-				if (ev.key === "Enter" && !ev.isComposing) {
+			now.createDiv({ cls: "hours-now-meta", text: `Since ${hhmm(run.start)}${run.device !== store.device ? ` · on ${run.device}` : ""}` });
+			// Tags only when there are some, or the box is open (the header's tag button opens it).
+			tagChips(now, this.plugin, {
+				note: () => run.note,
+				save: (note) => this.plugin.setNote(run, note),
+				filter: (t) => this.setFilter(t),
+				noAddButton: true,
+				startOpen: this.tagOpen,
+				picking: (open) => (this.tagOpen = open),
+				opener: (open) => (this.openTag = open),
+				onDone: () => this.focusNow(),
+			});
+			// The note: its words as a quiet line (click to change), or a box while it is being written.
+			const words = withoutTags(run.note);
+			if (this.noteOpen) {
+				const note = noteRow(now).createEl("input", { cls: "hours-now-note", attr: { type: "text", placeholder: "What are you doing?", "aria-label": "Note for the running entry", "data-hours-focus": "now-note" } });
+				note.value = words;
+				let done = false;
+				const finish = (keep: boolean, back: boolean) => {
+					if (done) return;
+					done = true;
+					this.noteOpen = false;
+					const v = joinNote(note.value, tagsOf(run.note));
+					if (keep && v !== run.note) void this.plugin.setNote(run, v);
+					else void this.draw();
+					if (back) {
+						this.focusNext = "now-top";
+						window.setTimeout(() => this.focusNow(), 0);
+					}
+				};
+				note.addEventListener("keydown", (ev) => {
+					if (ev.isComposing) return;
+					if (ev.key === "Enter") {
+						ev.preventDefault();
+						finish(true, true);
+					} else if (ev.key === "Escape") {
+						ev.preventDefault();
+						ev.stopPropagation();
+						finish(false, true);
+					}
+				});
+				note.addEventListener("blur", () => window.setTimeout(() => note.isConnected && finish(true, false), 0));
+			} else if (words) {
+				const line = now.createDiv({ cls: "tree-item-self is-clickable hours-now-words", attr: { tabindex: "0", role: "button", "aria-label": `Note: ${words}. Enter to change.`, "data-hours-focus": "now-words" } });
+				line.setText(words);
+				const open = () => this.openNote();
+				line.addEventListener("click", open);
+				line.addEventListener("keydown", (ev) => {
+					if (ev.key === "Enter" || ev.key === " ") {
+						ev.preventDefault();
+						open();
+					}
+				});
+			}
+		} else {
+			this.tagOpen = false;
+			this.noteOpen = false;
+			const idle = now.createDiv({ cls: "tree-item-self is-clickable hours-now-top hours-now-idle", attr: { role: "button", tabindex: "0", "aria-label": "Start a timer", "data-hours-focus": "now-start" } });
+			const inner = idle.createDiv({ cls: "tree-item-inner" });
+			inner.createSpan({ text: "Nothing running" });
+			idle.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: "Start…" });
+			const go = () => this.plugin.pick();
+			idle.addEventListener("click", go);
+			idle.addEventListener("keydown", (ev) => {
+				if (ev.key === "Enter" || ev.key === " ") {
 					ev.preventDefault();
-					// Saves on the way out; the keyboard stays in the panel.
-					this.keepFocus();
+					go();
 				}
 			});
-			note.addEventListener("blur", save);
-			const acts = now.createDiv({ cls: "hours-now-actions" });
-			const stop = acts.createEl("button", { text: "Stop", cls: "mod-cta", attr: { "data-hours-focus": "now-stop" } });
-			stop.addEventListener("click", () => void this.plugin.stopNow());
-			const sw = acts.createEl("button", { text: "Switch", attr: { "data-hours-focus": "now-switch" } });
-			sw.addEventListener("click", () => this.plugin.pick());
-			// Fix the path, times or note of what runs (the name above opens the same box).
-			const ed = acts.createEl("button", { text: "Edit", attr: { "data-hours-focus": "now-edit", "aria-label": `Edit ${run.shown}` } });
-			ed.addEventListener("click", () => editEntry(this.plugin, run));
-			onMenu(ed, (at) => entryMenu(this.plugin, run, at));
-		} else {
-			now.createDiv({ cls: "hours-now-idle", text: "Nothing running" });
-			if (day.total > 0) now.createDiv({ cls: "hours-now-meta", text: `${duration(day.total)} today` });
-			const acts = now.createDiv({ cls: "hours-now-actions" });
-			const start = acts.createEl("button", { text: "Start…", cls: "mod-cta", attr: { "data-hours-focus": "now-start" } });
-			start.addEventListener("click", () => this.plugin.pick());
 		}
 
 		// Recents: one tap switches.
-		const list = recents.filter((p) => !run || keyOf(p) !== keyOf(run.shown));
+		const list = recents.filter((p) => !run || keyOf(p) !== keyOf(run.shown)).slice(0, 5);
 		if (list.length) {
 			const box = this.section(b, "recent", "Recent");
 			for (const p of list) {
@@ -358,11 +434,13 @@ export class TodayView extends ItemView {
 		const dim = filter ? (e: DayEntry) => !shows(e) : undefined;
 		const box = this.section(b, "today", "Today", day.total ? duration(day.total) : "");
 		const bar = dayBar(box, day, { rows, onEntry: (e) => editEntry(this.plugin, e), onGap: (g) => fillGap(this.plugin, day.date, g), dim });
-		moodBar(bar, day, { scale: store.shared.rating, onEntry: (e) => editEntry(this.plugin, e), dim });
+		moodBar(bar, day, { scale: store.shared.rating, onEntry: (e) => editEntry(this.plugin, e), dim, legend: false });
 		if (filter) this.filterRow(box, filter, day.entries.filter(shows));
 		const ul = box.createDiv({ cls: "hours-entries" });
 		// Newest first: what runs now on top, gaps between their neighbours. With a tag filter, no gaps.
-		const items = filter ? newestFirst(day.entries.filter(shows), [], 5) : newestFirst(day.entries, day.gaps, 5);
+		// What runs is the row at the top already, so the list starts with what came before it.
+		const done = day.entries.filter((e) => !e.running);
+		const items = filter ? newestFirst(done.filter(shows), [], 5) : newestFirst(done, day.gaps, 5);
 		if (!day.entries.length) ul.createDiv({ cls: "hours-empty", text: "Nothing tracked yet today." });
 		for (const it of items) {
 			if ("id" in it) entryRow(ul, it, this.plugin, { rate: true, markdown: { component: this.part, sourcePath: "" } });
@@ -383,6 +461,11 @@ export class TodayView extends ItemView {
 			// What had the keyboard is gone (a row that ended): keep it in this panel, so its keys still work.
 			else this.keepFocus();
 		} else if (focused) this.keepFocus();
+		if (this.focusNext) {
+			const el = b.querySelector<HTMLElement>(`[data-hours-focus="${this.focusNext}"]`);
+			this.focusNext = null;
+			el?.focus({ preventScroll: true });
+		}
 		if (this.focusAsk && asking) {
 			this.focusAsk = false;
 			b.querySelector<HTMLElement>(".hours-ask [data-hours-focus]")?.focus();

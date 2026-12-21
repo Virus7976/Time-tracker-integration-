@@ -1,5 +1,17 @@
 # What's new
 
+## 0.2.1
+
+**Today looks like a part of Obsidian.**
+
+- What runs is one row, like a file in the File explorer: its colour, its name, and the clock on the right.
+- Stop, Switch, Add a tag and Add a note are icons in the pane's header, like New note in the File explorer. The big buttons are gone.
+- The note shows as a quiet line under the row. Click it, or the pencil, to change it. Enter saves, Esc leaves it as it was.
+- Tags show as quiet text, as in the Tags pane, not as filled pills. A tag with its own colour shows it in its text.
+- The running entry is no longer listed twice. Recent shows 5 paths. Tags starts folded.
+- "How was it?" uses quiet choices instead of big buttons.
+- The good/OK/bad line has no legend under it any more. Point at it to see the times.
+
 ## 0.2.0
 
 **A big clean-up of the side bar.**

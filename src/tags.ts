@@ -178,6 +178,14 @@ export interface ChipOptions {
 	picking?: (open: boolean) => void;
 	/** "Show only this tag" in a chip's menu. */
 	filter?: (tag: string) => void;
+	/** No "+ Tag" at the end: something else opens the box (gets the opener through `opener`). */
+	noAddButton?: boolean;
+	/** Draw with the tag box already open (it was open before the panel drew again). */
+	startOpen?: boolean;
+	/** Hands over a function that opens the tag box. */
+	opener?: (open: () => void) => void;
+	/** The box closed from the keyboard and there is no "+ Tag" to go back to. */
+	onDone?: () => void;
 }
 
 /** The menu of one tag: colour, show only it, search the vault for it, remove it. */
@@ -202,7 +210,7 @@ export function tagMenu(plugin: HoursPlugin, tag: string, at: { x: number; y: nu
  */
 export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOptions): HTMLElement {
 	const box = parent.createDiv({ cls: "hours-tags multi-select-container" });
-	let typing = false;
+	let typing = !!o.startOpen;
 	let recent: string[] | null = null;
 	const draw = () => {
 		box.empty();
@@ -237,7 +245,8 @@ export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOption
 		}
 		paintTags(plugin, box);
 		if (typing) openBox(tags);
-		else addButton();
+		else if (!o.noAddButton) addButton();
+		box.toggleClass("is-empty", !tags.length && !typing);
 	};
 	const addButton = () => {
 		const add = box.createDiv({ cls: "hours-tag-add clickable-icon", attr: { role: "button", tabindex: "0", "aria-label": "Add tag", "data-hours-focus": "tag-add" } });
@@ -267,7 +276,11 @@ export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOption
 			suggest.close();
 			o.picking?.(false);
 			draw();
-			if (focusAdd) box.querySelector<HTMLElement>(".hours-tag-add")?.focus();
+			if (focusAdd) {
+				const add = box.querySelector<HTMLElement>(".hours-tag-add");
+				if (add) add.focus();
+				else o.onDone?.();
+			}
 		};
 		const add = (tag: string) => {
 			const t = normTag(tag);
@@ -332,6 +345,15 @@ export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOption
 		box.win.setTimeout(() => input.isConnected && input.focus(), 0);
 		void tags;
 	};
+	o.opener?.(() => {
+		if (typing) {
+			box.querySelector<HTMLInputElement>(".hours-tag-input")?.focus();
+			return;
+		}
+		typing = true;
+		o.picking?.(true);
+		draw();
+	});
 	draw();
 	return box;
 }

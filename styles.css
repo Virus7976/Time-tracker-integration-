@@ -219,7 +219,7 @@
 	color: var(--text-muted);
 }
 .hours-face .svg-icon { width: 14px; height: 14px; }
-.hours-face.is-good { color: var(--color-green); }
+.hours-face.is-good { color: var(--text-muted); }
 .hours-face.is-bad { color: var(--text-faint); }
 .hours-stars {
 	flex: none;
@@ -311,48 +311,62 @@
 .is-phone .workspace-drawer .hours-today-body {
 	padding-bottom: calc(var(--touch-size-m, 44px) + var(--size-4-8));
 }
-/* What runs now: plain text on the pane, no box of its own. */
+/* What runs now: a row like a file in the File explorer, its actions in the pane's header. */
 .hours-now {
 	display: flex;
 	flex-direction: column;
-	gap: var(--size-4-2);
-	padding: var(--size-4-1) var(--size-4-2) var(--size-4-3);
+	gap: 0;
+	padding: 0 0 var(--size-4-1);
 }
 .hours-now-top {
+	min-height: var(--hours-tap);
+	align-items: center;
+	padding-inline-start: var(--size-4-2);
+}
+.hours-now-top .tree-item-inner {
 	display: flex;
 	align-items: center;
 	min-width: 0;
-	min-height: var(--hours-tap);
-	margin: 0 calc(-1 * var(--size-4-2));
-	padding: 0 var(--size-4-2);
-	border-radius: var(--radius-s);
-	font-size: var(--font-ui-medium);
-	font-weight: var(--font-semibold);
-	color: var(--text-normal);
+	font-weight: var(--font-medium);
 }
-.hours-now-top:hover { background: var(--background-modifier-hover); }
 .hours-now-path {
-	flex: 1;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 .hours-now-time {
-	flex: none;
-	margin-inline-start: var(--size-4-2);
+	font-variant-numeric: tabular-nums;
+	color: var(--text-accent);
+}
+.hours-now-idle .tree-item-inner { color: var(--text-muted); font-weight: var(--font-normal); }
+/* The lines under the row start where its name starts (after the dot). */
+.hours-now-meta,
+.hours-now-words,
+.hours-now .hours-tags,
+.hours-now .hours-now-note-row {
+	margin-inline-start: calc(var(--size-4-2) + 8px + var(--size-4-2));
+}
+.hours-now-meta {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
 	font-variant-numeric: tabular-nums;
 }
-.hours-now-meta,
-.hours-now-idle {
-	font-size: var(--font-ui-small);
+.hours-now .hours-tags { margin-top: var(--size-2-3); }
+.hours-now .hours-tags.is-empty { display: none; }
+.hours-now-words {
+	display: block;
+	min-height: 0;
+	padding: var(--size-2-1) var(--size-2-2);
+	margin-top: var(--size-2-1);
+	margin-inline-start: calc(var(--size-4-2) + 8px + var(--size-2-2));
+	font-size: var(--font-ui-smaller);
 	color: var(--text-muted);
+	overflow-wrap: anywhere;
 }
-.hours-now-actions { display: flex; gap: var(--size-4-2); }
-.hours-now-actions button { flex: 1; }
-.hours-now-note { width: 100%; }
+.hours-now-note { width: 100%; font-size: var(--font-ui-small); }
 /* The note box sits in a tree row only so the keyboard stops on it; the row itself draws nothing. */
-.hours-now .hours-now-note-row { padding: 0; min-height: 0; background: none; }
+.hours-now .hours-now-note-row { padding: 0; margin-top: var(--size-2-3); min-height: 0; background: none; }
 .hours-now .hours-now-note-row:hover { background: none; }
 .hours-ask-face { gap: var(--size-2-2); }
 .hours-ask-icon { display: inline-flex; }
@@ -766,10 +780,67 @@ body:not(.is-grabbing) .hours-review .bases-tbody .bases-tr.is-clickable:hover {
 .menu-item-icon.hours-swatch .svg-icon { color: var(--hours-c); fill: var(--hours-c); }
 .hours-colour-sample { display: flex; align-items: center; font-variant-numeric: tabular-nums; }
 
-/* A tag with its own colour (Colour… on a tag). */
-.hours-tag-coloured,
-a.tag.hours-tag-coloured,
-.multi-select-pill.hours-tag-coloured {
-	background-color: color-mix(in srgb, var(--hours-tag) 24%, transparent);
-	color: color-mix(in srgb, var(--hours-tag) 72%, var(--text-normal));
+/* Tags inside Hours: quiet text, as side panes show them (the Tags pane, Backlinks), not the theme's
+   filled pills. A tag with its own colour (Colour… on a tag) shows it in its text. */
+:is(.hours-today, .hours-review, .hours-block) a.tag {
+	background: none;
+	border: none;
+	padding: 0;
+	color: var(--text-faint);
+	font-size: inherit;
+	font-weight: inherit;
+	text-decoration: none;
 }
+:is(.hours-today, .hours-review, .hours-block) a.tag:hover { color: var(--text-muted); text-decoration: underline; }
+:is(.hours-today, .hours-review, .hours-block, .hours-edit, .hours-tags-modal, .hours-reflect) .hours-tags .multi-select-pill {
+	background: var(--background-modifier-hover);
+	border: none;
+	color: var(--text-muted);
+}
+a.tag.hours-tag-coloured,
+.hours-tag-coloured { color: color-mix(in srgb, var(--hours-tag) 80%, var(--text-muted)); }
+
+/* "How was it?" in Today, after Stop: the same row as what runs, then quiet choices. */
+.hours-ask { padding-bottom: var(--size-4-3); }
+.hours-ask-top {
+	display: flex;
+	align-items: center;
+	min-height: var(--hours-tap);
+	padding-inline-start: var(--size-4-2);
+	font-weight: var(--font-medium);
+}
+.hours-ask-top .hours-now-path { flex: 1; }
+.hours-ask-top .hours-now-time {
+	flex: none;
+	margin-inline-start: var(--size-4-2);
+	padding-inline-end: var(--size-4-2);
+	color: var(--text-muted);
+	font-weight: var(--font-normal);
+	font-size: var(--font-ui-smaller);
+}
+.hours-ask > .hours-now-actions,
+.hours-ask > .hours-tags,
+.hours-ask > .hours-now-note-row {
+	margin-inline-start: calc(var(--size-4-2) + 8px + var(--size-4-2));
+	margin-top: var(--size-2-3);
+}
+.hours-now-actions { display: flex; gap: var(--size-2-2); }
+.hours-ask-faces button {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-2-2);
+	height: auto;
+	padding: var(--size-2-1) var(--size-2-3);
+	background: none;
+	box-shadow: none;
+	border: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+.hours-ask-faces button:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.hours-ask-faces button.mod-cta {
+	background: var(--background-modifier-active-hover);
+	color: var(--text-normal);
+}
+.hours-ask > .hours-now-actions:last-child { justify-content: flex-end; }
+.hours-ask > .hours-now-actions:last-child button { font-size: var(--font-ui-small); }

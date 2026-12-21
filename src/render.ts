@@ -153,7 +153,7 @@ export function moodMinutes(entries: DayEntry[]): { good: number; ok: number; ba
  * "How it felt": a thin second line under the day bar, the same 24 hours, each rated entry in green (good),
  * grey (OK) or red (bad). Unrated time stays empty. Nothing is drawn when nothing is rated.
  */
-export function moodBar(parent: HTMLElement, day: Day, o: { scale: RatingScale; onEntry?: (e: DayEntry) => void; dim?: (e: DayEntry) => boolean }): HTMLElement | null {
+export function moodBar(parent: HTMLElement, day: Day, o: { scale: RatingScale; onEntry?: (e: DayEntry) => void; dim?: (e: DayEntry) => boolean; legend?: boolean }): HTMLElement | null {
 	if (o.scale === "off") return null;
 	const rated = day.entries.filter((e) => e.rating !== null);
 	if (!rated.length) return null;
@@ -176,6 +176,9 @@ export function moodBar(parent: HTMLElement, day: Day, o: { scale: RatingScale; 
 			b.addEventListener("click", () => o.onEntry!(e));
 		}
 	}
+	const summary = [m.good ? `Good ${duration(m.good)}` : "", m.ok ? `OK ${duration(m.ok)}` : "", m.bad ? `Bad ${duration(m.bad)}` : ""].filter(Boolean).join(" · ");
+	setTooltip(wrap, `How it felt: ${summary}`);
+	if (o.legend === false) return wrap;
 	const legend = parent.createDiv({ cls: "hours-mood-legend" });
 	const part = (cls: string, label: string, min: number) => {
 		if (!min) return;

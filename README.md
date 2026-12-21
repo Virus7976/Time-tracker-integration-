@@ -208,7 +208,7 @@ Right-click a path anywhere in Today (or press the Menu key on it) and pick **Co
 
 ## Tags
 
-- **+ Tag** turns into a small box in place. Type, pick from the list, press Enter. The box stays open for the next tag. Esc closes it and the keyboard stays where it was, so Sidebar Jump keeps working.
+- The **tag** button in the pane's header (or **+ Tag** where there is one) opens a small box in place. Type, pick from the list, press Enter. The box stays open for the next tag. Esc closes it and the keyboard stays where it was, so Sidebar Jump keeps working.
 - Today has a **Tags** section: today's tags, most time first. Click one (or press Enter) to show only its entries. The bar fades the others. Click **Clear** to show all again.
 - Right-click a tag for **Colour…**, **Show only this tag**, **Search the vault** and **Remove**. Tag colours are kept in `Obsi/ObsiTime/ObsiTime.md` as `tag-colours`, so every device shows the same ones.
 - **Review › Where it went** lists time per tag, with how it went. Click a tag to see its entries.
