@@ -1,5 +1,13 @@
 # What's new
 
+## 0.1.10
+
+**Sync conflicts merge by themselves.**
+
+- When git leaves conflict marks (<<<<<<< ======= >>>>>>>) in your time lines, Hours merges them: every entry from both sides, kept once. A notice says what it did.
+- When an entry differs on each side, the fuller one is kept: the one with an end time, then the later end, then the one with a rating or note. Tags from both sides are kept.
+- A conflict that has your own writing in it is left alone. Fix says it is a git conflict and opens the note at that line.
+
 ## 0.1.9
 
 **Edit box and Today pane.**
