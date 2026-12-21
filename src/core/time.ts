@@ -83,6 +83,35 @@ export function parseHhmm(s: string): number | null {
 	return h * 60 + mi;
 }
 
+/**
+ * A time as people type it, in minutes after midnight: "5:20", "05:20", "520", "0520", "17", "17:05",
+ * "5.20", "5:20 pm", "5pm", "12am". Without am or pm it is a 24-hour time. Null when it is not a time.
+ */
+export function parseTimeText(s: string): number | null {
+	const t = s.trim().toLowerCase().replace(/\s+/g, "");
+	const m = /^(\d{1,4})(?:[:.h](\d{2}))?(a|am|a\.m\.|p|pm|p\.m\.)?$/.exec(t);
+	if (!m) return null;
+	let h: number, mi: number;
+	if (m[2] !== undefined) {
+		if (m[1].length > 2) return null;
+		h = +m[1];
+		mi = +m[2];
+	} else if (m[1].length <= 2) {
+		h = +m[1];
+		mi = 0;
+	} else {
+		// "520" is 5:20, "1705" is 17:05.
+		h = +m[1].slice(0, -2);
+		mi = +m[1].slice(-2);
+	}
+	if (mi > 59) return null;
+	if (m[3]) {
+		if (h < 1 || h > 12) return null;
+		h = (h % 12) + (m[3].startsWith("p") ? 12 : 0);
+	} else if (h > 23) return null;
+	return h * 60 + mi;
+}
+
 /** "2h 10m", "45m", "0m". */
 export function duration(min: number): string {
 	const m = Math.max(0, Math.round(min));

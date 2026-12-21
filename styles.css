@@ -31,6 +31,17 @@
 	font-size: var(--font-ui-smaller);
 	padding: var(--size-4-1) 0;
 }
+/* An unreadable line, shown as it is in the note; a click opens the note there. */
+.hours-bad-line { font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.hours-bad-text {
+	flex: 1 1 auto;
+	min-width: 0;
+	font-family: var(--font-monospace);
+	font-weight: var(--font-normal);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 .hours-count {
 	font-size: var(--font-ui-small);
 	padding: var(--size-4-1) 0 var(--size-4-2);
@@ -660,7 +671,21 @@ body:not(.is-grabbing) .hours-review .bases-tbody .bases-tr.is-clickable:hover {
 
 .hours-suggestion .suggestion-title { display: flex; align-items: center; }
 .hours-suggestion .hours-muted { margin-inline-end: 0.3em; }
-.hours-edit-note { width: 100%; }
+/* The edit box: Obsidian's settings rows, controls a steady width so the rows line up. */
+.hours-edit .setting-item:focus-visible { box-shadow: 0 0 0 2px var(--background-modifier-border-focus); border-radius: var(--radius-s); outline: none; }
+.hours-edit .setting-item-control { flex: 1 1 auto; }
+.hours-edit .setting-item-info { flex: 0 0 auto; min-width: 7em; }
+.hours-edit-path { width: 100%; }
+.hours-path-new { color: var(--text-warning); }
+.hours-time-input { width: 6em; font-variant-numeric: tabular-nums; }
+.hours-time-input.is-invalid { border-color: var(--text-error); box-shadow: 0 0 0 1px var(--text-error); }
+.hours-edit-rating { flex-wrap: wrap; }
+.hours-edit-note-row { align-items: flex-start; }
+.hours-edit-note { width: 100%; min-height: 4.5em; resize: vertical; }
+.hours-edit-buttons .hours-edit-delete { margin-inline-end: auto; }
+.is-mobile .hours-edit .setting-item-info { min-width: 5.5em; }
+/* On a phone the buttons stack full width (Obsidian's own layout); Delete then needs no push to the left. */
+.is-mobile .hours-edit-buttons .hours-edit-delete { margin-inline-end: 0; }
 .hours-edit-error {
 	min-height: 1.4em;
 	font-size: var(--font-ui-small);

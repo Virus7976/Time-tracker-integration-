@@ -130,7 +130,8 @@ export function parseDoc(text: string | Lines, date = ""): Parsed {
 		let day = date;
 		for (let i = r.open + 1; i <= r.end; i++) {
 			const t = l.lines[i];
-			if (!t.trim()) continue;
+			// A blank line, or an empty bullet left by Enter at the end of the list, is not a mistake.
+			if (!t.trim() || /^\s*[-*+]\s*$/.test(t)) continue;
 			const dh = DAY_HEADING.exec(t);
 			if (dh) {
 				if (isYmd(dh[1])) day = dh[1];

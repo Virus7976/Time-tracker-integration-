@@ -182,6 +182,11 @@ export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOption
 			picker.onClose = () => {
 				close();
 				o.picking?.(false);
+				// Back to "Tag" once the list is gone, so the keyboard is where it was (not lost on the page).
+				box.win.setTimeout(() => {
+					const again = box.querySelector<HTMLElement>(".hours-tag-add");
+					if (again?.isConnected && (box.doc.activeElement === box.doc.body || !box.doc.activeElement)) again.focus();
+				}, 50);
 			};
 			picker.open();
 		};

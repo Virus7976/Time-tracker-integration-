@@ -2,8 +2,9 @@
 import { MarkdownRenderer, Menu, Notice, setIcon, type Component } from "obsidian";
 import type { DayEntry, Gap } from "./core/day";
 import { formatLine } from "./core/line";
+import { isUnder, keyOf } from "./core/paths";
 import { tagsOf } from "./core/tags";
-import { duration, hhmm } from "./core/time";
+import { addDays, duration, hhmm } from "./core/time";
 import { EntryModal } from "./edit";
 import { PathPicker } from "./picker";
 import { choiceFor, dot, pathText, rangeText, ratingChoices, ratingMark } from "./render";
@@ -31,6 +32,92 @@ export function fillGap(plugin: HoursPlugin, date: string, g: Gap): void {
 		(r) => new EntryModal(plugin.app, plugin, null, { date, start: g.start, end: g.end, path: r.path, rating: null, note: "" }).open(),
 		{ allowAgo: false, placeholder: `What were you doing ${hhmm(g.start)} – ${hhmm(g.end)}?` },
 	).open();
+}
+
+/**
+ * Rename a path, or merge it into one you have: an omni-style picker of your paths (type a new name, or
+ * pick one to merge into), then a yes/no that says how many entries change. Children move with it.
+ * Lines in the notes keep their text; the old name is kept as an old name of the new one.
+ */
+export function renamePath(plugin: HoursPlugin, from: string): void {
+	new PathPicker(
+		plugin.app,
+		plugin,
+		(r) => void renameTo(plugin, from, r.path),
+		{ allowAgo: false, placeholder: `Rename ${from} to…`, verb: "to rename", newWord: "Rename to ", exact: true },
+	).open();
+}
+
+async function renameTo(plugin: HoursPlugin, from: string, to: string): Promise<void> {
+	const store = plugin.store;
+	if (!to || to === from) return;
+	const today = store.nowPoint().date;
+	const days = await store.days(addDays(today, -13), today);
+	const caseOnly = keyOf(to) === keyOf(from);
+	// Only the capitals change: count the entries spelled another way, not the ones already right.
+	const hit = (p: string) => isUnder(p, from) && !(caseOnly && (p === to || p.startsWith(to + "/")));
+	const n = days.reduce((c, d) => c + d.entries.filter((e) => hit(e.shown)).length, 0);
+	const merge = !caseOnly && store.knownPaths().some((p) => keyOf(p) === keyOf(to));
+	const entries = `${n} ${n === 1 ? "entry" : "entries"}`;
+	const ok = await confirm(plugin.app, {
+		title: merge ? `Merge ${from} into ${to}?` : `Rename ${from} to ${to}?`,
+		body: [
+			`Change ${entries} from ${from} to ${to}? That is the last two weeks; older entries change too, and paths under ${from} move with it.`,
+			...(merge ? [`${to} exists already. From now on the two are one path.`] : []),
+			"The lines in your notes keep the text they have; it counts as the new name.",
+		],
+		ok: merge ? "Merge" : "Rename",
+	});
+	if (ok !== "ok") return;
+	await store.rename(from, to);
+	plugin.changed();
+	new Notice(merge ? `Merged ${from} into ${to}.` : `Renamed ${from} to ${to}.`);
+}
+
+/** A path's menu (a Recent row): start it, or rename it. */
+export function pathMenu(plugin: HoursPlugin, path: string, at: { x: number; y: number }): Menu {
+	const m = new Menu();
+	m.addItem((i) => i.setTitle("Start").setIcon("play").onClick(() => void plugin.startPath(path)));
+	m.addItem((i) => i.setTitle("Rename path…").setIcon("pencil-line").onClick(() => renamePath(plugin, path)));
+	m.showAtPosition(at);
+	return m;
+}
+
+/**
+ * "1 line could not be read." as a row you can use: each line shown, and a click (or Enter) opens the note
+ * at that line, to fix it there.
+ */
+export function badLinesRow(parent: HTMLElement, plugin: HoursPlugin, date: string, count: number): void {
+	const box = parent.createDiv({ cls: "hours-bad-box" });
+	const head = box.createDiv({ cls: "hours-bad", text: count === 1 ? "1 line could not be read:" : `${count} lines could not be read:` });
+	void plugin.store.badLines(date).then((lines) => {
+		if (!lines.length) {
+			head.setText(count === 1 ? "1 line could not be read." : `${count} lines could not be read.`);
+			return;
+		}
+		for (const b of lines) {
+			const row = box.createDiv({ cls: "tree-item-self is-clickable hours-bad-line" });
+			row.createSpan({ cls: "hours-bad-text", text: b.text.trim() });
+			row.createSpan({ cls: "tree-item-flair", text: "Fix" });
+			clickable(row, `Open ${b.path} at line ${b.line + 1} to fix: ${b.text.trim()}`, () => void openAtLine(plugin, b.path, b.line));
+			row.setAttr("title", `${b.path}, line ${b.line + 1}`);
+		}
+	});
+}
+
+async function openAtLine(plugin: HoursPlugin, path: string, line: number): Promise<void> {
+	const file = plugin.app.vault.getFileByPath(path);
+	if (!file) {
+		new Notice(`${path} is not there.`);
+		return;
+	}
+	// In the editor, with the line selected, so it can be fixed at once.
+	const text = (await plugin.app.vault.cachedRead(file)).split("\n")[line] ?? "";
+	await plugin.app.workspace.getLeaf(false).openFile(file, {
+		active: true,
+		state: { mode: "source" },
+		eState: { line, cursor: { from: { line, ch: 0 }, to: { line, ch: text.replace(/\r$/, "").length } } },
+	});
 }
 
 export function clickable(el: HTMLElement, label: string, go: () => void): void {
@@ -140,6 +227,7 @@ export function entryMenu(plugin: HoursPlugin, e: DayEntry, at: { x: number; y: 
 	const scale = plugin.store.shared.rating;
 	const m = new Menu();
 	m.addItem((i) => i.setTitle("Edit…").setIcon("pencil").onClick(() => editEntry(plugin, e)));
+	m.addItem((i) => i.setTitle("Rename path…").setIcon("pencil-line").onClick(() => renamePath(plugin, e.shown)));
 	if (scale !== "off") {
 		m.addSeparator();
 		const now = choiceFor(e.rating, scale);

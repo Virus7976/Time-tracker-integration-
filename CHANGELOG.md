@@ -1,5 +1,17 @@
 # What's new
 
+## 0.1.9
+
+**Edit box and Today pane.**
+
+- The edit box looks like Obsidian's own: settings rows, Delete on the left, Cancel and Save on the right.
+- Path suggests your paths as you type, recent first. A path you don't have yet says "New path. Check the spelling." before you save.
+- Start and End are plain text: type 520, 5:20, 17:05 or 5:20 pm.
+- Every row works with Sidebar Jump. Escape leaves a box, the next Escape closes. Enter in a box saves.
+- Today has an Edit button for what runs.
+- Rename path… on entry rows, the running entry and Recent rows: pick a path to merge into, or fix the capitals (CLaude → claude).
+- "Lines could not be read" shows each line. Click it to fix it in the note. An empty bullet no longer counts as unreadable.
+
 ## 0.1.8
 
 **Windows task switcher.**

@@ -67,7 +67,10 @@ export interface PathRow {
 export class Aliases {
 	private map = new Map<string, string>();
 
+	/** A path with a settings row is written the row's way: "CLaude" shows as "claude" when the row says so. */
 	constructor(rows: PathRow[] = []) {
+		// Each row's own spelling first; an old name listed on another row wins over it.
+		for (const r of rows) if (cleanPath(r.path)) this.map.set(keyOf(r.path), cleanPath(r.path));
 		for (const r of rows) for (const a of r.aliases) if (cleanPath(a)) this.map.set(keyOf(a), cleanPath(r.path));
 	}
 
@@ -84,7 +87,9 @@ export class Aliases {
 					break;
 				}
 			}
-			if (!hit || keyOf(hit) === keyOf(cur)) return cur;
+			if (!hit) return cur;
+			// The same path, perhaps spelled with other capitals: take the row's spelling and stop.
+			if (keyOf(hit) === keyOf(cur)) return hit;
 			cur = hit;
 		}
 		return cur;
@@ -169,4 +174,68 @@ export function matchPath(query: string, path: string, extra: string[] = []): nu
 	const ex = extra.map((e) => e.toLowerCase());
 	if (ex.length && words.every((w) => ex.some((e) => wordScore(w, e) >= 4))) return 3;
 	return 0;
+}
+
+// ---------------------------------------------------------------- Choosing a path
+
+export interface PathPool {
+	/** Recent paths, most likely first. */
+	recents: string[];
+	/** Every path known: the settings rows and every path seen. */
+	known: string[];
+	rows: Map<string, PathRow>;
+	aliases: Aliases;
+}
+
+export interface PathChoice {
+	path: string;
+	/** Not a path yet: typing it starts a new one. */
+	isNew: boolean;
+	/** An archived path, typed in full. */
+	archived?: boolean;
+	recent: boolean;
+	score: number;
+}
+
+/** Every path and parent path you can pick, by key, without archived ones. */
+function pickable(pool: PathPool): Map<string, string> {
+	const all = new Map<string, string>();
+	for (const p of [...pool.recents, ...pool.known])
+		for (const a of ancestors(p)) if (!all.has(a.toLowerCase()) && !pool.rows.get(a.toLowerCase())?.archived) all.set(a.toLowerCase(), a);
+	return all;
+}
+
+/**
+ * The paths that match a query, best first: with no query, recent ones first; else the best match, then the
+ * recent one, then the shorter. A typed path that is not known yet comes last, marked new.
+ */
+export function rankPaths(q: string, pool: PathPool): PathChoice[] {
+	const all = pickable(pool);
+	const recentRank = new Map(pool.recents.map((p, i) => [keyOf(p), i]));
+	const rank = (p: string) => recentRank.get(keyOf(p)) ?? 1e6;
+	const out: PathChoice[] = [];
+	for (const [k, p] of all) {
+		const row = pool.rows.get(k);
+		const score = matchPath(q, p, [...(row?.keywords ?? []), ...(row?.aliases ?? [])]);
+		if (score > 0) out.push({ path: p, isNew: false, recent: recentRank.has(k), score });
+	}
+	out.sort((a, b) => (!q.trim() ? rank(a.path) - rank(b.path) || a.path.localeCompare(b.path) : b.score - a.score || rank(a.path) - rank(b.path) || a.path.length - b.path.length));
+	// An archived path is hidden from the list, but typing it in full still picks it.
+	const st = pathStatus(q, pool);
+	if (st.kind === "new" || st.kind === "archived") out.push({ path: st.path, isNew: st.kind === "new", archived: st.kind === "archived", recent: false, score: 0 });
+	return out;
+}
+
+export type PathStatus = { kind: "empty" } | { kind: "known"; path: string } | { kind: "new"; path: string } | { kind: "archived"; path: string } | { kind: "old"; path: string; to: string };
+
+/** What a typed path is: one you have, a new one (perhaps a typo), an archived one, or an old name. */
+export function pathStatus(q: string, pool: PathPool): PathStatus {
+	const typed = cleanPath(q);
+	if (!typed) return { kind: "empty" };
+	const k = typed.toLowerCase();
+	const to = pool.aliases.resolve(typed);
+	if (keyOf(to) !== k) return { kind: "old", path: typed, to };
+	if (pool.rows.get(k)?.archived) return { kind: "archived", path: typed };
+	const known = pickable(pool).get(k);
+	return known ? { kind: "known", path: known } : { kind: "new", path: typed };
 }

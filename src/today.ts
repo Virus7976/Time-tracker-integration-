@@ -11,7 +11,7 @@ import { joinNote, tagsOf, withoutTags } from "./core/tags";
 import { clock, duration, hhmm } from "./core/time";
 import type { PathRow } from "./core/paths";
 import { choiceFor, dayBar, dot, icon, pathText, rangeText, ratingChoices } from "./render";
-import { editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, rowKeys, section } from "./rows";
+import { badLinesRow, editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, pathMenu, rowKeys, section } from "./rows";
 import { tagChips } from "./tags";
 import type HoursPlugin from "./main";
 
@@ -244,6 +244,10 @@ export class TodayView extends ItemView {
 			stop.addEventListener("click", () => void this.plugin.stopNow());
 			const sw = acts.createEl("button", { text: "Switch", attr: { "data-hours-focus": "now-switch" } });
 			sw.addEventListener("click", () => this.plugin.pick());
+			// Fix the path, times or note of what runs (the name above opens the same box).
+			const ed = acts.createEl("button", { text: "Edit", attr: { "data-hours-focus": "now-edit", "aria-label": `Edit ${run.shown}` } });
+			ed.addEventListener("click", () => editEntry(this.plugin, run));
+			onMenu(ed, (at) => entryMenu(this.plugin, run, at));
 		} else {
 			now.createDiv({ cls: "hours-now-idle", text: "Nothing running" });
 			if (day.total > 0) now.createDiv({ cls: "hours-now-meta", text: `${duration(day.total)} today` });
@@ -265,6 +269,7 @@ export class TodayView extends ItemView {
 				if (min) row.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: duration(min) });
 				const go = () => void this.plugin.startPath(p);
 				row.addEventListener("click", go);
+				onMenu(row, (at) => pathMenu(this.plugin, p, at));
 				row.addEventListener("keydown", (ev) => {
 					if (ev.key === "Enter" || ev.key === " ") {
 						ev.preventDefault();
@@ -301,7 +306,7 @@ export class TodayView extends ItemView {
 			this.focusAsk = false;
 			b.querySelector<HTMLElement>(".hours-ask [data-hours-focus]")?.focus();
 		}
-		if (day.bad > 0) box.createDiv({ cls: "hours-bad", text: day.bad === 1 ? "1 line could not be read." : `${day.bad} lines could not be read.` });
+		if (day.bad > 0) badLinesRow(box, this.plugin, day.date, day.bad);
 	}
 }
 

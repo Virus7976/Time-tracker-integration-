@@ -244,7 +244,18 @@ export class TimeStore {
 	 */
 	async rename(from: string, to: string): Promise<void> {
 		const a = cleanPath(from), b = cleanPath(to);
-		if (!a || !b || keyOf(a) === keyOf(b)) return;
+		if (!a || !b || a === b) return;
+		// Only the capitals change ("CLaude" to "claude"): paths compare without case, so it is one path
+		// already. Its row takes the new spelling, and every entry shows that way.
+		if (keyOf(a) === keyOf(b)) {
+			await this.editShared((l) => {
+				const rows = readRows(l);
+				const old = rows.find((r) => keyOf(r.path) === keyOf(a));
+				setRow(l, { ...(old ?? emptyRow(b)), path: b });
+				for (const r of rows) if (keyOf(r.path) !== keyOf(a) && isUnder(r.path, a)) setRow(l, { ...r, path: b + r.path.slice(a.length) });
+			});
+			return;
+		}
 		await this.editShared((l) => {
 			const rows = readRows(l);
 			const target = rows.find((r) => keyOf(r.path) === keyOf(b)) ?? emptyRow(b);
@@ -422,6 +433,24 @@ export class TimeStore {
 		}
 		for (const e of out) if (!this.seen.has(keyOf(e.path))) this.seen.set(keyOf(e.path), e.path);
 		return { entries: out, bad };
+	}
+
+	/**
+	 * The lines of a date that could not be read, with where they are: its own file (only the part under the
+	 * date in a file with day headings) and the Waiting file.
+	 */
+	async badLines(date: string): Promise<{ path: string; line: number; text: string }[]> {
+		const out: { path: string; line: number; text: string }[] = [];
+		const src = this.sourceFor(date);
+		const paths = [src.path, ...(this.shared.storage === "daily-note" ? [WAITING_PATH] : [])];
+		for (const path of paths) {
+			const text = await this.io.read(path);
+			if (text === null) continue;
+			const l = new Lines(text);
+			const whole = path === src.path && !src.dayHeadings;
+			for (const b of parseDoc(l, whole ? date : "").bad) if (whole || dayAbove(l, b.line) === date) out.push({ path, line: b.line, text: b.text });
+		}
+		return out;
 	}
 
 	/** Builds days from..to (with the day before and after read too, for spill-over and open entries). */
