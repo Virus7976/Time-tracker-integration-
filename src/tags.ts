@@ -138,7 +138,7 @@ export class TagPicker extends SuggestModal<TagItem> {
 		private onPick: (tag: string) => void,
 	) {
 		super(app);
-		this.setPlaceholder("Add a tag");
+		this.setPlaceholder("Add tag");
 		this.setInstructions([
 			{ command: "↑↓", purpose: "to move" },
 			{ command: "↵", purpose: "to add" },
@@ -178,6 +178,8 @@ export interface ChipOptions {
 	picking?: (open: boolean) => void;
 	/** "Show only this tag" in a chip's menu. */
 	filter?: (tag: string) => void;
+	/** What a click (or Enter) on a chip does; global search for the tag when absent. */
+	onTag?: (tag: string) => void;
 	/** No "+ Tag" at the end: something else opens the box (gets the opener through `opener`). */
 	noAddButton?: boolean;
 	/** Draw with the tag box already open (it was open before the panel drew again). */
@@ -217,14 +219,15 @@ export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOption
 		const tags = tagsOf(o.note());
 		for (const t of tags) {
 			const pill = box.createDiv({ cls: "multi-select-pill", attr: { "data-tag": t } });
-			const content = pill.createDiv({ cls: "multi-select-pill-content", attr: { role: "button", tabindex: "0", "aria-label": `Search #${t}`, "data-hours-focus": `tag-${t}` } });
+			const go = () => (o.onTag ? o.onTag(t) : searchTag(plugin.app, t));
+			const content = pill.createDiv({ cls: "multi-select-pill-content", attr: { role: "button", tabindex: "0", "aria-label": o.onTag ? `Show only #${t}` : `Search #${t}`, "data-hours-focus": `tag-${t}` } });
 			content.createSpan({ text: t });
-			content.addEventListener("click", () => searchTag(plugin.app, t));
+			content.addEventListener("click", go);
 			// The pill is one keyboard stop: Enter searches, Delete or Backspace removes. The × is for the mouse.
 			content.addEventListener("keydown", (ev) => {
 				if (ev.key === "Enter" || ev.key === " ") {
 					ev.preventDefault();
-					searchTag(plugin.app, t);
+					go();
 				} else if (ev.key === "Delete" || ev.key === "Backspace") {
 					ev.preventDefault();
 					void remove().then(() => box.querySelector<HTMLElement>(".multi-select-pill-content, .hours-tag-add")?.focus());
@@ -266,7 +269,7 @@ export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOption
 		});
 	};
 	const openBox = (tags: string[]) => {
-		const input = box.createEl("input", { cls: "multi-select-input hours-tag-input", attr: { type: "text", placeholder: "Add a tag", "aria-label": "Add a tag", "data-hours-focus": "tag-input", enterkeyhint: "done", autocapitalize: "off", spellcheck: "false" } });
+		const input = box.createEl("input", { cls: "multi-select-input hours-tag-input", attr: { type: "text", placeholder: "Add tag", "aria-label": "Add tag", "data-hours-focus": "tag-input", enterkeyhint: "done", autocapitalize: "off", spellcheck: "false" } });
 		let closing = false;
 		const close = (focusAdd: boolean) => {
 			if (closing) return;

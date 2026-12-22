@@ -416,3 +416,27 @@ test("CRLF daily notes keep CRLF through every write", async () => {
 	assert.equal(t.replace(/\r\n/g, "").includes("\n"), false, JSON.stringify(t));
 	assert.ok(t.startsWith("---\r\ntags: [daily]\r\ntime-total: 60\r\n"));
 });
+
+test("undo of a switch removes the new entry and lets the old one run again", async () => {
+	const v = vault();
+	const c = new Clock("2026-12-19 09:00");
+	const s = makeStore(v, c);
+	await s.loadShared();
+	const a = await s.start("Read");
+	c.set("2026-12-19 09:30");
+	const b = await s.start("Phone");
+	assert.equal(b.ended!.id, a.entry.id);
+	await s.undoStart(b);
+	const d = await s.day("2026-12-19");
+	assert.deepEqual(d.entries.map((e) => [e.path, e.start, e.end]), [["Read", 540, null]]);
+	const run = await s.running();
+	assert.equal(run!.id, a.entry.id, "the old entry runs again");
+	// Undo of a start from nothing running: only the new entry goes.
+	await s.stop();
+	c.set("2026-12-19 10:00");
+	const solo = await s.start("Walk");
+	assert.equal(solo.ended, null);
+	await s.undoStart(solo);
+	assert.equal(await s.running(), null);
+	assert.deepEqual((await s.day("2026-12-19")).entries.map((e) => e.path), ["Read"]);
+});

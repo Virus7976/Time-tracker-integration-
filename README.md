@@ -42,7 +42,7 @@ Hours works on its own, on desktop, phones and tablets. Entries are plain lines 
 1. Install and turn on the plugin.
 2. Click the timer in the ribbon. **Today** opens on the right.
 3. Press **Start…** and type what you are doing: `School/Math`. Paths can be as deep as you like. Recent paths come first.
-4. Press **Stop** when you are done. A small box asks how it went: **Bad**, **OK** or **Good**, and a line about it if you like. It goes away by itself.
+4. Press **Stop** when you are done. A small box asks how it went: **Bad**, **OK** or **Good**, and a line about it if you like. A face saves it and closes it; left alone, it goes away by itself.
 
 While something runs, the status bar shows it and its time. Click it to switch.
 
@@ -90,7 +90,7 @@ It is all plain markdown in your vault, so any sync that moves files works. With
 help each other:
 
 - **On Android, [GitSync](https://play.google.com/store/apps/details?id=com.viscouspot.gitsync).** The apps ask GitSync to pull when one opens, and to push about 25 seconds after the last write. Four apps make one request. It turns itself on when the vault is a git repo (Settings › Obsidian › Git).
-- **On your computer, [Obsidian Git](https://github.com/Vinzent03/obsidian-git).** Hours pushes once you are done: 20 seconds after your last timer, rating, tag or note change, and not while "How was it?" is open or you are typing in Hours. A switch, its rating and a tag make one push, not three.
+- **On your computer, [Obsidian Git](https://github.com/Vinzent03/obsidian-git).** Hours pushes once you are done: 20 seconds after your last change (a timer, a rating, a tag, a note, an edit, a rename, a colour), and not while "How was it?" is open or you are typing in Hours. A switch, its rating and a tag make one push, not three. Changes the Windows switcher writes are pushed too.
 
 How it avoids merge conflicts: [obsi-core/docs/gitsync.md](https://github.com/Virus7976/obsi-core/blob/main/docs/gitsync.md).
 <!-- obsi-ecosystem:end -->
@@ -99,18 +99,31 @@ How it avoids merge conflicts: [obsi-core/docs/gitsync.md](https://github.com/Vi
 
 | Command | What it does |
 |---|---|
-| **Switch…** | Stops what runs and starts something else. |
-| **Stop** | Stops what runs. |
-| **Add a note to the running entry** | Adds a line to what runs now. |
+| **Switch…** | Stops what runs and starts something else (or starts something when nothing runs). |
+| **Stop** | Stops what runs. Only offered while something runs. |
+| **Add note** | Adds a line to what runs now. Only offered while something runs. |
+| **Add tag** | Tags what runs now. Only offered while something runs. |
 | **Open today** | Opens Today in the right side bar. |
-| **Open review** | Opens Review in a tab. |
+| **Review** | Opens Review in a tab. |
 | **Day off today: no phone reminders** | Only with the ObsiTime phone app: it sends no reminders today. Run it again to undo. |
 | **Merge entries from conflict copies** | Brings entries back from sync conflict copies, then moves the copies to the trash. |
 | **Update today's totals** | Writes today's totals into the daily note now. |
 
 ## Today
 
-What runs now, your recent paths, and today as a bar with every entry under it. Click an entry to change it. Click a gap to fill it. Unrated entries show **Bad · OK · Good** on hover.
+What runs now, your recent paths, and today as a bar with every entry under it. Click an entry to change it. Click a gap to fill it.
+
+- **The header** always has the same five buttons in the same places: **Start…** (it turns into **Stop** while something runs), **Switch…**, **Add tag**, **Add note** and **Review**. Add tag and Add note are greyed out while nothing runs.
+- **What runs** is one row: its name and its clock. Point at it to see when it started. A tag under it shows only that tag's entries when clicked.
+- **Recent**: click a path to switch to it. A notice says "Switched to …" with **Undo**, in case it was a slip.
+- **How was it?** shows right under what runs, after a stop or a switch. A face saves it and closes it. While you type a note or a tag, it waits: press Enter or **Done**. Esc or × skips. Left alone, it closes after the time in Settings, keeping a typed note. Nothing is asked for a run under a minute.
+- **Gaps** of 15 minutes or more show in the list. The bar shows every gap.
+- To rate an entry later, right-click it, or click it to open the edit box.
+- The keyboard stays in the pane: after a start, stop or switch it is on what runs, and the arrow keys move between rows.
+
+## Windows switcher
+
+On Windows, **Settings → Hours → Windows task switcher → Save .ahk file** saves a small always-on-top window for AutoHotkey v2. Ctrl+Alt+T opens it from any app: type a path and press Enter to start, or Alt+S to stop. Opened with Ctrl+Alt+T, it hides again after a start or a stop, or when you click away. Hours keeps the saved file up to date when its version or settings change, and the window restarts into the new file by itself (your ShowHideKey and Favourites lines are kept).
 
 ## Review
 

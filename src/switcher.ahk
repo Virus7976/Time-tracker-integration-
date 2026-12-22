@@ -42,7 +42,9 @@ LocalStart := {id: "", tick: 0, date: "", start: -1}   ; an entry started here: 
 Stamps := ""            ; the watched files as last read
 RowItems := []          ; what each row button stands for
 SelRow := 1
-ShownByKey := false
+ShownByKey := false     ; shown by the hotkey: it hides again after a start or stop, or when you click away
+SelfStamp := ""         ; this file as it was when it started; a new copy from Hours restarts it
+SelfPending := ""
 TickCount := 0
 StatusIsError := false
 StatusH := 0            ; the message line's height
@@ -95,6 +97,7 @@ if !Headless {
     OnMessage(0x7E, OnDisplayChange)  ; WM_DISPLAYCHANGE: a screen was added, removed or resized
     OnMessage(0x1A, OnThemeChange)    ; WM_SETTINGCHANGE: light or dark mode
     OnMessage(0x320, OnThemeChange)   ; WM_DWMCOLORIZATIONCOLORCHANGED: accent colour
+    OnMessage(0x6, OnActivate)        ; WM_ACTIVATE: clicked away from, after the hotkey showed it
     RefreshAll()
     if ShotMode && A_Args.Length >= 2 {                 ; tests: a query typed in
         Search.Value := A_Args[2]
@@ -107,6 +110,10 @@ if !Headless {
     if KeyProblem != ""
         SetStatus(KeyProblem, true)
     SetTimer WatchHidden, 5000        ; keeps the tray tip and what runs fresh while the window is hidden
+    if !ShotMode {
+        SelfStamp := FileStamp(A_ScriptFullPath)
+        SetTimer WatchSelf, 5000      ; Hours saved a newer copy of this file: restart into it
+    }
 }
 
 ; ================================================================= time
@@ -1664,6 +1671,54 @@ HideWin() {
     SetTimer Tick, 0
 }
 
+; Shown by the hotkey, then another window took over (a click away, Alt+Tab):
+; it hides, like Windows search. Its own boxes and menus (same process) do not
+; count, and neither does a window shown from the tray icon.
+OnActivate(wParam, lParam, msg, hwnd) {
+    if !IsObject(G) || hwnd != G.Hwnd || ShotMode || !ShownByKey
+        return
+    if (wParam & 0xFFFF) = 0          ; WA_INACTIVE
+        SetTimer HideIfAway, -150     ; once the new window is the active one
+}
+
+HideIfAway() {
+    if !ShownByKey || !DllCall("IsWindowVisible", "Ptr", G.Hwnd)
+        return
+    act := WinExist("A")
+    if act = G.Hwnd
+        return
+    try {
+        if act && WinGetPID("ahk_id " act) = DllCall("GetCurrentProcessId")
+            return
+        ; The taskbar, as on the way to the tray icon: its click shows or hides it.
+        if act && RegExMatch(WinGetClass("ahk_id " act), "^(Shell_TrayWnd|Shell_SecondaryTrayWnd|NotifyIconOverflowWindow|TopLevelWindowForOverflowXamlIsland)$")
+            return
+    }
+    HideWin()
+}
+
+; Every 5 seconds: when Hours has saved a new copy of this file (a new version,
+; or new settings), restart into it. Only while the window is hidden, and only
+; once the file has stopped changing (the same new stamp twice in a row).
+WatchSelf() {
+    global SelfPending
+    if !IsObject(G) || DllCall("IsWindowVisible", "Ptr", G.Hwnd)
+        return
+    now := FileStamp(A_ScriptFullPath)
+    if now = "" || now = SelfStamp {
+        SelfPending := ""
+        return
+    }
+    if now != SelfPending {
+        SelfPending := now
+        return
+    }
+    try {
+        Run '"' A_AhkPath '" /restart "' A_ScriptFullPath '" --hidden'
+        ExitApp
+    }
+}
+
 ToggleWin() {
     global ShownByKey
     visible := DllCall("IsWindowVisible", "Ptr", G.Hwnd)
@@ -1988,7 +2043,10 @@ DoStop() {
     }
     RefreshAll()
     SetStatus(msg, isErr)
-    FocusSearch()
+    if ShownByKey && !isErr
+        HideWin()
+    else
+        FocusSearch()
 }
 
 ; What a person reads for an error: our own messages as they are; a Windows

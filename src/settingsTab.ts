@@ -155,11 +155,11 @@ export class HoursSettingTab extends PluginSettingTab {
 				items: [
 					{ name: "Device name", desc: "This device's entries are kept under this name. If you track on more than one device, give each its own name.", control: { type: "text", key: "device", placeholder: "desk" } },
 					{ name: "Timer in the status bar", desc: "Shows what runs and for how long. Click it to switch.", control: { type: "toggle", key: "statusBar" } },
-					{ name: "Sync after timer changes", desc: "Pushes your vault with Obsidian Git once you are done: 20 seconds after your last timer, rating, tag or note change. Your phone then has it when you open ObsiTime.", visible: () => this.plugin.hasGit(), control: { type: "toggle", key: "syncAfterTimer" } },
+					{ name: "Sync after changes", desc: "Pushes your vault with Obsidian Git once you are done: 20 seconds after your last change to an entry, a path or a setting, here or from the Windows switcher. Your phone then has it when you open ObsiTime.", visible: () => this.plugin.hasGit(), control: { type: "toggle", key: "syncAfterTimer" } },
 					{ name: "Weeks start on", control: { type: "dropdown", key: "weekStart", options: { "1": "Monday", "0": "Sunday" } } },
 					{
 						name: "Windows task switcher",
-						desc: "A small always-on-top window to start, switch and stop timers from any app. Needs AutoHotkey v2.",
+						desc: "A small always-on-top window to start, switch and stop timers from any app. Needs AutoHotkey v2. Hours keeps the saved file up to date.",
 						visible: () => Platform.isWin && Platform.isDesktopApp,
 						render: (setting) => {
 							setting.addButton((b) => b.setButtonText("Save .ahk file").onClick(() => void saveSwitcher(this.plugin)));
@@ -172,9 +172,9 @@ export class HoursSettingTab extends PluginSettingTab {
 				heading: "After a stop",
 				items: [
 					{ name: "Rating", desc: "How you rate what you did.", control: { type: "dropdown", key: "rating", options: { faces: "Bad · OK · Good", stars: "1 to 5 stars", off: "Off" } } },
-					{ name: "When to ask", desc: "The rating box shows in the corner and goes away by itself.", control: { type: "dropdown", key: "askMode", options: { "every-stop": "Every stop", over: "Entries over some minutes", "end-of-day": "Later, in Today", never: "Never" } } },
+					{ name: "When to ask", desc: "\"How was it?\" shows under what runs in Today, or in the corner when Today is out of sight. A face saves it, and it goes away by itself.", control: { type: "dropdown", key: "askMode", options: { "every-stop": "Every stop", over: "Entries over some minutes", "end-of-day": "Later, from a row's menu", never: "Never" } } },
 					{ name: "Minutes", desc: "Ask only for entries at least this long.", visible: () => s().ask.startsWith("over-"), control: { type: "number", key: "askMin", min: 1, max: 600, step: 1 } },
-					{ name: "Rating box stays for", control: { type: "dropdown", key: "reflectSeconds", options: { "15": "15 seconds", "30": "30 seconds", "60": "1 minute", "120": "2 minutes" } } },
+					{ name: "Rating box stays for", desc: "In Today and in the corner. It waits while you type.", control: { type: "dropdown", key: "reflectSeconds", options: { "15": "15 seconds", "30": "30 seconds", "60": "1 minute", "120": "2 minutes" } } },
 				],
 			},
 			{

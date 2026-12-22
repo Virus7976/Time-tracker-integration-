@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ahkString, switcherScript, type SwitcherSettings } from "../src/switcherScript";
+import { ahkString, checkDateOf, isOurScript, keepOwnLines, switcherScript, type SwitcherSettings } from "../src/switcherScript";
 
 const base: SwitcherSettings = {
 	vault: "C:\\Users\\me\\My Vault",
@@ -65,4 +65,25 @@ test("the body has no unescaped non-ASCII and no em dash in what it shows", () =
 	assert.ok(body.includes('EnvGet("LOCALAPPDATA")'));
 	// A note with a git conflict is never written.
 	assert.ok(/HasConflict\(n\.text\)/.test(body));
+});
+
+test("a saved script is known as ours by its mark, and its check date can be read back", () => {
+	const s = switcherScript(base);
+	assert.equal(isOurScript(s), true);
+	assert.equal(isOurScript("\uFEFF" + s), true, "a byte order mark added by an editor is fine");
+	assert.equal(isOurScript("#Requires AutoHotkey v2.0\r\nMsgBox 1\r\n"), false, "another script with the same name is never touched");
+	assert.equal(checkDateOf(s), "2026-12-20");
+	assert.equal(checkDateOf("nothing"), null);
+	// Made again with its own check date, a script for unchanged settings is the same text: no rewrite.
+	assert.equal(switcherScript({ ...base, checkDate: checkDateOf(s)! }), s);
+});
+
+test("rewriting keeps the key and favourites a person changed, and nothing else of theirs", () => {
+	const old = switcherScript(base).replace('ShowHideKey := "^!t"', 'ShowHideKey := "#h"').replace('Favourites  := ""', 'Favourites  := "Sleep, School/Math"');
+	const next = keepOwnLines(old, switcherScript({ ...base, device: "laptop" }));
+	assert.ok(/^ShowHideKey := "#h"   ;[^\r\n]*\r$/m.test(next), "the whole line, its comment too");
+	assert.ok(/^Favourites  := "Sleep, School\/Math"   ;/m.test(next));
+	assert.equal(next.match(/^ShowHideKey/gm)?.length, 1, "kept once, not added");
+	assert.ok(next.includes('Device      := "laptop"'), "settings from Hours win");
+	assert.equal(keepOwnLines(switcherScript(base), switcherScript(base)), switcherScript(base));
 });

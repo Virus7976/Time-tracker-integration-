@@ -108,3 +108,19 @@ export class SyncKicker {
 		}
 	}
 }
+
+const ENTRY_LINE = /^\s*[-*+]\s+\d{1,2}:\d{2}\s*[\u2013\u2014-]/;
+const REGION_LINE = /^\s*(%%)?\s*\/?hours\s+[\w-]+\s*(%%)?\s*$/;
+const TOTAL_LINE = /^time-[a-z]+:/;
+
+/**
+ * The lines of a note that are Hours' own (entries, region markers, the time totals), as one string. A change
+ * made outside Hours (the Windows switcher, a pull) is worth a sync only when this changes; a person typing
+ * in their daily note is not.
+ */
+export function hoursLines(text: string): string {
+	return text
+		.split(/\r?\n/)
+		.filter((l) => ENTRY_LINE.test(l) || REGION_LINE.test(l) || TOTAL_LINE.test(l))
+		.join("\n");
+}

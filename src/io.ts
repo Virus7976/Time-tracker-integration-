@@ -2,6 +2,7 @@ import { moment, normalizePath, TFile, TFolder, type App } from "obsidian";
 import type { DateFormatter } from "./core/dateFormat";
 import { dailyConfig, type DailyConfig } from "./core/daily";
 import { checkWrite } from "./core/safety";
+import { RecentWrites } from "./core/ask";
 import { SHARED_PATH } from "./core/shared";
 import type { Io } from "./core/store";
 
@@ -12,7 +13,28 @@ import type { Io } from "./core/store";
  * written (the settings file, ours alone, gets the encoding check only).
  */
 export class VaultIo implements Io {
-	constructor(private app: App) {}
+	/** Paths written here in the last few seconds, to tell our own changes from outside ones. */
+	readonly recent = new RecentWrites();
+
+	/** `onWrite` runs after each write that went through (a sync waits for it). */
+	constructor(
+		private app: App,
+		private onWrite?: (path: string) => void,
+	) {}
+
+	/** True when Hours itself wrote this path a moment ago. */
+	wroteLately(path: string): boolean {
+		return this.recent.ours(normalizePath(path), Date.now());
+	}
+
+	private wrote(path: string): void {
+		this.recent.mark(path, Date.now());
+		try {
+			this.onWrite?.(path);
+		} catch {
+			// A sync that could not be asked for never breaks a write.
+		}
+	}
 
 	private file(path: string): TFile | null {
 		return this.app.vault.getFileByPath(normalizePath(path));
@@ -27,11 +49,16 @@ export class VaultIo implements Io {
 		const f = this.file(path);
 		if (!f) throw new Error(`Missing ${path}`);
 		const p = f.path;
+		let changed = false;
+		// Marked before the write lands, so the change event it fires is known as ours.
+		this.recent.mark(p, Date.now());
 		await this.app.vault.process(f, (t) => {
 			const next = fn(t);
 			checkWrite(p, t, next, p === SHARED_PATH ? null : undefined);
+			changed = next !== t;
 			return next;
 		});
+		if (changed) this.wrote(p);
 	}
 
 	async create(path: string, text: string): Promise<void> {
@@ -43,7 +70,9 @@ export class VaultIo implements Io {
 			if (!at) await this.app.vault.createFolder(dir);
 			else if (!(at instanceof TFolder)) throw new Error(`${dir} is a file`);
 		}
+		this.recent.mark(p, Date.now());
 		await this.app.vault.create(p, text);
+		this.wrote(p);
 	}
 
 	list(folder: string): string[] {
@@ -64,7 +93,11 @@ export class VaultIo implements Io {
 
 	async delete(path: string): Promise<boolean> {
 		const f = this.file(path);
-		if (f) await this.app.fileManager.trashFile(f);
+		if (f) {
+			this.recent.mark(f.path, Date.now());
+			await this.app.fileManager.trashFile(f);
+			this.wrote(f.path);
+		}
 		return true;
 	}
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GIT_SYNC_COMMAND, shouldSync, SyncKicker, type GitHost } from "../src/core/sync";
+import { GIT_SYNC_COMMAND, hoursLines, shouldSync, SyncKicker, type GitHost } from "../src/core/sync";
 
 /** A fake clock: timers run only when advanced. */
 class FakeTimers {
@@ -149,4 +149,12 @@ test("a busy check that throws does not stop the sync", () => {
 	k.kick();
 	timers.advance(5000);
 	assert.deepEqual(ran, [GIT_SYNC_COMMAND]);
+});
+
+test("hoursLines: only entries, region markers and totals count as Hours' own lines", () => {
+	const note = "---\ntags: [daily]\ntime-total: 60\n---\n# Monday\nDear diary\n%% hours desk %%\n- 09:00 – 10:00 **Read** ^t1\n%% /hours desk %%\n- buy milk\n";
+	assert.equal(hoursLines(note), "time-total: 60\n%% hours desk %%\n- 09:00 – 10:00 **Read** ^t1\n%% /hours desk %%");
+	assert.equal(hoursLines(note.replace("Dear diary", "Dear diary, more words")), hoursLines(note), "typing in the note is not a change to sync");
+	assert.notEqual(hoursLines(note.replace("- 09:00 – 10:00 **Read** ^t1", "- 09:00 – 10:00 **Read** ^t1\n- 10:00 – **Walk** ^t2")), hoursLines(note), "a new entry from the switcher is");
+	assert.equal(hoursLines("a\r\n- 9:05 - **X**\r\n"), "- 9:05 - **X**", "Windows line endings and a plain hyphen");
 });

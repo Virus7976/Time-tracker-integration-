@@ -10,6 +10,10 @@ import body from "./switcher.ahk";
 
 export const SWITCHER_FILE = "Hours switcher.ahk";
 export const SWITCHER_KEY = "^!t";
+/** A line only a script made by Hours has: Hours rewrites a saved copy only when it still carries it. */
+export const SWITCHER_MARK = "; Made by the Hours plugin for one vault.";
+/** Settings at the top that a person may change by hand: kept when Hours writes the file again. */
+const OWN_LINES = ["ShowHideKey", "Favourites"];
 
 export interface SwitcherSettings {
 	/** The vault's folder on disk. */
@@ -58,8 +62,9 @@ export function switcherScript(o: SwitcherSettings): string {
 		"#SingleInstance Force",
 		"",
 		"; Hours switcher: a small window to start, switch and stop Hours timers from any app.",
-		"; Made by the Hours plugin for one vault. Double-click this file to run it (needs AutoHotkey v2).",
-		"; If you change where Hours keeps entries, save this file again from Settings > Hours.",
+		`${SWITCHER_MARK} Double-click this file to run it (needs AutoHotkey v2).`,
+		"; Hours keeps this file up to date when its settings or version change, and the window restarts by itself.",
+		"; Your ShowHideKey and Favourites lines are kept when it does.",
 		"",
 		`VaultPath   := ${ahkString(o.vault)}`,
 		`Device      := ${ahkString(o.device)}   ; entries go under this device name, as in Hours settings`,
@@ -80,4 +85,26 @@ export function switcherScript(o: SwitcherSettings): string {
 		"",
 	];
 	return (head.join("\n") + "\n" + body).replace(/\r?\n/g, "\r\n");
+}
+
+/** The script was made by Hours (and not replaced by something else with the same name). */
+export function isOurScript(text: string): boolean {
+	return text.replace(/^\uFEFF/, "").startsWith("#Requires AutoHotkey v2.0") && text.includes(SWITCHER_MARK);
+}
+
+/** The check date written in a saved script, or null. */
+export function checkDateOf(text: string): string | null {
+	const m = /^CheckDate\s*:=\s*"(\d{4}-\d{2}-\d{2})"/m.exec(text);
+	return m ? m[1] : null;
+}
+
+/** `next` with the lines a person may have changed in `old` (ShowHideKey, Favourites) kept as they were. */
+export function keepOwnLines(old: string, next: string): string {
+	let out = next;
+	for (const key of OWN_LINES) {
+		const re = new RegExp(`^${key}\\s+:=[^\\r\\n]*`, "m");
+		const was = re.exec(old);
+		if (was) out = out.replace(re, () => was[0]);
+	}
+	return out;
 }

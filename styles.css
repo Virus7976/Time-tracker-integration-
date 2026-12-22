@@ -183,34 +183,6 @@
 .hours-entry-note p { margin: 0; }
 .hours-entry-note a.tag { white-space: nowrap; }
 .hours-entry-inner { display: flex; flex-direction: column; justify-content: center; min-height: calc(var(--hours-tap) - 2 * var(--size-4-1)); }
-/* One-tap rating for unrated entries: over the minutes, on hover (always on phones). */
-.hours-entry-rate {
-	position: absolute;
-	inset-inline-end: var(--size-4-1);
-	top: 50%;
-	transform: translateY(-50%);
-	display: flex;
-	gap: 0;
-	border-radius: var(--radius-s);
-	background: var(--background-secondary);
-	opacity: 0;
-	pointer-events: none;
-	transition: opacity 0.12s ease;
-}
-.hours-entry-self:hover .hours-entry-rate,
-.hours-entry-self:focus-within .hours-entry-rate {
-	opacity: 1;
-	pointer-events: auto;
-}
-.is-mobile .hours-entry-rate {
-	position: static;
-	transform: none;
-	opacity: 1;
-	pointer-events: auto;
-	background: none;
-}
-.hours-entry-rate .clickable-icon { padding: var(--size-2-1) var(--size-2-2); gap: 2px; font-size: var(--font-ui-smaller); }
-.hours-entry-rate .svg-icon { width: 14px; height: 14px; }
 
 .hours-face {
 	display: inline-flex;
@@ -218,7 +190,7 @@
 	margin-inline-start: var(--size-4-2);
 	color: var(--text-muted);
 }
-.hours-face .svg-icon { width: 14px; height: 14px; }
+.hours-face .svg-icon { width: var(--icon-xs); height: var(--icon-xs); }
 .hours-face.is-good { color: var(--text-muted); }
 .hours-face.is-bad { color: var(--text-faint); }
 .hours-stars {
@@ -353,7 +325,7 @@
 	font-variant-numeric: tabular-nums;
 }
 .hours-now .hours-tags { margin-top: var(--size-2-3); }
-.hours-now:not(.hours-ask) .hours-tags.is-empty { display: none; }
+.hours-now .hours-tags.is-empty { display: none; }
 .hours-now-words {
 	display: block;
 	min-height: 0;
@@ -368,9 +340,10 @@
 /* The note box sits in a tree row only so the keyboard stops on it; the row itself draws nothing. */
 .hours-now .hours-now-note-row { padding: 0; margin-top: var(--size-2-3); min-height: 0; background: none; }
 .hours-now .hours-now-note-row:hover { background: none; }
-.hours-ask-face { gap: var(--size-2-2); }
-.hours-ask-icon { display: inline-flex; }
-.hours-ask-icon .svg-icon { width: 15px; height: 15px; }
+/* Header buttons in fixed places; Add tag and Add note are greyed out while nothing runs, as Obsidian
+   greys out a button that cannot be used now. */
+.hours-today .nav-action-button.is-disabled { color: var(--text-faint); opacity: 0.5; cursor: default; }
+.hours-today .nav-action-button.is-disabled:hover { background: none; color: var(--text-faint); }
 /* A keyboard ring on rows, in the theme's focus colour. */
 .hours-today .tree-item-self:focus-visible,
 .hours-review .tree-item-self:focus-visible,
@@ -418,7 +391,7 @@
 	color: var(--text-muted);
 	padding: var(--size-2-1) var(--size-2-3);
 }
-.hours-tag-add .svg-icon { width: 12px; height: 12px; }
+.hours-tag-add .svg-icon { width: var(--icon-xs); height: var(--icon-xs); }
 .hours-tags > .hours-tag-add:first-child { margin-inline-start: calc(-1 * var(--size-2-3)); }
 .hours-edit-tags .hours-tags { justify-content: flex-end; }
 
@@ -452,9 +425,6 @@
 	background: var(--background-primary);
 	border: var(--border-width) solid var(--background-modifier-border);
 	box-shadow: var(--shadow-s);
-	display: flex;
-	flex-direction: column;
-	gap: var(--size-4-2);
 	font-size: var(--font-ui-small);
 }
 .hours-reflect.is-mobile {
@@ -463,40 +433,6 @@
 	width: auto;
 	bottom: calc(var(--size-4-8) * 2 + env(safe-area-inset-bottom, 0px));
 }
-.hours-reflect-head {
-	display: flex;
-	align-items: center;
-	min-width: 0;
-}
-.hours-reflect-path {
-	font-weight: var(--font-semibold);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	min-width: 0;
-}
-.hours-reflect-head .hours-muted { margin-inline-start: 0.35em; white-space: nowrap; }
-.hours-reflect-close { margin-inline-start: auto; }
-.hours-reflect-q { color: var(--text-muted); margin-bottom: var(--size-4-1); }
-.hours-reflect-faces {
-	display: flex;
-	gap: var(--size-4-1);
-}
-.hours-reflect-face {
-	flex: 1;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: var(--size-2-2);
-	min-height: var(--hours-tap);
-	padding: 0 var(--size-4-1);
-}
-.hours-reflect-face .svg-icon { width: 15px; height: 15px; }
-.hours-reflect-face.is-active {
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
-}
-.hours-reflect-note { width: 100%; }
 
 /* ---------------------------------------------------------------- Review */
 
@@ -755,7 +691,7 @@ body:not(.is-grabbing) .hours-review .bases-tbody .bases-tr.is-clickable:hover {
 }
 .hours-filter-row .tree-item-inner { display: flex; align-items: center; gap: var(--size-2-1); }
 .hours-filter-icon { display: inline-flex; color: var(--hours-tag); }
-.hours-filter-icon .svg-icon { width: 14px; height: 14px; }
+.hours-filter-icon .svg-icon { width: var(--icon-xs); height: var(--icon-xs); }
 .hours-filter-tag { color: var(--hours-tag); font-weight: var(--font-medium); }
 .hours-tag-row .tree-item-inner { display: flex; align-items: center; min-width: 0; }
 .hours-tag-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -800,36 +736,49 @@ body:not(.is-grabbing) .hours-review .bases-tbody .bases-tr.is-clickable:hover {
 a.tag.hours-tag-coloured,
 .hours-tag-coloured { color: color-mix(in srgb, var(--hours-tag) 80%, var(--text-muted)); }
 
-/* "How was it?" in Today, after Stop: the same row as what runs, then quiet choices. */
-.hours-ask { padding-bottom: var(--size-4-3); }
-.hours-ask-top {
+/* "How was it?": one box, in Today (under what runs) and in the corner. Quiet choices; the chosen one
+   has the pressed look of a native toggle, not the accent fill. */
+.hours-ask {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-2);
+	font-size: var(--font-ui-small);
+}
+.hours-ask-inline {
+	padding: var(--size-4-2) var(--size-4-2) var(--size-4-3);
+	margin-bottom: var(--size-4-1);
+	border-bottom: var(--border-width) solid var(--background-modifier-border);
+}
+.hours-ask-head {
 	display: flex;
 	align-items: center;
-	min-height: var(--hours-tap);
-	padding-inline-start: var(--size-4-2);
+	min-width: 0;
+	gap: 0;
+}
+.hours-ask-path {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	font-weight: var(--font-medium);
 }
-.hours-ask-top .hours-now-path { flex: 1; }
-.hours-ask-top .hours-now-time {
+.hours-ask-meta {
 	flex: none;
 	margin-inline-start: var(--size-4-2);
-	padding-inline-end: var(--size-4-2);
 	color: var(--text-muted);
-	font-weight: var(--font-normal);
 	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
 }
-.hours-ask > .hours-now-actions,
-.hours-ask > .hours-tags,
-.hours-ask > .hours-now-note-row {
-	margin-inline-start: calc(var(--size-4-2) + 8px + var(--size-4-2));
-	margin-top: var(--size-2-3);
-}
-.hours-now-actions { display: flex; gap: var(--size-2-2); }
-.hours-ask-faces button {
+.hours-ask-skip { flex: none; margin-inline-start: auto; }
+.hours-ask-faces { display: flex; gap: var(--size-2-2); }
+.hours-ask-face {
+	flex: 1;
 	display: inline-flex;
 	align-items: center;
+	justify-content: center;
 	gap: var(--size-2-2);
 	height: auto;
+	min-height: var(--hours-tap);
 	padding: var(--size-2-1) var(--size-2-3);
 	background: none;
 	box-shadow: none;
@@ -837,10 +786,35 @@ a.tag.hours-tag-coloured,
 	color: var(--text-muted);
 	font-size: var(--font-ui-small);
 }
-.hours-ask-faces button:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
-.hours-ask-faces button.mod-cta {
+.hours-ask-face:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.hours-ask-face.is-active {
 	background: var(--background-modifier-active-hover);
 	color: var(--text-normal);
 }
-.hours-ask > .hours-now-actions:last-child { justify-content: flex-end; }
-.hours-ask > .hours-now-actions:last-child button { font-size: var(--font-ui-small); }
+.hours-ask-icon { display: inline-flex; }
+.hours-ask-icon .svg-icon { width: var(--icon-s); height: var(--icon-s); }
+.hours-ask-note-row { display: flex; align-items: center; gap: var(--size-2-3); }
+.hours-ask-note { flex: 1; min-width: 0; font-size: var(--font-ui-small); }
+.hours-ask-done { flex: none; font-size: var(--font-ui-small); }
+
+/* Its place in Today: it unfolds under what runs and folds shut when done, so the list below slides
+   instead of jumping. The fold only animates; the box is added and removed on its own clock. */
+.hours-ask-wrap {
+	display: grid;
+	grid-template-rows: 1fr;
+	transition: grid-template-rows 160ms ease-out, opacity 160ms ease-out;
+}
+.hours-ask-fold { min-height: 0; overflow: hidden; }
+.hours-ask-wrap.is-entering { animation: hours-ask-in 160ms ease-out; }
+.hours-ask-wrap.is-leaving { grid-template-rows: 0fr; opacity: 0; }
+@keyframes hours-ask-in {
+	from { grid-template-rows: 0fr; opacity: 0; }
+	to { grid-template-rows: 1fr; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.hours-ask-wrap { transition: none; }
+	.hours-ask-wrap.is-entering { animation: none; }
+}
+
+/* "Switched to School/Math. Undo" */
+.hours-notice-undo { margin-inline-start: var(--size-4-2); }

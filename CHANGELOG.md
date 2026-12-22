@@ -1,5 +1,32 @@
 # What's new
 
+## 0.3.0
+
+**Today, refined for many times a day.**
+
+- The header buttons never move: Start or Stop (one place), Switch, Add tag, Add note, Review. Add tag and Add note are greyed out while nothing runs, not hidden. Switch works when nothing runs.
+- "How was it?" sits under what runs, in its own place, and folds away when done. The list no longer jumps.
+- "How was it?" works the same in Today and in the corner: a face saves it and closes it. While you type a note or a tag, Enter or Done closes it. Esc or × skips. In Today it now goes away by itself too, after the same time as the corner box, and it never comes back hours later.
+- No question for a run under a minute.
+- Switching from Recent shows "Switched to …" with Undo.
+- After a start, stop or switch, the keyboard is on what runs (or on Start), so the arrow keys work at once.
+- Clicking a tag under what runs shows only that tag's entries in Today, instead of opening search.
+- Less text: the "Since 14:05" line is gone (point at the row to see it). "On phone" shows only for another device's timer.
+- Gaps under 15 minutes no longer fill the list. The bar still shows them.
+- The faces that showed on hover on each entry are gone. Rate an entry from its right-click menu or its edit box.
+- Today no longer redraws itself every minute: only the total and the bar move.
+- Stop, Add note and Add tag are only in the command palette while something runs. Commands, menus and tooltips use the same short words: Start…, Switch…, Stop, Add tag, Add note, Review.
+- Rows work with Sidebar Jump: entries and gaps have names, and "How was it?" is one stop.
+
+**Sync**
+
+- Every change goes to your phone: edits, deletes, renames, colours and merges, not just timers. Changes the Windows switcher makes are pushed too.
+
+**Windows switcher**
+
+- Opened with Ctrl+Alt+T, it hides when you click away, and after Stop as well as after a start.
+- Hours keeps the saved switcher up to date when its version or your settings change, and the switcher restarts into the new copy by itself. Your own key and favourites are kept. Save it once more from Settings so Hours knows where it is.
+
 ## 0.2.3
 
 - "How was it?" shows **Tag** again, so you can tag what you just did. 0.2.1 hid it by mistake.

@@ -745,6 +745,17 @@ export class TimeStore {
 		});
 	}
 
+	/**
+	 * Takes back a start: the new entry goes, and the entry it ended runs again (its end is cleared).
+	 * For "Undo" right after a one-click switch.
+	 */
+	async undoStart(started: Started): Promise<void> {
+		const e = started.entry;
+		await this.remove(e.date, e.id);
+		const ended = started.ended;
+		if (ended) await this.edit(ended.date, ended.id, { end: null });
+	}
+
 	/** Changes an entry (any device's: an edit the person asked for). */
 	edit(date: string, id: string, change: Edit): Promise<void> {
 		return this.serial(async () => {

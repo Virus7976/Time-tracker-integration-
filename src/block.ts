@@ -198,7 +198,7 @@ export class HoursBlock extends MarkdownRenderChild {
 				if (!single) list.createDiv({ cls: "hours-day-title", text: `${longDate(d.date)} · ${duration(d.total)}` });
 				const items = [...d.entries.map((e) => ({ at: e.start, e })), ...(this.o.path ? [] : d.gaps.filter((g) => g.end - g.start >= 5).map((g) => ({ at: g.start, g })))].sort((a, b) => a.at - b.at);
 				for (const it of items) {
-					if ("e" in it) entryRow(list, it.e, this.plugin, { rate: true, markdown: md });
+					if ("e" in it) entryRow(list, it.e, this.plugin, { markdown: md });
 					else gapRow(list, d.date, it.g, this.plugin);
 				}
 			}

@@ -1,0 +1,167 @@
+/**
+ * "How was it?": one box, the same in Today and in the floating corner box. The entry's name and time, Bad ·
+ * OK · Good, its tags and a note line.
+ *
+ * - A face saves and ends it, unless a note or a tag is being typed; then Enter (or Done) ends it.
+ * - Esc or × skips: what was saved stays (a face, a tag), a typed note is dropped.
+ * - Left alone, it ends by itself after the "Rating box stays for" setting, keeping a typed note. It waits
+ *   while the pointer is on it, the tag box is open, or a note is being typed.
+ */
+import { setIcon } from "obsidian";
+import { askWaits, faceFinishes } from "./core/ask";
+import type { DayEntry } from "./core/day";
+import { joinNote, tagsOf, withoutTags } from "./core/tags";
+import { duration } from "./core/time";
+import { choiceFor, dot, pathText, ratingChoices } from "./render";
+import { tagChips } from "./tags";
+import type HoursPlugin from "./main";
+
+export type AskEnd = "done" | "skip" | "timeout";
+
+export interface AskOptions {
+	/** Called once, when it ends. */
+	onEnd: (how: AskEnd) => void;
+	/** Extra class on the box. */
+	cls?: string;
+}
+
+export class Ask {
+	readonly el: HTMLElement;
+	private timer = 0;
+	private hovered = false;
+	private picking = false;
+	private ended = false;
+	/** The note as saved (tags added here go in at once). */
+	private note: string;
+	private input!: HTMLInputElement;
+	private faces: HTMLButtonElement[] = [];
+
+	constructor(
+		parent: HTMLElement,
+		private plugin: HoursPlugin,
+		readonly entry: DayEntry,
+		private o: AskOptions,
+	) {
+		this.note = entry.note;
+		const e = entry;
+		const scale = plugin.store.shared.rating;
+		const box = parent.createDiv({ cls: "hours-ask" + (o.cls ? " " + o.cls : ""), attr: { role: "group", "aria-label": `How was ${e.shown}?` } });
+		this.el = box;
+		box.addEventListener("mouseenter", () => (this.hovered = true));
+		box.addEventListener("mouseleave", () => (this.hovered = false));
+		box.addEventListener("keydown", (ev) => {
+			if (ev.key === "Escape" && !ev.isComposing) {
+				ev.preventDefault();
+				ev.stopPropagation();
+				this.finish("skip");
+			}
+		});
+
+		const head = box.createDiv({ cls: "hours-ask-head" });
+		dot(head, e.shown, plugin.store.rowMap());
+		pathText(head, e.shown, "hours-ask-path");
+		head.createSpan({ cls: "hours-ask-meta", text: scale === "off" ? duration(e.min) : `${duration(e.min)} · How was it?` });
+		const x = head.createDiv({ cls: "clickable-icon hours-ask-skip", attr: { role: "button", tabindex: "0", "aria-label": "Skip", "data-hours-focus": "ask-skip" } });
+		setIcon(x, "x");
+		x.addEventListener("click", () => this.finish("skip"));
+		x.addEventListener("keydown", (ev) => {
+			if (ev.key === "Enter" || ev.key === " ") {
+				ev.preventDefault();
+				this.finish("skip");
+			}
+		});
+
+		if (scale !== "off") {
+			// One row of equal choices: Sidebar Jump stops on it once, then moves along it.
+			const row = box.createDiv({ cls: "hours-ask-faces", attr: { role: "radiogroup", "aria-label": "How was it?", "data-sidebar-jump-step": "", "data-sidebar-jump-row": "" } });
+			const now = choiceFor(e.rating, scale);
+			for (const [value, label, ic] of ratingChoices(scale)) {
+				const b = row.createEl("button", { cls: "hours-ask-face" + (now === value ? " is-active" : ""), attr: { role: "radio", "aria-label": label, "aria-checked": String(now === value), "data-hours-focus": `ask-${value}` } });
+				setIcon(b.createSpan({ cls: "hours-ask-icon" }), ic);
+				b.createSpan({ text: label });
+				b.addEventListener("click", () => this.pick(value, b));
+				this.faces.push(b);
+			}
+			// Left and right move along the faces; up and down leave them, as from any row.
+			row.addEventListener("keydown", (ev) => {
+				const i = this.faces.indexOf(ev.target as HTMLButtonElement);
+				if (i < 0) return;
+				const step = ev.key === "ArrowRight" ? 1 : ev.key === "ArrowLeft" ? -1 : 0;
+				if (!step) return;
+				ev.preventDefault();
+				ev.stopPropagation();
+				this.faces[(i + step + this.faces.length) % this.faces.length].focus();
+			});
+		}
+
+		tagChips(box, plugin, {
+			note: () => this.note,
+			save: async (note) => {
+				this.note = note;
+				await plugin.setNote({ ...e, note }, note);
+				this.arm();
+			},
+			picking: (open) => {
+				this.picking = open;
+				this.arm();
+			},
+		});
+
+		const line = box.createDiv({ cls: "hours-ask-note-row" });
+		this.input = line.createEl("input", { cls: "hours-ask-note", attr: { type: "text", placeholder: "What did you do? (optional)", "aria-label": "Note", "data-hours-focus": "ask-note", enterkeyhint: "done" } });
+		this.input.value = withoutTags(e.note);
+		this.input.addEventListener("input", () => this.arm());
+		this.input.addEventListener("keydown", (ev) => {
+			if (ev.key === "Enter" && !ev.isComposing) {
+				ev.preventDefault();
+				this.finish("done");
+			}
+		});
+		const done = line.createEl("button", { cls: "hours-ask-done", text: "Done", attr: { "data-hours-focus": "ask-done" } });
+		done.addEventListener("click", () => this.finish("done"));
+		this.arm();
+	}
+
+	/** Still asking (not ended). */
+	get live(): boolean {
+		return !this.ended;
+	}
+
+	private pick(value: number, b: HTMLButtonElement): void {
+		if (this.ended) return;
+		for (const f of this.faces) {
+			const on = f === b;
+			f.toggleClass("is-active", on);
+			f.setAttr("aria-checked", String(on));
+		}
+		void this.plugin.rate(this.entry, value);
+		if (faceFinishes(this.input.value, this.picking)) this.finish("done", false);
+		else this.arm();
+	}
+
+	/** Starts the time-out again (each touch of the box gives it the full time). */
+	private arm(): void {
+		if (this.ended) return;
+		window.clearTimeout(this.timer);
+		this.timer = window.setTimeout(() => {
+			const typing = this.el.contains(this.el.doc.activeElement) && this.input.value.trim() !== "";
+			if (this.el.isConnected && askWaits({ hovered: this.hovered, picking: this.picking, typing })) this.arm();
+			else this.finish("timeout");
+		}, this.plugin.prefs.reflectSeconds * 1000);
+	}
+
+	/** Ends it once. Done and time-out keep a typed note; Skip drops it. */
+	finish(how: AskEnd, saveNote = how !== "skip"): void {
+		if (this.ended) return;
+		this.ended = true;
+		window.clearTimeout(this.timer);
+		if (saveNote) {
+			const note = joinNote(this.input.value, tagsOf(this.note));
+			if (note !== this.note) {
+				this.note = note;
+				void this.plugin.setNote({ ...this.entry, note }, note);
+			}
+		}
+		this.o.onEnd(how);
+	}
+}

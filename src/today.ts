@@ -1,16 +1,20 @@
 /**
- * The Today side panel, built from Obsidian's own parts: a nav-header button like the File explorer's (a
+ * The Today side panel, built from Obsidian's own parts: a nav-header button row like the File explorer's (a
  * side panel hides the view header, so its actions live here, as in every core side pane), tree-item rows
- * and folding sections like Backlinks, the tag pills of Properties. What runs, its tags and note, Stop and
- * Switch; recents (one tap = switch); today's bar and entries, with a menu on each row.
+ * and folding sections like Backlinks, the tag pills of Properties.
+ *
+ * The panel is three slots that never trade places: what runs (or "Nothing running · Start…"), then "How was
+ * it?" for what just ended, then the rest (recents, today's bar and entries, tags). A redraw rebuilds the
+ * first and last; the question keeps its own box, so what is typed there and its time-out live through it.
  */
 import { Component, ItemView, setIcon, type WorkspaceLeaf } from "obsidian";
+import { Ask, type AskEnd } from "./ask";
 import { newestFirst, type Day, type DayEntry } from "./core/day";
 import { keyOf } from "./core/paths";
 import { hasTag, joinNote, tagsOf, withoutTags } from "./core/tags";
 import { clock, duration, hhmm } from "./core/time";
 import type { PathRow } from "./core/paths";
-import { choiceFor, dayBar, dot, icon, moodBar, pathText, rangeText, ratingChoices } from "./render";
+import { dayBar, dot, icon, moodBar, pathText } from "./render";
 import { colourDot, paintTags, tagColour } from "./colours";
 import { badLinesRow, editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, pathMenu, rowKeys, section } from "./rows";
 import { tagChips, tagMenu } from "./tags";
@@ -18,20 +22,29 @@ import type HoursPlugin from "./main";
 
 export const TODAY_VIEW = "hours-today";
 
+/** Gaps shorter than this stay out of the list (the bar still shows them). */
+const LIST_GAP_MIN = 15;
+/** How long "How was it?" takes to fold away; it is removed after this whatever the animation does. */
+const ASK_LEAVE_MS = 180;
+
 export class TodayView extends ItemView {
 	private body!: HTMLElement;
+	/** Slot 1: what runs, or "Nothing running". */
+	private nowEl!: HTMLElement;
+	/** Slot 2: "How was it?" for what just ended. */
+	private askSlot!: HTMLElement;
+	/** Slot 3: recents, today, tags. */
+	private restEl!: HTMLElement;
 	private timeEl: HTMLElement | null = null;
 	private drawing = false;
 	private again = false;
 	private part = new Component();
-	/** Put the keyboard on "How was it?" when it next draws (Stop was pressed in this panel). */
-	focusAsk = false;
 	/** Sections folded shut in this panel. */
 	private collapsed = new Set<string>(["tags"]);
 	/** "Show only this tag": today's bar and list show only entries with it. */
 	private filter: string | null = null;
-	/** Header buttons, shown or hidden for what runs. */
-	private head: Record<"start" | "stop" | "switch" | "tag" | "note", HTMLElement> | null = null;
+	/** Header buttons in fixed places: Start or Stop (one place), Switch, Tag, Note, Review. */
+	private head: Record<"run" | "switch" | "tag" | "note", HTMLElement> | null = null;
 	/** Opens the tag box of what runs (set each draw). */
 	private openTag: (() => void) | null = null;
 	/** The tag box of what runs is open (it stays open through a redraw). */
@@ -40,6 +53,14 @@ export class TodayView extends ItemView {
 	private noteOpen = false;
 	/** Put the keyboard on this row after the next draw. */
 	private focusNext: string | null = null;
+	/** An action from this panel (start, stop, switch): the keyboard goes to what runs after the next draw. */
+	private homeNext = false;
+	/** "How was it?" shown here now. */
+	private ask: Ask | null = null;
+	/** What the minute tick updates without a full draw. */
+	private shownDate = "";
+	private totalEl: HTMLElement | null = null;
+	private barEl: HTMLElement | null = null;
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -58,31 +79,48 @@ export class TodayView extends ItemView {
 		return "timer";
 	}
 
+	/** "How was it?" is showing in this panel. */
+	get asking(): boolean {
+		return !!this.ask?.live;
+	}
+
 	async onOpen() {
 		this.contentEl.empty();
 		this.contentEl.addClass("hours-today");
 		const head = this.contentEl.createDiv({ cls: "nav-header" });
 		const buttons = head.createDiv({ cls: "nav-buttons-container" });
 		// The pane's actions as icons in its header, the way the File explorer has New note and New folder.
-		// They show for what runs (Stop, Switch, Tag, Note) or for nothing running (Start).
+		// Each keeps its place: Start and Stop share one, Tag and Note are greyed out while nothing runs.
 		const nav = (name: string, label: string, go: () => void) => icon(buttons, name, label, go, "clickable-icon nav-action-button");
 		this.head = {
-			start: nav("play", "Start a timer", () => this.plugin.pick()),
-			stop: nav("square", "Stop", () => void this.plugin.stopNow()),
-			switch: nav("arrow-left-right", "Switch to another timer", () => this.plugin.pick()),
-			tag: nav("tag", "Add a tag", () => this.openTag?.()),
-			note: nav("pencil", "Add a note", () => this.openNote()),
+			run: nav("play", "Start…", () => this.startOrStop()),
+			switch: nav("arrow-left-right", "Switch…", () => this.plugin.pick(() => (this.homeNext = true))),
+			tag: nav("tag", "Add tag", () => this.plugin.running && this.openTag?.()),
+			note: nav("pencil", "Add note", () => this.openNote()),
 		};
-		nav("calendar-range", "Open review", () => void this.plugin.openReview());
+		nav("calendar-range", "Review", () => void this.plugin.openReview());
 		this.body = this.contentEl.createDiv({ cls: "hours-today-body" });
+		this.nowEl = this.body.createDiv({ cls: "hours-now-slot" });
+		this.askSlot = this.body.createDiv({ cls: "hours-ask-slot" });
+		this.restEl = this.body.createDiv({ cls: "hours-today-rest" });
 		this.body.addEventListener("keydown", (ev) => rowKeys(this.body, ev));
 		this.registerEvent(this.plugin.events.on("change", () => void this.draw()));
 		this.registerEvent(this.plugin.events.on("tick", () => this.tick()));
-		this.registerEvent(this.plugin.events.on("minute", () => void this.draw()));
-		this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => leaf === this.leaf && this.showTab()));
-		this.registerEvent(this.app.workspace.on("resize", () => this.showTab()));
+		this.registerEvent(this.plugin.events.on("minute", () => void this.minute()));
+		this.registerEvent(
+			this.app.workspace.on("active-leaf-change", (leaf) => {
+				if (leaf === this.leaf) this.showTab();
+				this.checkShown();
+			}),
+		);
+		// The side bar folded or another tab chosen: a question nobody can see is over.
+		this.registerEvent(this.app.workspace.on("layout-change", () => this.checkShown()));
 		await this.draw();
 		this.showTab();
+	}
+
+	async onClose() {
+		this.endAsk();
 	}
 
 	/**
@@ -100,8 +138,34 @@ export class TodayView extends ItemView {
 		else if (t.left < s.left) strip.scrollLeft -= Math.ceil(s.left - t.left);
 	}
 
+	private startOrStop() {
+		if (this.plugin.running) {
+			this.homeNext = true;
+			void this.plugin.stopNow();
+		} else this.plugin.pick(() => (this.homeNext = true));
+	}
+
 	private tick() {
 		if (this.timeEl) this.timeEl.setText(clock(this.plugin.elapsed()));
+	}
+
+	/**
+	 * Each minute while something runs: only what the minute changes (the Today total and the day bar; the
+	 * clock ticks by itself). The list and the rest stay as they are.
+	 */
+	private async minute() {
+		const store = this.plugin.store;
+		const today = store.nowPoint().date;
+		if (this.drawing || today !== this.shownDate || !this.totalEl?.isConnected || !this.barEl?.isConnected) {
+			await this.draw();
+			return;
+		}
+		const [day] = await store.days(today, today);
+		if (!this.barEl?.isConnected || !this.totalEl?.isConnected) return;
+		const bar = this.makeBar(createDiv(), day, store.rowMap());
+		this.barEl.replaceWith(bar);
+		this.barEl = bar;
+		this.totalEl.setText(day.total ? duration(day.total) : "");
 	}
 
 	async draw() {
@@ -130,77 +194,60 @@ export class TodayView extends ItemView {
 		return section(parent, key, title, this.collapsed, { flair });
 	}
 
-	/**
-	 * "How was it?" in the panel: Bad · OK · Good (arrow keys move between them), tags, a note line, Done
-	 * and Skip. Enter in the note saves and closes; Esc skips.
-	 */
-	private renderAsk(parent: HTMLElement, e: DayEntry, rows: Map<string, PathRow>) {
-		const plugin = this.plugin;
-		const scale = plugin.store.shared.rating;
-		const box = parent.createDiv({ cls: "tree-item hours-now hours-ask", attr: { role: "group", "aria-label": `How was ${e.shown}?` } });
-		box.addEventListener("keydown", (ev) => {
-			if (ev.key === "Escape") {
-				ev.preventDefault();
-				ev.stopPropagation();
-				plugin.endReflect();
-			}
-		});
-		const top = box.createDiv({ cls: "hours-now-top hours-ask-top" });
-		dot(top, e.shown, rows);
-		pathText(top, e.shown, "hours-now-path");
-		top.createDiv({ cls: "hours-now-time", text: duration(e.min) });
-		box.createDiv({ cls: "hours-now-meta", text: `${rangeText(e)} · How was it?` });
-		if (scale !== "off") {
-			const faces = box.createDiv({ cls: "hours-now-actions hours-ask-faces" });
-			const now = choiceFor(e.rating, scale);
-			const buttons: HTMLButtonElement[] = [];
-			for (const [value, label, ic] of ratingChoices(scale)) {
-				const btn = faces.createEl("button", { cls: "hours-ask-face" + (now === value ? " mod-cta" : ""), attr: { "aria-label": label, "aria-pressed": String(now === value), "data-hours-focus": `ask-${value}` } });
-				setIcon(btn.createSpan({ cls: "hours-ask-icon" }), ic);
-				btn.createSpan({ text: label });
-				btn.addEventListener("click", () => {
-					const r = choiceFor(e.rating, scale) === value ? null : value;
-					e.rating = r;
-					void plugin.rate(e, r);
-				});
-				buttons.push(btn);
-			}
-			faces.addEventListener("keydown", (ev) => {
-				const i = buttons.indexOf(ev.target as HTMLButtonElement);
-				if (i < 0) return;
-				const step = ev.key === "ArrowRight" || ev.key === "ArrowDown" ? 1 : ev.key === "ArrowLeft" || ev.key === "ArrowUp" ? -1 : 0;
-				if (!step) return;
-				ev.preventDefault();
-				buttons[(i + step + buttons.length) % buttons.length].focus();
-			});
+	// ------------------------------------------------------------ How was it?
+
+	/** Shows, keeps or takes away "How was it?" to match what the plugin asks about now. */
+	private syncAsk() {
+		const want = this.plugin.reflecting;
+		const cur = this.ask;
+		if (cur && (!want || cur.entry.id !== want.id)) {
+			this.ask = null;
+			// Replaced by a newer question: the old one ends quietly (a typed note is kept).
+			if (cur.live) cur.finish("timeout");
+			const wrap = cur.el.closest<HTMLElement>(".hours-ask-wrap");
+			if (want) wrap?.remove();
+			else if (wrap) this.foldAway(wrap);
 		}
-		tagChips(box, plugin, {
-			note: () => e.note,
-			save: async (note) => {
-				e.note = note;
-				await plugin.setNote(e, note);
-			},
-		});
-		const input = noteRow(box).createEl("input", { cls: "hours-now-note", attr: { type: "text", placeholder: "What did you do? (optional)", "aria-label": "Note", "data-hours-focus": "ask-note" } });
-		input.value = withoutTags(e.note);
-		const saveNote = async () => {
-			const note = joinNote(input.value, tagsOf(e.note));
-			if (note === e.note) return;
-			e.note = note;
-			await plugin.setNote(e, note);
-		};
-		input.addEventListener("blur", () => void saveNote());
-		input.addEventListener("keydown", (ev) => {
-			if (ev.key === "Enter" && !ev.isComposing) {
-				ev.preventDefault();
-				void saveNote().then(() => plugin.endReflect());
-			}
-		});
-		const acts = box.createDiv({ cls: "hours-now-actions" });
-		const done = acts.createEl("button", { text: "Done", cls: "mod-cta", attr: { "data-hours-focus": "ask-done" } });
-		done.addEventListener("click", () => void saveNote().then(() => plugin.endReflect()));
-		const skip = acts.createEl("button", { text: "Skip", attr: { "data-hours-focus": "ask-skip" } });
-		skip.addEventListener("click", () => plugin.endReflect());
+		if (want && !this.ask && this.plugin.leafShown(this.leaf)) {
+			const wrap = this.askSlot.createDiv({ cls: "hours-ask-wrap is-entering" });
+			const ask: Ask = new Ask(wrap.createDiv({ cls: "hours-ask-fold" }), this.plugin, want, { cls: "hours-ask-inline", onEnd: (how) => this.askEnded(ask, how) });
+			this.ask = ask;
+		}
+	}
+
+	/** Done, Skip, a face or the time-out ended the question. */
+	private askEnded(ask: Ask, how: AskEnd) {
+		const active = this.containerEl.doc.activeElement;
+		// The keyboard was in it, or the ending came from it: back to what runs, never to a box going away.
+		const back = !!active && (ask.el.contains(active) || (how !== "timeout" && this.containerEl.contains(active)));
+		if (this.ask === ask) {
+			this.ask = null;
+			const wrap = ask.el.closest<HTMLElement>(".hours-ask-wrap");
+			if (wrap) this.foldAway(wrap);
+		}
+		if (back) this.focusHome();
+		this.plugin.endReflect(ask.entry);
+	}
+
+	/** Folds the question shut, then removes it. Removal does not wait for the animation. */
+	private foldAway(wrap: HTMLElement) {
+		wrap.setAttribute("inert", "");
+		wrap.removeClass("is-entering");
+		wrap.addClass("is-leaving");
+		window.setTimeout(() => wrap.remove(), ASK_LEAVE_MS);
+	}
+
+	/** The question ends quietly (keeping a typed note) when this panel closes. */
+	private endAsk() {
+		const ask = this.ask;
+		this.ask = null;
+		if (ask?.live) ask.finish("timeout");
+		ask?.el.closest(".hours-ask-wrap")?.remove();
+	}
+
+	/** Out of sight (side bar folded, another tab chosen): the question is over. */
+	private checkShown() {
+		if (this.ask?.live && !this.plugin.leafShown(this.leaf)) this.endAsk();
 	}
 
 	/** Turns "Show only this tag" on (or off, for the same tag again). */
@@ -279,46 +326,63 @@ export class TodayView extends ItemView {
 
 	/** Back to the running row, after a box closed from the keyboard. */
 	private focusNow() {
-		this.body.querySelector<HTMLElement>('[data-hours-focus="now-top"]')?.focus();
+		this.nowEl.querySelector<HTMLElement>('[data-hours-focus="now-top"]')?.focus();
 	}
 
-	/** The keyboard stays in the panel (as Sidebar Jump leaves it) instead of falling to the page. */
-	private keepFocus() {
-		const pane = this.containerEl;
-		if (!pane.hasAttribute("tabindex")) pane.setAttribute("tabindex", "-1");
-		pane.focus({ preventScroll: true });
+	/** The keyboard to what runs, or to "Nothing running · Start…": always a row that is there. */
+	private focusHome() {
+		this.nowEl.querySelector<HTMLElement>('[data-hours-focus="now-top"], [data-hours-focus="now-start"]')?.focus();
+	}
+
+	/** Today's bar, with how it felt under it. */
+	private makeBar(parent: HTMLElement, day: Day, rows: Map<string, PathRow>): HTMLElement {
+		const filter = this.filter;
+		const dim = filter ? (e: DayEntry) => !hasTag(e.note, filter) : undefined;
+		const bar = dayBar(parent, day, { rows, onEntry: (e) => editEntry(this.plugin, e), onGap: (g) => fillGap(this.plugin, day.date, g), dim });
+		moodBar(bar, day, { scale: this.plugin.store.shared.rating, onEntry: (e) => editEntry(this.plugin, e), dim, legend: false });
+		return bar;
 	}
 
 	private render(day: Day, recents: string[]) {
 		const store = this.plugin.store;
 		const rows = store.rowMap();
 		const run = this.plugin.running;
-		const b = this.body;
 		// Keep the keyboard, and what is being typed, where it was through a redraw.
-		const active = b.doc.activeElement;
-		const focused = active && b.contains(active) ? (active as HTMLElement) : null;
+		const active = this.body.doc.activeElement;
+		const focused = active && (this.nowEl.contains(active) || this.restEl.contains(active)) ? (active as HTMLElement) : null;
+		const focusSlot = focused && this.nowEl.contains(focused) ? this.nowEl : this.restEl;
 		const focusKey = focused?.getAttr("data-hours-focus") ?? null;
 		const kept = focused?.tagName === "INPUT" ? { value: (focused as HTMLInputElement).value, at: (focused as HTMLInputElement).selectionStart } : null;
-		b.empty();
+		this.nowEl.empty();
+		this.restEl.empty();
 		this.removeChild(this.part);
 		this.part = this.addChild(new Component());
 		this.timeEl = null;
+		this.shownDate = day.date;
 
-		// "How was it?" for what just stopped, where Stop was.
-		const asking = this.plugin.reflecting;
-		if (asking) this.renderAsk(b, asking, rows);
-
-		// What runs now.
-		const now = b.createDiv({ cls: "tree-item hours-now" + (run ? " is-running" : "") + (asking && !run ? " hours-hidden" : "") });
+		// The header: Start and Stop swap in one place; Tag and Note grey out while nothing runs.
 		const h = this.head;
 		if (h) {
-			h.start.toggleClass("hours-hidden", !!run);
-			for (const el of [h.stop, h.switch, h.tag, h.note]) el.toggleClass("hours-hidden", !run);
+			const state = run ? "stop" : "start";
+			if (h.run.getAttr("data-hours-state") !== state) {
+				h.run.setAttr("data-hours-state", state);
+				setIcon(h.run, run ? "square" : "play");
+				h.run.setAttr("aria-label", run ? "Stop" : "Start…");
+			}
+			for (const el of [h.tag, h.note]) {
+				el.toggleClass("is-disabled", !run);
+				el.setAttr("aria-disabled", String(!run));
+			}
 		}
+
+		// Slot 1: what runs now.
+		const now = this.nowEl.createDiv({ cls: "tree-item hours-now" + (run ? " is-running" : "") });
 		this.openTag = null;
 		if (run) {
 			// One row, like a file in the File explorer: dot, name, and the clock where a count would be.
-			const top = now.createDiv({ cls: "tree-item-self hours-now-top is-clickable", attr: { role: "button", tabindex: "0", "aria-label": `Edit ${run.shown}`, "data-hours-focus": "now-top", "data-sidebar-jump-label": run.shown } });
+			const other = run.device !== store.device;
+			const since = `since ${hhmm(run.start)}${other ? ` on ${run.device}` : ""}`;
+			const top = now.createDiv({ cls: "tree-item-self hours-now-top is-clickable", attr: { role: "button", tabindex: "0", "aria-label": `${run.shown}, ${since}. Click to edit.`, "data-hours-focus": "now-top", "data-sidebar-jump-label": run.shown } });
 			const inner = top.createDiv({ cls: "tree-item-inner" });
 			dot(inner, run.shown, rows);
 			pathText(inner, run.shown, "hours-now-path");
@@ -331,12 +395,14 @@ export class TodayView extends ItemView {
 				}
 			});
 			onMenu(top, (at) => entryMenu(this.plugin, run, at));
-			now.createDiv({ cls: "hours-now-meta", text: `Since ${hhmm(run.start)}${run.device !== store.device ? ` · on ${run.device}` : ""}` });
+			// Where it runs, only when that is not here.
+			if (other) now.createDiv({ cls: "hours-now-meta", text: `On ${run.device}` });
 			// Tags only when there are some, or the box is open (the header's tag button opens it).
 			tagChips(now, this.plugin, {
 				note: () => run.note,
 				save: (note) => this.plugin.setNote(run, note),
 				filter: (t) => this.setFilter(t),
+				onTag: (t) => this.setFilter(t),
 				noAddButton: true,
 				startOpen: this.tagOpen,
 				picking: (open) => (this.tagOpen = open),
@@ -346,7 +412,7 @@ export class TodayView extends ItemView {
 			// The note: its words as a quiet line (click to change), or a box while it is being written.
 			const words = withoutTags(run.note);
 			if (this.noteOpen) {
-				const note = noteRow(now).createEl("input", { cls: "hours-now-note", attr: { type: "text", placeholder: "What are you doing?", "aria-label": "Note for the running entry", "data-hours-focus": "now-note" } });
+				const note = noteRow(now).createEl("input", { cls: "hours-now-note", attr: { type: "text", placeholder: "What are you doing?", "aria-label": "Note", "data-hours-focus": "now-note", enterkeyhint: "done" } });
 				note.value = words;
 				let done = false;
 				const finish = (keep: boolean, back: boolean) => {
@@ -354,12 +420,9 @@ export class TodayView extends ItemView {
 					done = true;
 					this.noteOpen = false;
 					const v = joinNote(note.value, tagsOf(run.note));
+					if (back) this.focusNext = "now-top";
 					if (keep && v !== run.note) void this.plugin.setNote(run, v);
 					else void this.draw();
-					if (back) {
-						this.focusNext = "now-top";
-						window.setTimeout(() => this.focusNow(), 0);
-					}
 				};
 				note.addEventListener("keydown", (ev) => {
 					if (ev.isComposing) return;
@@ -388,11 +451,11 @@ export class TodayView extends ItemView {
 		} else {
 			this.tagOpen = false;
 			this.noteOpen = false;
-			const idle = now.createDiv({ cls: "tree-item-self is-clickable hours-now-top hours-now-idle", attr: { role: "button", tabindex: "0", "aria-label": "Start a timer", "data-hours-focus": "now-start" } });
+			const idle = now.createDiv({ cls: "tree-item-self is-clickable hours-now-top hours-now-idle", attr: { role: "button", tabindex: "0", "aria-label": "Start…", "data-hours-focus": "now-start", "data-sidebar-jump-label": "Start" } });
 			const inner = idle.createDiv({ cls: "tree-item-inner" });
 			inner.createSpan({ text: "Nothing running" });
 			idle.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: "Start…" });
-			const go = () => this.plugin.pick();
+			const go = () => this.plugin.pick(() => (this.homeNext = true));
 			idle.addEventListener("click", go);
 			idle.addEventListener("keydown", (ev) => {
 				if (ev.key === "Enter" || ev.key === " ") {
@@ -402,21 +465,24 @@ export class TodayView extends ItemView {
 			});
 		}
 
-		// Recents: one tap switches.
+		// Slot 3. Recents: one tap switches (with Undo in a notice).
+		const b = this.restEl;
 		const list = recents.filter((p) => !run || keyOf(p) !== keyOf(run.shown)).slice(0, 5);
 		if (list.length) {
 			const box = this.section(b, "recent", "Recent");
 			for (const p of list) {
-				const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-recent", attr: { tabindex: "0", role: "button", "aria-label": `Start ${p}`, "data-hours-focus": `recent-${keyOf(p)}` } });
+				const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-recent", attr: { tabindex: "0", role: "button", "aria-label": `Start ${p}`, "data-hours-focus": `recent-${keyOf(p)}`, "data-sidebar-jump-row": "", "data-sidebar-jump-label": p } });
 				const inner = row.createDiv({ cls: "tree-item-inner" });
 				dot(inner, p, rows);
 				pathText(inner, p);
 				const min = day.rolled.get(keyOf(p));
 				if (min) row.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: duration(min) });
-				const go = () => void this.plugin.startPath(p);
+				const go = () => {
+					this.homeNext = true;
+					void this.plugin.startPath(p, 0, { undo: true });
+				};
 				row.addEventListener("click", go);
-				row.setAttr("data-sidebar-jump-label", p);
-				onMenu(row, (at) => pathMenu(this.plugin, p, at, row));
+				onMenu(row, (at) => pathMenu(this.plugin, p, at, row, () => (this.homeNext = true)));
 				row.addEventListener("keydown", (ev) => {
 					if (ev.key === "Enter" || ev.key === " ") {
 						ev.preventDefault();
@@ -431,46 +497,49 @@ export class TodayView extends ItemView {
 		if (f && !day.entries.some((e) => hasTag(e.note, f))) this.filter = null;
 		const filter = this.filter;
 		const shows = (e: DayEntry) => !filter || hasTag(e.note, filter);
-		const dim = filter ? (e: DayEntry) => !shows(e) : undefined;
 		const box = this.section(b, "today", "Today", day.total ? duration(day.total) : "");
-		const bar = dayBar(box, day, { rows, onEntry: (e) => editEntry(this.plugin, e), onGap: (g) => fillGap(this.plugin, day.date, g), dim });
-		moodBar(bar, day, { scale: store.shared.rating, onEntry: (e) => editEntry(this.plugin, e), dim, legend: false });
+		this.totalEl = box.parentElement?.querySelector<HTMLElement>(":scope > .hours-section-title .tree-item-flair") ?? null;
+		this.barEl = this.makeBar(box, day, rows);
 		if (filter) this.filterRow(box, filter, day.entries.filter(shows));
 		const ul = box.createDiv({ cls: "hours-entries" });
-		// Newest first: what runs now on top, gaps between their neighbours. With a tag filter, no gaps.
+		// Newest first, gaps of a quarter hour or more between their neighbours. With a tag filter, no gaps.
 		// What runs is the row at the top already, so the list starts with what came before it.
 		const done = day.entries.filter((e) => !e.running);
-		const items = filter ? newestFirst(done.filter(shows), [], 5) : newestFirst(done, day.gaps, 5);
+		const items = filter ? newestFirst(done.filter(shows), [], LIST_GAP_MIN) : newestFirst(done, day.gaps, LIST_GAP_MIN);
 		if (!day.entries.length) ul.createDiv({ cls: "hours-empty", text: "Nothing tracked yet today." });
 		for (const it of items) {
-			if ("id" in it) entryRow(ul, it, this.plugin, { rate: true, markdown: { component: this.part, sourcePath: "" } });
+			if ("id" in it) entryRow(ul, it, this.plugin, { markdown: { component: this.part, sourcePath: "" } });
 			else gapRow(ul, day.date, it, this.plugin);
 		}
+		if (day.bad > 0) badLinesRow(box, this.plugin, day.date, day.bad);
 		this.tagsSection(b, day);
-		if (focusKey) {
-			// A tag that was just removed: the keyboard goes to the tags' "Add tag" in the same block.
-			const block = focusKey.startsWith("tag-") ? (focused?.closest(".hours-ask") ? ".hours-ask " : ".hours-now:not(.hours-ask) ") : "";
-			const el = b.querySelector<HTMLElement>(`${block}[data-hours-focus="${CSS.escape(focusKey)}"]`) ?? (block ? b.querySelector<HTMLElement>(`${block}[data-hours-focus="tag-add"]`) : null);
-			if (el?.tagName === "INPUT" && kept) {
-				(el as HTMLInputElement).value = kept.value;
-				(el as HTMLInputElement).setSelectionRange(kept.at, kept.at);
-			}
-			if (el) el.focus({ preventScroll: true });
-			// The tag box was open when a tag was added: open it again, so the next tag can be typed.
-			if (el && focusKey === "tag-input" && el.hasClass("hours-tag-add")) el.click();
-			// What had the keyboard is gone (a row that ended): keep it in this panel, so its keys still work.
-			else this.keepFocus();
-		} else if (focused) this.keepFocus();
-		if (this.focusNext) {
-			const el = b.querySelector<HTMLElement>(`[data-hours-focus="${this.focusNext}"]`);
+
+		// Slot 2: the question, kept as it is unless it changed.
+		this.syncAsk();
+
+		// Where the keyboard goes now.
+		if (this.homeNext) {
+			this.homeNext = false;
+			this.focusHome();
+		} else if (this.focusNext) {
+			const el = this.nowEl.querySelector<HTMLElement>(`[data-hours-focus="${this.focusNext}"]`);
 			this.focusNext = null;
 			el?.focus({ preventScroll: true });
+		} else if (focused && !focused.isConnected) {
+			// A tag that was just removed: the keyboard goes to the tags' "Add tag" in the same block.
+			const el = focusKey ? (focusSlot.querySelector<HTMLElement>(`[data-hours-focus="${CSS.escape(focusKey)}"]`) ?? (focusKey.startsWith("tag-") ? focusSlot.querySelector<HTMLElement>('[data-hours-focus="tag-add"]') : null)) : null;
+			if (el) {
+				if (el.tagName === "INPUT" && kept) {
+					(el as HTMLInputElement).value = kept.value;
+					(el as HTMLInputElement).setSelectionRange(kept.at, kept.at);
+				}
+				el.focus({ preventScroll: true });
+				// The tag box was open when a tag was added: open it again, so the next tag can be typed.
+				if (focusKey === "tag-input" && el.hasClass("hours-tag-add")) el.click();
+			}
+			// What had the keyboard is gone (a row that ended): what runs gets it, so the keys still work.
+			else this.focusHome();
 		}
-		if (this.focusAsk && asking) {
-			this.focusAsk = false;
-			b.querySelector<HTMLElement>(".hours-ask [data-hours-focus]")?.focus();
-		}
-		if (day.bad > 0) badLinesRow(box, this.plugin, day.date, day.bad);
 	}
 }
 

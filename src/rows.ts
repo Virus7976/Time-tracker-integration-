@@ -14,8 +14,6 @@ import { paintTags, pathColourMenu } from "./colours";
 import type HoursPlugin from "./main";
 
 export interface RowOptions {
-	/** Show one-tap rating buttons on finished, unrated entries. */
-	rate?: boolean;
 	/** Render the note as markdown (links, tags) inside this component; plain text when absent. */
 	markdown?: { component: Component; sourcePath: string };
 	/** Highlight these words in the note and path. */
@@ -75,10 +73,18 @@ async function renameTo(plugin: HoursPlugin, from: string, to: string): Promise<
 	new Notice(merge ? `Merged ${from} into ${to}.` : `Renamed ${from} to ${to}.`);
 }
 
-/** A path's menu (a Recent row): start it, or rename it. */
-export function pathMenu(plugin: HoursPlugin, path: string, at: { x: number; y: number }, back?: HTMLElement | null): Menu {
+/** A path's menu (a Recent row): start it, or rename it. `onStart` runs just before it starts. */
+export function pathMenu(plugin: HoursPlugin, path: string, at: { x: number; y: number }, back?: HTMLElement | null, onStart?: () => void): Menu {
 	const m = new Menu();
-	m.addItem((i) => i.setTitle("Start").setIcon("play").onClick(() => void plugin.startPath(path)));
+	m.addItem((i) =>
+		i
+			.setTitle("Start")
+			.setIcon("play")
+			.onClick(() => {
+				onStart?.();
+				void plugin.startPath(path, 0, { undo: true });
+			}),
+	);
 	m.addItem((i) => i.setTitle("Colour…").setIcon("palette").onClick(() => pathColourMenu(plugin, path, at, back)));
 	m.addItem((i) => i.setTitle("Rename path…").setIcon("pencil-line").onClick(() => renamePath(plugin, path)));
 	m.showAtPosition(at);
@@ -145,8 +151,8 @@ export function entryRow(parent: HTMLElement, e: DayEntry, plugin: HoursPlugin, 
 	const store = plugin.store;
 	const scale = store.shared.rating;
 	const item = parent.createDiv({ cls: "tree-item hours-entry" + (e.running ? " is-running" : "") });
-	// The key lets a panel that redraws put the keyboard back on this row.
-	const self = item.createDiv({ cls: "tree-item-self hours-entry-self", attr: { "data-hours-focus": `entry-${e.date}-${e.id}` } });
+	// The key lets a panel that redraws put the keyboard back on this row; Sidebar Jump finds it by its path.
+	const self = item.createDiv({ cls: "tree-item-self hours-entry-self", attr: { "data-hours-focus": `entry-${e.date}-${e.id}`, "data-sidebar-jump-row": "", "data-sidebar-jump-label": e.shown } });
 	const inner = self.createDiv({ cls: "tree-item-inner hours-entry-inner" });
 	const line = inner.createDiv({ cls: "hours-entry-line" });
 	line.createSpan({ cls: "hours-entry-time", text: rangeText(e) });
@@ -154,22 +160,6 @@ export function entryRow(parent: HTMLElement, e: DayEntry, plugin: HoursPlugin, 
 	pathText(line, e.shown);
 	ratingMark(line, e.rating, scale);
 	if (e.note) noteInto(plugin, inner.createDiv({ cls: "hours-entry-note" }), e.note, o);
-	if (o.rate && e.rating === null && !e.running && scale !== "off") {
-		const faces = line.createDiv({ cls: "hours-entry-rate" });
-		for (const [value, label, ic] of ratingChoices(scale)) {
-			const f = faces.createDiv({ cls: "clickable-icon", attr: { "aria-label": label, role: "button", tabindex: "0" } });
-			setIcon(f, ic);
-			if (scale === "stars") f.createSpan({ text: label });
-			const go = (ev: Event) => {
-				ev.stopPropagation();
-				void plugin.rate(e, value);
-			};
-			f.addEventListener("click", go);
-			f.addEventListener("keydown", (ev) => {
-				if (ev.key === "Enter" || ev.key === " ") go(ev);
-			});
-		}
-	}
 	// The minutes: Obsidian's flair (the count in Backlinks), level with the first line.
 	line.createSpan({ cls: "tree-item-flair hours-entry-min", text: duration(e.min) });
 	if (o.mark?.length) markWords(line, o.mark);
@@ -350,7 +340,7 @@ function plainNote(plugin: HoursPlugin, el: HTMLElement, note: string): void {
 
 export function gapRow(parent: HTMLElement, date: string, g: Gap, plugin: HoursPlugin): HTMLElement {
 	const item = parent.createDiv({ cls: "tree-item hours-gap" });
-	const self = item.createDiv({ cls: "tree-item-self hours-gap-self", attr: { "data-hours-focus": `gap-${date}-${g.start}` } });
+	const self = item.createDiv({ cls: "tree-item-self hours-gap-self", attr: { "data-hours-focus": `gap-${date}-${g.start}`, "data-sidebar-jump-row": "", "data-sidebar-jump-label": `Not tracked ${hhmm(g.start)}` } });
 	const inner = self.createDiv({ cls: "tree-item-inner hours-entry-line" });
 	inner.createSpan({ cls: "hours-entry-time", text: `${hhmm(g.start)} – ${hhmm(g.end)}` });
 	inner.createSpan({ cls: "hours-gap-text", text: `Not tracked · ${duration(g.end - g.start)}` });
@@ -441,9 +431,14 @@ export function section(parent: HTMLElement, key: string, title: string, collaps
 export function rowKeys(body: HTMLElement, ev: KeyboardEvent): void {
 	const t = ev.target as HTMLElement;
 	if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-	const row = t.closest<HTMLElement>(".tree-item-self");
+	// A row of choices ("How was it?") is one stop, on its chosen (or first) choice.
+	const faces = t.closest<HTMLElement>(".hours-ask-faces");
+	const row = faces ? t : t.closest<HTMLElement>(".tree-item-self");
 	if (!row || !body.contains(row) || row.hasClass("hours-now-note-row")) return;
-	const rows = Array.from(body.querySelectorAll<HTMLElement>(".tree-item-self[tabindex]")).filter((r) => r.isShown());
+	const stops = body.querySelectorAll<HTMLElement>(".tree-item-self[tabindex], .hours-ask-faces");
+	const rows = Array.from(stops)
+		.map((r) => (r.hasClass("hours-ask-faces") ? (r === faces ? t : (r.querySelector<HTMLElement>(".is-active") ?? r.querySelector<HTMLElement>("button"))) : r))
+		.filter((r): r is HTMLElement => !!r && r.isShown() && !r.closest("[inert]"));
 	const i = rows.indexOf(row);
 	const section = row.hasClass("hours-section-title") ? row : null;
 	const shut = !!section?.parentElement?.hasClass("is-collapsed");
