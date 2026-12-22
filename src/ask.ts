@@ -45,7 +45,10 @@ export class Ask {
 		this.note = entry.note;
 		const e = entry;
 		const scale = plugin.store.shared.rating;
-		const box = parent.createDiv({ cls: "hours-ask" + (o.cls ? " " + o.cls : ""), attr: { role: "group", "aria-label": `How was ${e.shown}?` } });
+		// In Today the box is a tree item: Sidebar Jump stops on the buttons of a tree item, so j and k reach
+		// the faces, Tag and Done (h and l move along the faces).
+		const inline = (o.cls ?? "").includes("hours-ask-inline");
+		const box = parent.createDiv({ cls: (inline ? "tree-item " : "") + "hours-ask" + (o.cls ? " " + o.cls : ""), attr: { role: "group", "aria-label": `How was ${e.shown}?` } });
 		this.el = box;
 		box.addEventListener("mouseenter", () => (this.hovered = true));
 		box.addEventListener("mouseleave", () => (this.hovered = false));
@@ -61,7 +64,7 @@ export class Ask {
 		dot(head, e.shown, plugin.store.rowMap());
 		pathText(head, e.shown, "hours-ask-path");
 		head.createSpan({ cls: "hours-ask-meta", text: scale === "off" ? duration(e.min) : `${duration(e.min)} · How was it?` });
-		const x = head.createDiv({ cls: "clickable-icon hours-ask-skip", attr: { role: "button", tabindex: "0", "aria-label": "Skip", "data-hours-focus": "ask-skip" } });
+		const x = head.createDiv({ cls: "clickable-icon hours-ask-skip", attr: { role: "button", tabindex: "0", "aria-label": "Skip", "data-hours-focus": "ask-skip", "data-sidebar-jump-ignore": "" } });
 		setIcon(x, "x");
 		x.addEventListener("click", () => this.finish("skip"));
 		x.addEventListener("keydown", (ev) => {

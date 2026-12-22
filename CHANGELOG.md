@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.1
+
+- Sidebar Jump reaches "How was it?" again: j stops on the faces, Add tag and Done, and h / l move along the faces. Esc still skips it.
+
 ## 0.3.0
 
 **Today, refined for many times a day.**
