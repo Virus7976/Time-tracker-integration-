@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.3
+
+- "How was it?" shows **Tag** again, so you can tag what you just did. 0.2.1 hid it by mistake.
+
 ## 0.2.2
 
 **The Windows switcher opens where you look.**

@@ -353,7 +353,7 @@
 	font-variant-numeric: tabular-nums;
 }
 .hours-now .hours-tags { margin-top: var(--size-2-3); }
-.hours-now .hours-tags.is-empty { display: none; }
+.hours-now:not(.hours-ask) .hours-tags.is-empty { display: none; }
 .hours-now-words {
 	display: block;
 	min-height: 0;
