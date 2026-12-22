@@ -7,13 +7,14 @@
  * file groups (folding tree rows, a flair at the end); the list keeps to the note width when "Readable
  * line length" is on.
  */
-import { Component, ItemView, Menu, setIcon, setTooltip, type WorkspaceLeaf } from "obsidian";
+import { Component, ItemView, Menu, setIcon, setTooltip, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { buildDays, newestFirst, sumDays, type Day, type DayEntry } from "./core/day";
 import type { DocEntry } from "./core/doc";
 import { segments } from "./core/paths";
-import { addDays, duration, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
+import { addDays, duration, isYmd, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
+import { isEmptySearch, matchesSearch, parseSearch, pathQuery } from "./core/query";
 import { dot, ratingMark, totalsTree, worthLine } from "./render";
-import { clickable, entryTableRow, gapTableRow, onMenu, rowKeys, tableCell } from "./rows";
+import { clickable, dayMenu, entryTableRow, gapTableRow, onMenu, rowKeys, tableCell } from "./rows";
 import { tagsOf } from "./core/tags";
 import { colourDot, tagColour } from "./colours";
 import { tagMenu } from "./tags";
@@ -35,6 +36,9 @@ const RANGES: [Range, string, string][] = [
 	["week", "Week", "calendar-range"],
 	["month", "Month", "calendar-days"],
 ];
+
+/** Days the diary shows before "Show more". */
+const DIARY_PAGE = 200;
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
@@ -111,6 +115,9 @@ export class ReviewView extends ItemView {
 	private searchInput!: HTMLInputElement;
 	/** Days and sections folded shut. */
 	private collapsed = new Set<string>();
+	/** Days the diary shows now, and what it showed them for (a new range or search starts over). */
+	private diaryLimit = DIARY_PAGE;
+	private diaryFor = "";
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -129,8 +136,22 @@ export class ReviewView extends ItemView {
 		return "calendar-range";
 	}
 
+	/** Range, view and date stay with the tab, as a note's scroll does, through a restart. */
+	getState(): Record<string, unknown> {
+		return { ...super.getState(), range: this.range, tab: this.tab, anchor: this.anchor };
+	}
+
+	async setState(state: unknown, result: ViewStateResult): Promise<void> {
+		const o = state && typeof state === "object" ? (state as Record<string, unknown>) : {};
+		if (RANGES.some(([r]) => r === o["range"])) this.range = o["range"] as Range;
+		if (TABS.some(([t]) => t === o["tab"])) this.tab = o["tab"] as Tab;
+		if (typeof o["anchor"] === "string" && isYmd(o["anchor"])) this.anchor = o["anchor"];
+		await super.setState(state, result);
+		if (this.body) void this.draw();
+	}
+
 	async onOpen() {
-		this.anchor = this.plugin.store.nowPoint().date;
+		if (!this.anchor) this.anchor = this.plugin.store.nowPoint().date;
 		const root = this.contentEl;
 		root.empty();
 		root.addClass("hours-review");
@@ -170,8 +191,6 @@ export class ReviewView extends ItemView {
 							void this.draw();
 						}),
 				);
-			m.addSeparator();
-			m.addItem((i) => i.setTitle("Today").setIcon("calendar-check").onClick(() => this.goToday()));
 			menuUnder(el, m);
 		});
 		const next = nav.createDiv({ cls: "clickable-icon", attr: { "aria-label": "Later", role: "button", tabindex: "0" } });
@@ -273,14 +292,34 @@ export class ReviewView extends ItemView {
 		return vault.getConfig?.("readableLineLength") !== false;
 	}
 
+	/** Shows one path's entries in the diary, for the range on screen. */
+	private showPath(path: string) {
+		this.tab = "diary";
+		const q = pathQuery(path);
+		this.searchInput.value = q;
+		this.setQuery(q);
+	}
+
+	/** "Show in diary" for a path, on right-click. */
+	private pathMenu(path: string, at: { x: number; y: number }) {
+		const m = new Menu();
+		m.addItem((i) => i.setTitle("Show in diary").setIcon("notebook-text").onClick(() => this.showPath(path)));
+		m.showAtPosition(at);
+		return m;
+	}
+
 	async draw() {
 		const gen = ++this.drawGen;
+		this.app.workspace.requestSaveLayout();
 		const [tab, tabLabel, tabIcon] = TABS.find(([t]) => t === this.tab)!;
 		this.tabBtn.label.setText(tabLabel);
 		setIcon(this.tabBtn.icon, tabIcon);
 		this.tabBtn.el.setAttr("aria-label", `View: ${tabLabel}`);
 		const [from, to] = this.span();
-		const searching = this.query.length > 0;
+		const search = parseSearch(this.query);
+		const filtering = !isEmptySearch(search);
+		// Words and tags look through all time; a path alone keeps to the range on screen.
+		const searching = search.words.length > 0 || search.tags.length > 0;
 		const when = searching ? "All time" : this.range === "day" ? longDate(from) : this.range === "week" ? weekText(from, to) : parseYmd(from)!.toLocaleDateString(undefined, { month: "long", year: "numeric" });
 		this.dateBtn.label.setText(when);
 		setIcon(this.dateBtn.icon, RANGES.find(([r]) => r === this.range)![2]);
@@ -297,17 +336,17 @@ export class ReviewView extends ItemView {
 			return;
 		}
 		if (gen !== this.drawGen) return;
-		const words = this.query.toLowerCase().split(/\s+/).filter(Boolean);
-		if (searching)
+		const words = search.words;
+		if (filtering)
 			days = days
-				.map((d) => ({ ...d, entries: d.entries.filter((e) => words.every((w) => `${e.shown} ${e.path} ${e.note}`.toLowerCase().includes(w))) }))
+				.map((d) => ({ ...d, entries: d.entries.filter((e) => matchesSearch(e, search, tagsOf(e.note))) }))
 				.filter((d) => d.entries.length);
 		this.body.empty();
 		this.removeChild(this.part);
 		this.part = this.addChild(new Component());
 		this.countEl.setText("");
 		this.searchCount.setText("");
-		if (tab === "diary") this.diary(days, words);
+		if (tab === "diary") this.diary(days, words, filtering);
 		else if (tab === "worth") this.worth(days);
 		else if (tab === "where") this.where(days);
 		else this.gaps(days);
@@ -333,7 +372,7 @@ export class ReviewView extends ItemView {
 	 * A group of a Bases table: the heading (value, then our count: a day's total and rating), the rows
 	 * under it. Folds like Bases; it is also a tree item, so arrow keys and Sidebar Jump fold it too.
 	 */
-	private group(container: HTMLElement, key: string, value: string, count: string): HTMLElement {
+	private group(container: HTMLElement, key: string, value: string, count: string, date?: string): HTMLElement {
 		const shut = this.collapsed.has(key);
 		const item = container.createDiv({ cls: "bases-table tree-item hours-section" + (shut ? " is-collapsed" : "") });
 		const head = item.createDiv({ cls: "bases-group-heading mod-collapsible tree-item-self hours-section-title", attr: { role: "button", tabindex: "0", "aria-expanded": String(!shut), "data-hours-focus": `section-${key}` } });
@@ -359,6 +398,8 @@ export class ReviewView extends ItemView {
 				flip();
 			}
 		});
+		// A day's heading: right-click opens its note or adds a block.
+		if (date) onMenu(head, (at) => dayMenu(this.plugin, date, at));
 		return body;
 	}
 
@@ -368,15 +409,20 @@ export class ReviewView extends ItemView {
 		return parts.join(" · ");
 	}
 
-	private diary(days: Day[], words: string[]) {
+	private diary(days: Day[], words: string[], filtering: boolean) {
 		const shown = [...days].reverse().filter((d) => d.entries.length);
 		const n = shown.reduce((k, d) => k + d.entries.length, 0);
 		const total = shown.reduce((k, d) => k + d.total, 0);
-		this.countEl.setText(words.length ? `${n} ${n === 1 ? "entry" : "entries"} on ${shown.length} ${shown.length === 1 ? "day" : "days"}` : n ? `${n} ${n === 1 ? "entry" : "entries"} · ${duration(total)}` : "");
-		if (words.length) this.searchCount.setText(n ? `${n} ${n === 1 ? "result" : "results"}` : "No results");
+		this.countEl.setText(filtering ? `${n} ${n === 1 ? "entry" : "entries"} on ${shown.length} ${shown.length === 1 ? "day" : "days"}` : n ? `${n} ${n === 1 ? "entry" : "entries"} · ${duration(total)}` : "");
+		if (filtering) this.searchCount.setText(n ? `${n} ${n === 1 ? "result" : "results"}` : "No results");
 		if (!shown.length) {
-			this.empty(words.length ? "No entries match." : "Nothing tracked in this time.");
+			this.empty(filtering ? "No entries match." : "Nothing tracked in this time.");
 			return;
+		}
+		const key = `${this.query}|${this.range}|${this.anchor}`;
+		if (key !== this.diaryFor) {
+			this.diaryFor = key;
+			this.diaryLimit = DIARY_PAGE;
 		}
 		const table = this.table("diary", [
 			["time", "Time", "clock"],
@@ -386,9 +432,20 @@ export class ReviewView extends ItemView {
 			["min", "Duration", "timer"],
 		]);
 		const md = { component: this.part, sourcePath: "" };
-		for (const d of shown.slice(0, 200)) {
-			const rows = this.group(table, `day-${d.date}`, longDate(d.date), words.length ? `${d.entries.length}` : this.dayFlair(d));
+		for (const d of shown.slice(0, this.diaryLimit)) {
+			const rows = this.group(table, `day-${d.date}`, longDate(d.date), filtering ? `${d.entries.length}` : this.dayFlair(d), d.date);
 			for (const e of newestFirst(d.entries) as DayEntry[]) entryTableRow(rows, e, this.plugin, { markdown: md, mark: words });
+		}
+		// Older days wait behind one row, never cut off without a word.
+		const left = shown.length - this.diaryLimit;
+		if (left > 0) {
+			const more = this.body.createDiv({ cls: "tree-item-self hours-show-more", attr: { "data-hours-focus": "show-more" } });
+			more.createDiv({ cls: "tree-item-inner", text: "Show more" });
+			more.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: `${left} ${left === 1 ? "day" : "days"}` });
+			clickable(more, `Show ${Math.min(left, DIARY_PAGE)} more days`, () => {
+				this.diaryLimit += DIARY_PAGE;
+				void this.draw();
+			});
 		}
 	}
 
@@ -401,6 +458,11 @@ export class ReviewView extends ItemView {
 		}
 		if (!s.total) {
 			this.empty("Nothing tracked in this time.");
+			return;
+		}
+		if (!s.rated) {
+			this.countEl.setText(`${duration(s.total)} tracked`);
+			this.empty("Rate entries to see this.");
 			return;
 		}
 		this.countEl.setText(`${duration(s.rated)} of ${duration(s.total)} rated`);
@@ -440,10 +502,12 @@ export class ReviewView extends ItemView {
 			const map = this.plugin.store.rowMap();
 			for (const [k, r] of tops) {
 				const name = s.names.get(k) ?? k;
-				const tr = rows.createDiv({ cls: "bases-tr hours-tr" });
+				const top = segments(name)[0];
+				const tr = rows.createDiv({ cls: "bases-tr tree-item-self hours-tr", attr: { "data-hours-focus": `worth-path-${k}` } });
 				const path = tableCell(tr, "path");
 				dot(path, name, map);
-				path.createSpan({ text: segments(name)[0] });
+				path.createSpan({ text: top });
+				clickable(tr, `Show ${top} in the diary`, () => this.showPath(top));
 				const avg = Math.round((r.sum / r.min) * 10) / 10;
 				ratingMark(tableCell(tr, "rating"), Math.round(avg), scale);
 				tableCell(tr, "stars").setText(`★${avg.toFixed(1)}`);
@@ -454,8 +518,19 @@ export class ReviewView extends ItemView {
 
 	private where(days: Day[]) {
 		const s = sumDays(days);
+		if (!s.total) {
+			this.empty("Nothing tracked in this time.");
+			return;
+		}
 		this.countEl.setText(`${duration(s.total)} tracked`);
-		totalsTree(this.body, s.rolled, s.names, { rows: this.plugin.store.rowMap(), ratings: s.ratings, scale: this.plugin.store.shared.rating, open: 1 });
+		totalsTree(this.body, s.rolled, s.names, {
+			rows: this.plugin.store.rowMap(),
+			ratings: s.ratings,
+			scale: this.plugin.store.shared.rating,
+			open: 1,
+			onRow: (p) => this.showPath(p),
+			onMenu: (p, at) => this.pathMenu(p, at),
+		});
 		this.tagTotals(days);
 	}
 
@@ -510,7 +585,8 @@ export class ReviewView extends ItemView {
 		this.countEl.setText(`${duration(s.untracked)} not tracked`);
 		const shown = [...days].reverse().filter((d) => d.gaps.length);
 		if (!shown.length) {
-			this.empty("No gaps.");
+			const tracked = days.some((d) => d.entries.length);
+			this.empty(tracked ? "No gaps." : this.range === "day" ? "Nothing tracked this day." : "Nothing tracked in this time.");
 			return;
 		}
 		const table = this.table("gaps", [
@@ -519,7 +595,7 @@ export class ReviewView extends ItemView {
 			["fill", "", "plus"],
 		]);
 		for (const d of shown) {
-			const rows = this.group(table, `day-${d.date}`, longDate(d.date), `${duration(d.untracked)} not tracked`);
+			const rows = this.group(table, `day-${d.date}`, longDate(d.date), `${duration(d.untracked)} not tracked`, d.date);
 			for (const g of [...d.gaps].reverse()) gapTableRow(rows, d.date, g, this.plugin);
 		}
 	}

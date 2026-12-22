@@ -201,6 +201,9 @@ export interface TotalsOptions {
 	open?: number;
 	/** Only paths under this one. */
 	under?: string;
+	/** A path with nothing under it was clicked; right-click on any path. Gets the full path. */
+	onRow?: (path: string) => void;
+	onMenu?: (path: string, at: { x: number; y: number }) => void;
 }
 
 /** Totals per path, rolled up, as a tree you can open: "School 6h 20m" › "Math 2h". */
@@ -240,6 +243,25 @@ export function totalsTree(parent: HTMLElement, rolled: Map<string, number>, nam
 				children.toggleClass("hours-hidden", !open);
 				if (open && !children.childElementCount) draw(children, c, depth + 1);
 			};
+			if (o.onMenu) {
+				const menu = o.onMenu;
+				self.addEventListener("contextmenu", (ev) => {
+					ev.preventDefault();
+					menu(name, { x: ev.clientX, y: ev.clientY });
+				});
+			}
+			if (!has && o.onRow) {
+				const go = o.onRow;
+				self.addClass("is-clickable");
+				self.setAttrs({ tabindex: "0", role: "button", "aria-label": `Show ${name} in the diary` });
+				self.addEventListener("click", () => go(name));
+				self.addEventListener("keydown", (ev) => {
+					if (ev.key === "Enter" || ev.key === " ") {
+						ev.preventDefault();
+						go(name);
+					}
+				});
+			}
 			if (has) {
 				self.setAttr("tabindex", "0");
 				self.setAttr("aria-expanded", String(open));

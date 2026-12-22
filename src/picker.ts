@@ -1,28 +1,35 @@
 /**
  * The path picker: one search box, omni style. Recents first; fuzzy per segment ("sch/ma", "math hw");
- * keywords and old names match too; type a new path to start it. A trailing "-15" starts it 15 minutes ago.
+ * keywords and old names match too; type a new path to start it. A trailing "-15" starts it 15 minutes ago;
+ * "math 13:00-14:10" adds that block. While something runs, an empty box offers Stop first.
  */
 import { AbstractInputSuggest, SuggestModal, type App } from "obsidian";
 import { cleanPath, keyOf, rankPaths, type PathChoice, type PathPool } from "./core/paths";
-import { duration } from "./core/time";
+import { splitAgo, splitRange } from "./core/query";
+import { duration, hhmm } from "./core/time";
 import { dot } from "./render";
 import type HoursPlugin from "./main";
 
 interface Item extends PathChoice {
 	/** Minutes on it today, its children included. */
 	today: number;
+	/** Not a path: the Stop row. */
+	stop?: boolean;
+	/** You usually start this around now. */
+	usual?: boolean;
 }
 
-/** Recent paths and today's minutes, read once per picker. */
+/** Recent paths, today's minutes and the habit of this hour, read once per picker. */
 interface Known {
 	recents: string[];
 	today: Map<string, number>;
+	usual: string | null;
 }
 
-async function loadKnown(plugin: HoursPlugin): Promise<Known> {
+async function loadKnown(plugin: HoursPlugin, habit = false): Promise<Known> {
 	const store = plugin.store;
-	const [recents, d] = await Promise.all([store.recents(8), store.day(store.nowPoint().date)]);
-	return { recents, today: d.rolled };
+	const [recents, d, usual] = await Promise.all([store.recents(8), store.day(store.nowPoint().date), habit ? store.usualNow().catch(() => null) : Promise.resolve(null)]);
+	return { recents, today: d.rolled, usual };
 }
 
 function poolOf(plugin: HoursPlugin, recents: string[]): PathPool {
@@ -35,18 +42,25 @@ function suggest(plugin: HoursPlugin, q: string, k: Known): Item[] {
 }
 
 /** One path in a list of suggestions: its colour dot, the path, and "new · recent · 1h today" at the end. */
-function renderItem(plugin: HoursPlugin, item: Item, el: HTMLElement, newWord: string): void {
+function renderItem(plugin: HoursPlugin, item: Item, el: HTMLElement, newWord: string, lead = ""): void {
 	el.addClass("mod-complex", "hours-suggestion");
 	const content = el.createDiv({ cls: "suggestion-content" });
 	const title = content.createDiv({ cls: "suggestion-title" });
+	if (item.stop) {
+		const run = plugin.running;
+		title.createSpan({ cls: "hours-picker-stop", text: "Stop" });
+		if (run) title.createSpan({ cls: "hours-muted", text: ` ${run.shown}` });
+		return;
+	}
 	dot(title, item.path, plugin.store.rowMap());
-	if (item.isNew) title.createSpan({ cls: "hours-muted", text: newWord });
+	if (item.isNew || lead) title.createSpan({ cls: "hours-muted", text: lead || newWord });
 	title.createSpan({ text: item.path });
 	const aux = el.createDiv({ cls: "suggestion-aux" });
 	const bits: string[] = [];
+	if (item.usual) bits.push("usually now");
 	if (item.isNew) bits.push("new");
 	if (item.archived) bits.push("archived");
-	if (item.recent) bits.push("recent");
+	if (item.recent && !item.usual) bits.push("recent");
 	if (item.today > 0) bits.push(`${duration(item.today)} today`);
 	if (bits.length) aux.createSpan({ cls: "suggestion-flair hours-muted", text: bits.join(" · ") });
 }
@@ -55,16 +69,14 @@ export interface PickResult {
 	path: string;
 	/** Minutes ago to start, 0 for now. */
 	ago: number;
-}
-
-/** "math -15" → ["math", 15]. */
-export function splitAgo(q: string): [string, number] {
-	const m = /^(.*?)\s+-(\d{1,3})\s*m?$/.exec(q);
-	return m ? [m[1], +m[2]] : [q, 0];
+	/** A finished block typed as "13:00-14:10": add it, start nothing. */
+	range?: { start: number; end: number };
+	/** The Stop row was chosen. */
+	stop?: boolean;
 }
 
 export class PathPicker extends SuggestModal<Item> {
-	private known: Known = { recents: [], today: new Map() };
+	private known: Known = { recents: [], today: new Map(), usual: null };
 
 	constructor(
 		app: App,
@@ -80,7 +92,12 @@ export class PathPicker extends SuggestModal<Item> {
 		this.setInstructions([
 			{ command: "↑↓", purpose: "to move" },
 			{ command: "↵", purpose: opts.verb ?? "to start" },
-			...(this.allowAgo ? [{ command: "-15", purpose: "at the end: 15 min ago" }] : []),
+			...(this.allowAgo
+				? [
+						{ command: "-15", purpose: "at the end: 15 min ago" },
+						{ command: "13:00-14:10", purpose: "to add a block" },
+					]
+				: []),
 			{ command: "esc", purpose: "to close" },
 		]);
 		this.modalEl.addClass("hours-picker");
@@ -95,28 +112,58 @@ export class PathPicker extends SuggestModal<Item> {
 
 	onOpen(): void {
 		void super.onOpen();
-		void loadKnown(this.plugin).then((k) => {
+		void loadKnown(this.plugin, this.allowAgo).then((k) => {
 			this.known = k;
 			// Refresh the list now that recents are known.
 			this.inputEl.dispatchEvent(new Event("input"));
 		});
 	}
 
+	/** What the box holds besides the path: a block, or minutes ago. */
+	private parse(raw: string): { q: string; ago: number; range: { start: number; end: number } | null } {
+		const t = raw.trim();
+		if (!this.allowAgo) return { q: t, ago: 0, range: null };
+		const r = splitRange(t);
+		if (r) return { q: r.path, ago: 0, range: { start: r.start, end: r.end } };
+		const [q, ago] = splitAgo(t);
+		return { q, ago, range: null };
+	}
+
 	getSuggestions(raw: string): Item[] {
-		const [q] = this.allowAgo ? splitAgo(raw.trim()) : [raw.trim(), 0];
-		const items = suggest(this.plugin, q, this.known);
+		const { q, range } = this.parse(raw);
+		// "13:00-14:10" alone has no path yet: the list waits for one.
+		if (range && !q) return [];
+		const items: Item[] = suggest(this.plugin, q, this.known);
 		const typed = cleanPath(q);
 		if (this.exact && typed && !items.some((i) => i.path === typed)) items.push({ path: typed, isNew: true, recent: false, score: 0, today: 0 });
+		if (!q && this.allowAgo) {
+			// The habit of this hour goes first, marked; then the rest of the recents.
+			const usual = this.known.usual;
+			const at = usual ? items.findIndex((i) => keyOf(i.path) === keyOf(usual)) : -1;
+			if (at >= 0) items.unshift({ ...items.splice(at, 1)[0], usual: true });
+			// While something runs, Stop is one Enter away.
+			if (this.plugin.running) {
+				const run = keyOf(this.plugin.running.shown);
+				const i = items.findIndex((x) => keyOf(x.path) === run);
+				if (i >= 0) items.splice(i, 1);
+				items.unshift({ path: "", isNew: false, recent: false, score: 0, today: 0, stop: true });
+			}
+		}
 		return items;
 	}
 
 	renderSuggestion(item: Item, el: HTMLElement): void {
-		renderItem(this.plugin, item, el, this.newWord);
+		const { range } = this.parse(this.inputEl.value);
+		renderItem(this.plugin, item, el, this.newWord, range ? `Add ${hhmm(range.start)} – ${hhmm(range.end)} ` : "");
 	}
 
 	onChooseSuggestion(item: Item): void {
-		const [, ago] = this.allowAgo ? splitAgo(this.inputEl.value.trim()) : ["", 0];
-		this.onPick({ path: item.path, ago });
+		if (item.stop) {
+			this.onPick({ path: "", ago: 0, stop: true });
+			return;
+		}
+		const { ago, range } = this.parse(this.inputEl.value);
+		this.onPick({ path: item.path, ago, ...(range ? { range } : {}) });
 	}
 }
 
@@ -125,7 +172,7 @@ export class PathPicker extends SuggestModal<Item> {
  * (recents first, fuzzy per segment, keywords and old names), shown as you type. Picking fills the box.
  */
 export class PathSuggest extends AbstractInputSuggest<Item> {
-	private known: Known = { recents: [], today: new Map() };
+	private known: Known = { recents: [], today: new Map(), usual: null };
 
 	constructor(
 		app: App,

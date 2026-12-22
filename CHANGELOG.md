@@ -1,5 +1,45 @@
 # What's new
 
+## 0.4.0
+
+**Fix a day in seconds.**
+
+- Type "math 13:00-14:10" in Switch to add a block you forgot. It goes in at once, with Undo. It never cuts short what runs now.
+- New command: Add entry…, for a block you forgot.
+- Filling a gap saves as soon as you pick the path. The notice has Edit and Undo.
+- Right-click the Today heading, or a day in Review, to add an entry or open that day's note.
+- Entry menu: Open note, Change path… (this entry only) and Rename path everywhere….
+- New command: Open today's note.
+
+**Stop and start from anywhere.**
+
+- Right-click the status bar to stop, add a note, add a tag or open Today.
+- With something running, the first row in Switch is Stop.
+- The path you usually start around now comes first, marked "usually now".
+- Stop, Delete, starts and added blocks show Undo for a few seconds.
+- The status bar dot is a tiny clock of today in your path colours.
+- The running row shows when it started: "14:05 · 1:12:04".
+
+**Review that keeps its place.**
+
+- Review keeps its view and dates after a restart.
+- Click a path in Review to see its entries in the diary. Right-click any path for "Show in diary".
+- Searching #math no longer finds #mathematics. path:School keeps to one path.
+- The diary shows "Show more" after 200 days instead of stopping.
+- Clearer empty states in Worth it, Where it went and Gaps.
+
+**Small things.**
+
+- Today turns to the new day at midnight, even with nothing running.
+- Switch is greyed out while nothing runs. Use Start.
+- Today's Tags section is open by default.
+- Delete asks the same question everywhere.
+- Totals update when the phone or a sync changes entries. The "Update today's totals" command is gone.
+- "Merge entries from conflict copies" shows only when there are copies.
+- The Review command is now "Open review".
+- Renaming a path in Settings uses the same picker as the rest of Hours.
+- Faster: month and year files are read once, and settings files only when they change.
+
 ## 0.3.1
 
 - Sidebar Jump reaches "How was it?" again: j stops on the faces, Add tag and Done, and h / l move along the faces. Esc still skips it.

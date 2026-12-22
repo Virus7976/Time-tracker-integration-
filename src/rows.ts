@@ -10,6 +10,7 @@ import { PathPicker } from "./picker";
 import { choiceFor, dot, pathText, rangeText, ratingChoices, ratingMark } from "./render";
 import { searchTag, TagsModal, wireTags } from "./tags";
 import { confirm } from "./ui";
+import { WAITING_PATH } from "./core/store";
 import { paintTags, pathColourMenu } from "./colours";
 import type HoursPlugin from "./main";
 
@@ -24,12 +25,32 @@ export function editEntry(plugin: HoursPlugin, e: DayEntry): void {
 	new EntryModal(plugin.app, plugin, e).open();
 }
 
+/** Fills a gap: pick what it was and it is saved at once. The Notice after offers Edit and Undo. */
 export function fillGap(plugin: HoursPlugin, date: string, g: Gap): void {
+	new PathPicker(plugin.app, plugin, (r) => void plugin.addBlock(r.path, g.start, g.end, date), {
+		allowAgo: false,
+		verb: "to fill",
+		newWord: "New: ",
+		placeholder: `What were you doing ${hhmm(g.start)} – ${hhmm(g.end)}?`,
+	}).open();
+}
+
+/** Puts this one entry on another path (a picker of your paths). Other entries keep theirs. */
+export function changePath(plugin: HoursPlugin, e: DayEntry): void {
 	new PathPicker(
 		plugin.app,
 		plugin,
-		(r) => new EntryModal(plugin.app, plugin, null, { date, start: g.start, end: g.end, path: r.path, rating: null, note: "" }).open(),
-		{ allowAgo: false, placeholder: `What were you doing ${hhmm(g.start)} – ${hhmm(g.end)}?` },
+		(r) => {
+			if (!r.path || r.path === e.path) return;
+			void plugin.store
+				.edit(e.date, e.id, { path: r.path })
+				.then(() => {
+					plugin.changed();
+					plugin.undoNotice(`Moved to ${r.path}.`, () => plugin.store.edit(e.date, e.id, { path: e.path }));
+				})
+				.catch((x) => new Notice(`Could not change: ${x instanceof Error ? x.message : String(x)}`));
+		},
+		{ allowAgo: false, placeholder: `Change ${e.shown} ${rangeText(e)} to…`, verb: "to change", newWord: "New: " },
 	).open();
 }
 
@@ -38,18 +59,18 @@ export function fillGap(plugin: HoursPlugin, date: string, g: Gap): void {
  * pick one to merge into), then a yes/no that says how many entries change. Children move with it.
  * Lines in the notes keep their text; the old name is kept as an old name of the new one.
  */
-export function renamePath(plugin: HoursPlugin, from: string): void {
+export function renamePath(plugin: HoursPlugin, from: string, after?: () => void): void {
 	new PathPicker(
 		plugin.app,
 		plugin,
-		(r) => void renameTo(plugin, from, r.path),
+		(r) => void renameTo(plugin, from, r.path).then((done) => done && after?.()),
 		{ allowAgo: false, placeholder: `Rename ${from} to…`, verb: "to rename", newWord: "Rename to ", exact: true },
 	).open();
 }
 
-async function renameTo(plugin: HoursPlugin, from: string, to: string): Promise<void> {
+async function renameTo(plugin: HoursPlugin, from: string, to: string): Promise<boolean> {
 	const store = plugin.store;
-	if (!to || to === from) return;
+	if (!to || to === from) return false;
 	const today = store.nowPoint().date;
 	const days = await store.days(addDays(today, -13), today);
 	const caseOnly = keyOf(to) === keyOf(from);
@@ -67,10 +88,22 @@ async function renameTo(plugin: HoursPlugin, from: string, to: string): Promise<
 		],
 		ok: merge ? "Merge" : "Rename",
 	});
-	if (ok !== "ok") return;
+	if (ok !== "ok") return false;
 	await store.rename(from, to);
+	// Today's totals use the new name at once.
+	await store.updateTotals([today]).catch(() => undefined);
 	plugin.changed();
 	new Notice(merge ? `Merged ${from} into ${to}.` : `Renamed ${from} to ${to}.`);
+	return true;
+}
+
+/** A day heading's menu: open the day's note, or add a block you forgot. */
+export function dayMenu(plugin: HoursPlugin, date: string, at: { x: number; y: number }): Menu {
+	const m = new Menu();
+	m.addItem((i) => i.setTitle("Add entry…").setIcon("plus").onClick(() => void plugin.addEntry(date)));
+	m.addItem((i) => i.setTitle("Open note").setIcon("file-text").onClick(() => void plugin.openDayNote(date)));
+	m.showAtPosition(at);
+	return m;
 }
 
 /** A path's menu (a Recent row): start it, or rename it. `onStart` runs just before it starts. */
@@ -86,7 +119,7 @@ export function pathMenu(plugin: HoursPlugin, path: string, at: { x: number; y: 
 			}),
 	);
 	m.addItem((i) => i.setTitle("Colour…").setIcon("palette").onClick(() => pathColourMenu(plugin, path, at, back)));
-	m.addItem((i) => i.setTitle("Rename path…").setIcon("pencil-line").onClick(() => renamePath(plugin, path)));
+	m.addItem((i) => i.setTitle("Rename path everywhere…").setIcon("pencil-line").onClick(() => renamePath(plugin, path)));
 	m.showAtPosition(at);
 	return m;
 }
@@ -120,7 +153,19 @@ export function badLinesRow(parent: HTMLElement, plugin: HoursPlugin, date: stri
 	});
 }
 
-async function openAtLine(plugin: HoursPlugin, path: string, line: number): Promise<void> {
+/** Opens the note an entry's line is in, with that line selected. */
+export async function openEntry(plugin: HoursPlugin, e: DayEntry): Promise<void> {
+	const own = plugin.store.sourceFor(e.date).path;
+	for (const path of [own, WAITING_PATH]) {
+		const f = plugin.app.vault.getFileByPath(path);
+		if (!f) continue;
+		const line = (await plugin.app.vault.cachedRead(f)).split("\n").findIndex((l) => l.includes(`^${e.id}`));
+		if (line >= 0) return openAtLine(plugin, path, line);
+	}
+	await plugin.openDayNote(e.date);
+}
+
+export async function openAtLine(plugin: HoursPlugin, path: string, line: number): Promise<void> {
 	const file = plugin.app.vault.getFileByPath(path);
 	if (!file) {
 		new Notice(`${path} is not there.`);
@@ -226,7 +271,10 @@ export function entryMenu(plugin: HoursPlugin, e: DayEntry, at: { x: number; y: 
 	const scale = plugin.store.shared.rating;
 	const m = new Menu();
 	m.addItem((i) => i.setTitle("Edit…").setIcon("pencil").onClick(() => editEntry(plugin, e)));
-	m.addItem((i) => i.setTitle("Rename path…").setIcon("pencil-line").onClick(() => renamePath(plugin, e.shown)));
+	m.addItem((i) => i.setTitle("Open note").setIcon("file-text").onClick(() => void openEntry(plugin, e)));
+	m.addSeparator();
+	m.addItem((i) => i.setTitle("Change path…").setIcon("folder-input").onClick(() => changePath(plugin, e)));
+	m.addItem((i) => i.setTitle("Rename path everywhere…").setIcon("pencil-line").onClick(() => renamePath(plugin, e.shown)));
 	m.addItem((i) => i.setTitle("Colour…").setIcon("palette").onClick(() => pathColourMenu(plugin, e.shown, at)));
 	if (scale !== "off") {
 		m.addSeparator();
@@ -256,12 +304,7 @@ export function entryMenu(plugin: HoursPlugin, e: DayEntry, at: { x: number; y: 
 			.setTitle("Delete")
 			.setIcon("trash-2")
 			.setWarning(true)
-			.onClick(async () => {
-				const ok = await confirm(plugin.app, { title: "Delete entry?", body: `${e.shown} · ${rangeText(e)} · ${duration(e.min)}`, ok: "Delete", warning: true });
-				if (ok !== "ok") return;
-				await plugin.store.remove(e.date, e.id);
-				plugin.changed();
-			}),
+			.onClick(() => void plugin.deleteEntry(e)),
 	);
 	m.showAtPosition(at);
 	return m;
@@ -388,6 +431,8 @@ export interface SectionOptions {
 	/** Extra classes on the tree item and on its row (core Search's look: "search-result" / "search-result-file-title"). */
 	itemCls?: string;
 	selfCls?: string;
+	/** Right-click (or long press) on the heading. */
+	menu?: (at: { x: number; y: number }) => Menu | void;
 }
 
 /**
@@ -421,6 +466,7 @@ export function section(parent: HTMLElement, key: string, title: string, collaps
 			flip();
 		}
 	});
+	if (o.menu) onMenu(self, o.menu);
 	return kids;
 }
 

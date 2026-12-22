@@ -440,3 +440,51 @@ test("undo of a switch removes the new entry and lets the old one run again", as
 	assert.equal(await s.running(), null);
 	assert.deepEqual((await s.day("2026-12-19")).entries.map((e) => e.path), ["Read"]);
 });
+
+test("restore puts a deleted entry back with its id and device", async () => {
+	const v = vault();
+	const c = new Clock("2026-12-19 09:00");
+	const s = makeStore(v, c);
+	await s.loadShared();
+	await s.start("Read");
+	c.set("2026-12-19 09:40");
+	await s.stop();
+	const before = v.get("Daily/2026-12-19.md")!;
+	const [e] = (await s.day("2026-12-19")).entries;
+	await s.remove(e.date, e.id);
+	assert.equal((await s.day("2026-12-19")).entries.length, 0);
+	await s.restore(e);
+	assert.equal(v.get("Daily/2026-12-19.md"), before, "the note is as it was");
+	await s.restore(e);
+	assert.equal((await s.day("2026-12-19")).entries.length, 1, "twice adds nothing");
+});
+
+test("usualNow names a path started near this hour on 3 or more days", async () => {
+	const lines = (path: string, at: string) => `# Time\n%% hours desk %%\n- ${at} – 18:00 **${path}** ^t${at.replace(":", "")}\n%% /hours desk %%\n`;
+	const v = vault({
+		"Daily/2026-12-15.md": lines("Gym", "17:10"),
+		"Daily/2026-12-16.md": lines("Gym", "16:40"),
+		"Daily/2026-12-17.md": lines("Read", "17:00"),
+	});
+	const c = new Clock("2026-12-19 17:00");
+	const s = makeStore(v, c);
+	await s.loadShared();
+	assert.equal(await s.usualNow(), null, "two days is not a habit");
+	v.put("Daily/2026-12-18.md", lines("Gym", "17:30"));
+	assert.equal(await s.usualNow(), "Gym");
+	c.set("2026-12-19 08:00");
+	assert.equal(await s.usualNow(), null, "nothing near 8:00");
+});
+
+test("a month file is parsed once for all its dates", async () => {
+	const month = "---\ntags: [hours-log]\n---\n%% hours desk %%\n## 2026-12-01\n- 09:00 – 10:00 **Read** ^tm1\n## 2026-12-02\n- 09:00 – 09:30 **Gym** ^tm2\n%% /hours desk %%\n";
+	const v = vault({ [SHARED_PATH]: "---\nstorage: month\n---\n", "Obsi/ObsiTime/2026-12.md": month });
+	const s = makeStore(v, new Clock("2026-12-19 14:10"));
+	await s.loadShared();
+	const days = await s.days("2026-12-01", "2026-12-31");
+	assert.equal(days[0].total, 60);
+	assert.equal(days[1].total, 30);
+	assert.equal(v.reads.get("Obsi/ObsiTime/2026-12.md"), 1, "one read for a month of dates");
+	v.put("Obsi/ObsiTime/2026-12.md", month.replace("^tm2", "^tm2\n- 11:00 – 11:15 **Walk** ^tm3"));
+	assert.equal((await s.day("2026-12-02")).total, 45, "a change outside is read again");
+});

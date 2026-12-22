@@ -1,15 +1,16 @@
-import { Events, Notice, Plugin, TFile, type WorkspaceLeaf } from "obsidian";
+import { Events, Menu, Notice, Plugin, TFile, type WorkspaceLeaf } from "obsidian";
 import { worthAsking } from "./core/ask";
 import type { DailyConfig } from "./core/daily";
-import type { DayEntry } from "./core/day";
+import type { Day, DayEntry } from "./core/day";
 import { cleanDevice } from "./core/doc";
 import { askAfter, SHARED_PATH } from "./core/shared";
 import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
 import { addTag, tagsOf } from "./core/tags";
 import { TimeStore, WAITING_PATH, type Started } from "./core/store";
-import { addDays, clock, ymd } from "./core/time";
+import { addDays, clock, DAY, duration, hhmm, ymd } from "./core/time";
 import { HoursApi } from "./api";
 import { HoursBlock } from "./block";
+import { EntryModal } from "./edit";
 import { momentFormatter, readDailyFiles, VaultIo } from "./io";
 import { PathPicker } from "./picker";
 import { Reflection } from "./reflect";
@@ -20,6 +21,7 @@ import { TagPicker } from "./tags";
 import { TODAY_VIEW, TodayView } from "./today";
 import { refreshSwitcher } from "./winSwitcher";
 import { askText, confirm } from "./ui";
+import { rangeText } from "./render";
 
 export interface Prefs {
 	/** This device's region name. */
@@ -67,6 +69,10 @@ export default class HoursPlugin extends Plugin {
 	private lastMinute = -1;
 	private today = "";
 	private refreshTimer = 0;
+	/** Fires at the next midnight, so an idle Today turns the page too. */
+	private midnightTimer = 0;
+	/** The daily notes settings files as last read (times and sizes), so they are read again only when they change. */
+	private configStamp = "";
 	/** The exact start of an entry started here, for a timer that starts at 0:00. */
 	private startedAt: { id: string; ms: number } | null = null;
 	private ready = false;
@@ -119,6 +125,11 @@ export default class HoursPlugin extends Plugin {
 		this.statusEl.setAttr("data-tooltip-position", "top");
 		this.statusEl.hide();
 		this.registerDomEvent(this.statusEl, "click", () => this.pick());
+		// Right-click: what you do to what runs, without opening anything first.
+		this.registerDomEvent(this.statusEl, "contextmenu", (ev) => {
+			ev.preventDefault();
+			this.runningMenu().showAtMouseEvent(ev);
+		});
 
 		this.addRibbonIcon("timer", "Open today", () => void this.openToday());
 		this.addCommands();
@@ -127,6 +138,7 @@ export default class HoursPlugin extends Plugin {
 		this.register(() => {
 			window.clearInterval(this.ticker);
 			window.clearTimeout(this.refreshTimer);
+			window.clearTimeout(this.midnightTimer);
 			this.reflection.close();
 			this.sync.cancel();
 		});
@@ -139,6 +151,7 @@ export default class HoursPlugin extends Plugin {
 		await this.store.loadShared();
 		this.ready = true;
 		const onFile = (path: string) => {
+			this.store.forget(path);
 			if (path === SHARED_PATH || this.store.isOurs(path)) void this.noteChanged(path);
 			if (path === SHARED_PATH)
 				void this.store.loadShared().then(() => {
@@ -171,6 +184,7 @@ export default class HoursPlugin extends Plugin {
 		await this.store.resolveRecent().catch(() => undefined);
 		if (this.app.vault.getFileByPath(WAITING_PATH)) await this.store.flushWaiting();
 		await this.refresh();
+		this.armMidnight();
 		this.settingTab.update();
 		await this.noteRecentLines().catch(() => undefined);
 		// A saved Windows switcher from an older version (or older settings) is brought up to date.
@@ -191,7 +205,12 @@ export default class HoursPlugin extends Plugin {
 		const lines = f ? hoursLines(await this.app.vault.cachedRead(f)) : "";
 		const was = this.seenLines.get(path);
 		this.seenLines.set(path, lines);
-		if (!ours && lines !== (was ?? "")) this.sync.kick();
+		if (!ours && lines !== (was ?? "")) {
+			this.sync.kick();
+			// Entries changed outside Hours (the phone, the Windows switcher, a pull): the totals follow.
+			const date = this.store.dateOf(path);
+			if (date && this.store.isTotalsWriter()) void this.store.updateTotals([date]).catch(() => undefined);
+		}
 	}
 
 	/** Notes the entry lines of the last few days, so the first outside change to them is seen as one. */
@@ -206,9 +225,24 @@ export default class HoursPlugin extends Plugin {
 
 	/** Re-reads Obsidian's daily notes settings (they can change at any time). */
 	async reloadConfig() {
+		const stamp = await this.configFilesStamp();
+		if (stamp !== null && stamp === this.configStamp) return;
 		const r = await readDailyFiles(this.app);
+		this.configStamp = stamp ?? "";
 		this.daily = r.daily;
 		this.formats = { dateFormat: r.dateFormat, timeFormat: r.timeFormat };
+	}
+
+	/** The times and sizes of the settings files readDailyFiles reads; null when they cannot be checked. */
+	private async configFilesStamp(): Promise<string | null> {
+		const dir = this.app.vault.configDir;
+		const files = ["daily-notes.json", "plugins/periodic-notes/data.json", "community-plugins.json", "templates.json"];
+		try {
+			const stats = await Promise.all(files.map((f) => this.app.vault.adapter.stat(`${dir}/${f}`)));
+			return stats.map((st) => (st ? `${st.mtime}:${st.size}` : "-")).join("|");
+		} catch {
+			return null;
+		}
 	}
 
 	async savePrefs() {
@@ -260,6 +294,18 @@ export default class HoursPlugin extends Plugin {
 		return Date.now() - new Date(y, m - 1, d, Math.floor(e.start / 60), e.start % 60).getTime();
 	}
 
+	/** One timeout to the next midnight, armed again each time: crossing it changes what "today" means, idle or not. */
+	private armMidnight() {
+		window.clearTimeout(this.midnightTimer);
+		const now = new Date();
+		const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+		this.midnightTimer = window.setTimeout(() => {
+			this.today = ymd(new Date());
+			void this.refresh();
+			this.armMidnight();
+		}, next.getTime() - now.getTime());
+	}
+
 	/** One interval, only while something runs. Nothing at all when idle. */
 	private updateTicker() {
 		const want = !!this.running;
@@ -277,7 +323,11 @@ export default class HoursPlugin extends Plugin {
 		this.events.trigger("tick");
 		const m = Math.floor(Date.now() / 60000);
 		if (m !== this.lastMinute) {
-			if (this.lastMinute >= 0) this.events.trigger("minute");
+			if (this.lastMinute >= 0) {
+				this.events.trigger("minute");
+				const ring = this.statusEl.querySelector<HTMLElement>(".hours-status-dot");
+				if (ring) void this.drawDayRing(ring);
+			}
 			this.lastMinute = m;
 			// Crossing midnight changes what "today" means everywhere.
 			const today = ymd(new Date());
@@ -294,8 +344,9 @@ export default class HoursPlugin extends Plugin {
 		}
 		this.statusEl.empty();
 		this.statusEl.show();
-		const d = this.statusEl.createSpan({ cls: "hours-dot" });
+		const d = this.statusEl.createSpan({ cls: "hours-dot hours-status-dot" });
 		paintPath(d, r.shown, this.store.rowMap());
+		void this.drawDayRing(d);
 		this.statusEl.createSpan({ cls: "hours-status-path", text: r.shown });
 		this.statusEl.createSpan({ cls: "hours-status-time" });
 		this.drawStatusTime();
@@ -308,17 +359,21 @@ export default class HoursPlugin extends Plugin {
 
 	// ------------------------------------------------------------ Actions
 
-	/** The path picker. `onPick` runs when a path is chosen, before it starts. */
+	/**
+	 * The path picker. `onPick` runs when something is chosen, before it happens. A path starts (with Undo);
+	 * "math 13:00-14:10" adds that block; the Stop row stops.
+	 */
 	pick(onPick?: () => void) {
 		new PathPicker(this.app, this, (r) => {
 			onPick?.();
-			void this.startPath(r.path, r.ago);
+			if (r.stop) void this.stopNow();
+			else if (r.range) void this.addBlock(r.path, r.range.start, r.range.end);
+			else void this.startPath(r.path, r.ago, { undo: true });
 		}).open();
 	}
 
 	/**
-	 * Starts a path, ending what runs. `undo`: a one-click switch (a Recent row), so a Notice offers to take
-	 * it back.
+	 * Starts a path, ending what runs. `undo`: a Notice offers to take it back for a few seconds.
 	 */
 	async startPath(path: string, ago = 0, o: { undo?: boolean } = {}) {
 		const before = this.startedAt;
@@ -327,26 +382,32 @@ export default class HoursPlugin extends Plugin {
 		try {
 			const r = await this.store.start(path, at);
 			this.startedAt = ago > 0 ? null : { id: r.entry.id, ms: at.getTime() };
-			if (r.ended) {
-				this.maybeReflect(r.ended, before);
-				if (o.undo) this.undoNotice(r, before);
-			}
+			if (r.ended) this.maybeReflect(r.ended, before);
+			if (o.undo) this.undoNotice(r.ended ? `Switched to ${r.entry.path}.` : `Started ${r.entry.path}.`, () => this.undoSwitch(r, before));
 		} catch (e) {
 			new Notice(`Could not start: ${e instanceof Error ? e.message : String(e)}`);
 		}
 		this.changed();
 	}
 
-	/** "Switched to School/Math. Undo" for a few seconds after a one-click switch. */
-	private undoNotice(r: Started, before: { id: string; ms: number } | null) {
+	/**
+	 * "Switched to School/Math. Undo" for a few seconds. `more` adds a second button (like Edit) before Undo.
+	 */
+	undoNotice(text: string, undo: () => Promise<void>, more?: { label: string; go: () => void }) {
 		const frag = createFragment();
-		frag.createSpan({ text: `Switched to ${r.entry.path}.` });
-		const undo = frag.createEl("button", { cls: "hours-notice-undo", text: "Undo" });
+		frag.createSpan({ text });
+		const extra = more ? frag.createEl("button", { cls: "hours-notice-undo", text: more.label }) : null;
+		const btn = frag.createEl("button", { cls: "hours-notice-undo", text: "Undo" });
 		const n = new Notice(frag, 8000);
-		undo.addEventListener("click", (ev) => {
+		extra?.addEventListener("click", (ev) => {
 			ev.stopPropagation();
 			n.hide();
-			void this.undoSwitch(r, before);
+			more!.go();
+		});
+		btn.addEventListener("click", (ev) => {
+			ev.stopPropagation();
+			n.hide();
+			void undo().catch((e) => new Notice(`Could not undo: ${e instanceof Error ? e.message : String(e)}`)).finally(() => this.changed());
 		});
 	}
 
@@ -356,24 +417,155 @@ export default class HoursPlugin extends Plugin {
 			if (this.reflecting?.id === r.ended.id) this.reflecting = null;
 			this.reflection.dismiss(r.ended.id);
 		}
-		try {
-			await this.store.undoStart(r);
-			this.startedAt = before;
-		} catch (e) {
-			new Notice(`Could not undo: ${e instanceof Error ? e.message : String(e)}`);
-		}
-		this.changed();
+		await this.store.undoStart(r);
+		this.startedAt = before;
 	}
 
 	async stopNow() {
 		const before = this.startedAt;
 		try {
 			const ended = await this.store.stop();
-			if (ended) this.maybeReflect(ended, before);
+			if (ended) {
+				this.maybeReflect(ended, before);
+				this.undoNotice(`Stopped ${ended.shown} · ${duration(ended.min)}.`, async () => {
+					if (this.reflecting?.id === ended.id) this.reflecting = null;
+					this.reflection.dismiss(ended.id);
+					await this.store.edit(ended.date, ended.id, { end: null });
+					this.startedAt = before;
+				});
+			}
 		} catch (e) {
 			new Notice(`Could not stop: ${e instanceof Error ? e.message : String(e)}`);
 		}
 		this.changed();
+	}
+
+	/** Deletes an entry after one question, then offers Undo. The same from every menu and the edit box. */
+	async deleteEntry(e: DayEntry): Promise<boolean> {
+		const ok = await confirm(this.app, { title: "Delete entry?", body: `${e.shown} · ${rangeText(e)} · ${duration(e.min)}`, ok: "Delete", warning: true });
+		if (ok !== "ok") return false;
+		try {
+			await this.store.remove(e.date, e.id);
+		} catch (x) {
+			new Notice(`Could not delete: ${x instanceof Error ? x.message : String(x)}`);
+			return false;
+		}
+		this.changed();
+		this.undoNotice(`Deleted ${e.shown}.`, () => this.store.restore(e));
+		return true;
+	}
+
+	/**
+	 * Adds a finished block, like "math 13:00-14:10" typed in the picker: today, or yesterday when that time
+	 * has not come yet today. A Notice offers Edit and Undo.
+	 */
+	async addBlock(path: string, start: number, end: number, date?: string) {
+		const now = this.store.nowPoint();
+		const day = date ?? (start > now.minute ? addDays(now.date, -1) : now.date);
+		if (day === now.date && end > now.minute) {
+			new Notice(`${hhmm(end % DAY)} has not come yet. Add a block that is over.`);
+			return;
+		}
+		const run = this.running;
+		if (run && run.date === day && start >= run.start) {
+			new Notice(`That would end ${run.shown} at ${hhmm(start)}. Stop it first, or pick an earlier time.`);
+			return;
+		}
+		try {
+			const added = await this.store.add(day, { start, end, path, rating: null, note: "" });
+			this.changed();
+			const when = day === now.date ? "" : day === addDays(now.date, -1) ? " yesterday" : ` on ${day}`;
+			this.undoNotice(`Added ${added.path} ${hhmm(start)} – ${hhmm(end % DAY)}${when}.`, () => this.store.remove(day, added.id), { label: "Edit", go: () => void this.editById(day, added.id) });
+		} catch (e) {
+			new Notice(`Could not add: ${e instanceof Error ? e.message : String(e)}`);
+		}
+	}
+
+	/** Opens the edit box on an entry by its id. */
+	async editById(date: string, id: string) {
+		const e = (await this.store.day(date)).entries.find((x) => x.id === id);
+		if (e) new EntryModal(this.app, this, e).open();
+	}
+
+	/**
+	 * The Add entry box for a block you forgot. Today: the last half hour. Another day: half an hour after
+	 * its last entry.
+	 */
+	async addEntry(date?: string) {
+		const now = this.store.nowPoint();
+		const d = date ?? now.date;
+		let start: number, end: number;
+		const run = this.running;
+		if (d === now.date && run && run.date === d) {
+			end = run.start;
+			start = Math.max(0, end - 30);
+		} else if (d === now.date) {
+			end = now.minute;
+			start = Math.max(0, end - 30);
+		} else {
+			const day: Day = await this.store.day(d);
+			const last = day.entries.reduce((m, e) => Math.max(m, e.until), -1);
+			start = last >= 0 && last < DAY - 30 ? last : 9 * 60;
+			end = start + 30;
+		}
+		new EntryModal(this.app, this, null, { date: d, start, end, path: "", rating: null, note: "" }).open();
+	}
+
+	/** Opens the note a date's entries are in (its daily note, or the month or year file). */
+	async openDayNote(date: string = this.store.nowPoint().date) {
+		const path = this.store.sourceFor(date).path;
+		let file = this.app.vault.getFileByPath(path);
+		if (!file && this.store.shared.storage === "daily-note") {
+			const made = await this.store.ensureDaily(date).catch(() => null);
+			file = made ? this.app.vault.getFileByPath(made) : null;
+		}
+		if (!file) {
+			new Notice(`No note for ${date} yet.`);
+			return;
+		}
+		await this.app.workspace.getLeaf(false).openFile(file, { active: true });
+	}
+
+	/** The menu of what runs: on the status bar's right-click. */
+	runningMenu(): Menu {
+		const m = new Menu();
+		const run = this.running;
+		if (run) {
+			m.addItem((i) => i.setTitle("Stop").setIcon("square").onClick(() => void this.stopNow()));
+			m.addItem((i) => i.setTitle("Add note").setIcon("pencil").onClick(() => void this.noteRunning()));
+			m.addItem((i) => i.setTitle("Add tag").setIcon("tag").onClick(() => void this.tagRunning()));
+			m.addSeparator();
+		}
+		m.addItem((i) => i.setTitle("Open today").setIcon("timer").onClick(() => void this.openToday()));
+		return m;
+	}
+
+	/**
+	 * The status bar dot, as a tiny clock of today: each tracked stretch in its path's colour around a 24-hour
+	 * ring, the dot of what runs in the middle.
+	 */
+	private async drawDayRing(dot: HTMLElement) {
+		const day = await this.store.day(this.store.nowPoint().date).catch(() => null);
+		if (!day || !dot.isConnected || !day.entries.length) return;
+		const rows = this.store.rowMap();
+		const probe = createSpan();
+		const stops: string[] = [];
+		const sorted = [...day.entries].sort((a, b) => a.start - b.start);
+		let at = 0;
+		const pct = (m: number) => `${((Math.min(DAY, Math.max(0, m)) / DAY) * 100).toFixed(2)}%`;
+		for (const e of sorted) {
+			const s = Math.max(e.start, at), t = Math.min(DAY, e.until);
+			if (t <= s) continue;
+			paintPath(probe, e.shown, rows);
+			const c = probe.style.getPropertyValue("--hours-c") || "var(--text-faint)";
+			if (s > at) stops.push(`transparent ${pct(at)} ${pct(s)}`);
+			stops.push(`${c} ${pct(s)} ${pct(t)}`);
+			at = t;
+		}
+		if (at < DAY) stops.push(`transparent ${pct(at)} 100%`);
+		dot.addClass("has-ring");
+		dot.setCssProps({ "--hours-ring": `conic-gradient(${stops.join(", ")})` });
+		dot.setAttr("aria-hidden", "true");
 	}
 
 	/**
@@ -500,15 +692,6 @@ export default class HoursPlugin extends Plugin {
 		this.changed();
 	}
 
-	async updateTotals() {
-		if (!this.store.isTotalsWriter()) {
-			new Notice(this.store.shared.totals ? `Totals are written by ${this.store.totalsWriter()}. Change it in Settings → Hours.` : "Totals are off in Settings → Hours.");
-			return;
-		}
-		await this.store.updateTotals([this.store.nowPoint().date]);
-		new Notice("Totals updated.");
-	}
-
 	async openToday() {
 		const leaf = this.app.workspace.getLeavesOfType(TODAY_VIEW)[0] ?? this.app.workspace.getRightLeaf(false);
 		if (!leaf) return;
@@ -538,7 +721,17 @@ export default class HoursPlugin extends Plugin {
 		this.addCommand({ id: "note", name: "Add note", checkCallback: whileRunning(() => void this.noteRunning()) });
 		this.addCommand({ id: "tag", name: "Add tag", checkCallback: whileRunning(() => void this.tagRunning()) });
 		this.addCommand({ id: "open-today", name: "Open today", callback: () => void this.openToday() });
-		this.addCommand({ id: "open-review", name: "Review", callback: () => void this.openReview() });
+		this.addCommand({ id: "open-review", name: "Open review", callback: () => void this.openReview() });
+		this.addCommand({ id: "add-entry", name: "Add entry…", checkCallback: (checking) => {
+			if (!this.ready) return false;
+			if (!checking) void this.addEntry();
+			return true;
+		} });
+		this.addCommand({ id: "open-todays-note", name: "Open today's note", checkCallback: (checking) => {
+			if (!this.ready) return false;
+			if (!checking) void this.openDayNote();
+			return true;
+		} });
 		this.addCommand({
 			id: "day-off",
 			name: "Day off today: no phone reminders",
@@ -548,8 +741,16 @@ export default class HoursPlugin extends Plugin {
 				return true;
 			},
 		});
-		this.addCommand({ id: "merge-copies", name: "Merge entries from conflict copies", callback: () => void this.mergeCopies() });
-		this.addCommand({ id: "update-totals", name: "Update today's totals", callback: () => void this.updateTotals() });
+		// Only when there is something to merge.
+		this.addCommand({
+			id: "merge-copies",
+			name: "Merge entries from conflict copies",
+			checkCallback: (checking) => {
+				if (!this.ready || !this.store.conflictCopies().length) return false;
+				if (!checking) void this.mergeCopies();
+				return true;
+			},
+		});
 	}
 }
 

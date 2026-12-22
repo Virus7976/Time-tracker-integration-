@@ -197,19 +197,13 @@ export class EntryModal extends Modal {
 		// ---- Footer, as in Obsidian's own pop-ups: Delete on the left, Cancel and Save on the right.
 		const bar = contentEl.createDiv({ cls: "modal-button-container hours-edit-buttons" });
 		if (this.entry) {
-			let sure = false;
+			// The same question as Delete in a row's menu, then Undo in a notice.
+			const entry = this.entry;
 			const del = new ButtonComponent(bar)
 				.setButtonText("Delete")
 				.setDestructive()
 				.onClick(async () => {
-					if (!sure) {
-						sure = true;
-						del.setButtonText("Delete for good?");
-						return;
-					}
-					await this.plugin.store.remove(this.entry!.date, this.entry!.id);
-					this.plugin.changed();
-					this.close();
+					if (await this.plugin.deleteEntry(entry)) this.close();
 				});
 			del.buttonEl.addClass("hours-edit-delete");
 		}
@@ -221,7 +215,13 @@ export class EntryModal extends Modal {
 		this.check();
 		// Open with the keyboard on the pop-up, not in the path box: the suggestions do not cover the form
 		// before you type, and Tab goes to the first box.
+		// A new entry with no path yet: the keyboard starts in the path box, since that is the one thing to type.
+		const blank = !this.entry && !this.d.path;
 		this.modalEl.win.setTimeout(() => {
+			if (blank) {
+				contentEl.querySelector<HTMLInputElement>(".hours-edit-path")?.focus();
+				return;
+			}
 			const a = this.modalEl.doc.activeElement;
 			if (a && a !== this.modalEl && !isTextBox(a) && this.modalEl.contains(a)) return;
 			this.modalEl.tabIndex = -1;

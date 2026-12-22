@@ -16,7 +16,7 @@ import { clock, duration, hhmm } from "./core/time";
 import type { PathRow } from "./core/paths";
 import { dayBar, dot, icon, moodBar, pathText } from "./render";
 import { colourDot, paintTags, tagColour } from "./colours";
-import { badLinesRow, editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, pathMenu, rowKeys, section } from "./rows";
+import { badLinesRow, dayMenu, editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, pathMenu, rowKeys, section } from "./rows";
 import { tagChips, tagMenu } from "./tags";
 import type HoursPlugin from "./main";
 
@@ -40,7 +40,7 @@ export class TodayView extends ItemView {
 	private again = false;
 	private part = new Component();
 	/** Sections folded shut in this panel. */
-	private collapsed = new Set<string>(["tags"]);
+	private collapsed = new Set<string>();
 	/** "Show only this tag": today's bar and list show only entries with it. */
 	private filter: string | null = null;
 	/** Header buttons in fixed places: Start or Stop (one place), Switch, Tag, Note, Review. */
@@ -94,7 +94,7 @@ export class TodayView extends ItemView {
 		const nav = (name: string, label: string, go: () => void) => icon(buttons, name, label, go, "clickable-icon nav-action-button");
 		this.head = {
 			run: nav("play", "Start…", () => this.startOrStop()),
-			switch: nav("arrow-left-right", "Switch…", () => this.plugin.pick(() => (this.homeNext = true))),
+			switch: nav("arrow-left-right", "Switch…", () => this.plugin.running && this.plugin.pick(() => (this.homeNext = true))),
 			tag: nav("tag", "Add tag", () => this.plugin.running && this.openTag?.()),
 			note: nav("pencil", "Add note", () => this.openNote()),
 		};
@@ -190,8 +190,8 @@ export class TodayView extends ItemView {
 	}
 
 	/** A collapsible section, the way Backlinks shows "Linked mentions". Returns where its rows go. */
-	private section(parent: HTMLElement, key: string, title: string, flair = ""): HTMLElement {
-		return section(parent, key, title, this.collapsed, { flair });
+	private section(parent: HTMLElement, key: string, title: string, flair = "", menu?: (at: { x: number; y: number }) => void): HTMLElement {
+		return section(parent, key, title, this.collapsed, { flair, ...(menu ? { menu } : {}) });
 	}
 
 	// ------------------------------------------------------------ How was it?
@@ -369,7 +369,8 @@ export class TodayView extends ItemView {
 				setIcon(h.run, run ? "square" : "play");
 				h.run.setAttr("aria-label", run ? "Stop" : "Start…");
 			}
-			for (const el of [h.tag, h.note]) {
+			// Start already opens the picker while idle, so Switch waits for something to switch from.
+			for (const el of [h.switch, h.tag, h.note]) {
 				el.toggleClass("is-disabled", !run);
 				el.setAttr("aria-disabled", String(!run));
 			}
@@ -386,7 +387,10 @@ export class TodayView extends ItemView {
 			const inner = top.createDiv({ cls: "tree-item-inner" });
 			dot(inner, run.shown, rows);
 			pathText(inner, run.shown, "hours-now-path");
-			this.timeEl = top.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair hours-now-time", text: clock(this.plugin.elapsed()) });
+			// "14:05 · 1:12:04": when it began, then how long it has run.
+			const flair = top.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair hours-now-flair" });
+			flair.createSpan({ cls: "hours-now-since", text: `${hhmm(run.start)} · ` });
+			this.timeEl = flair.createSpan({ cls: "hours-now-time", text: clock(this.plugin.elapsed()) });
 			top.addEventListener("click", () => editEntry(this.plugin, run));
 			top.addEventListener("keydown", (ev) => {
 				if (ev.key === "Enter" || ev.key === " ") {
@@ -497,7 +501,7 @@ export class TodayView extends ItemView {
 		if (f && !day.entries.some((e) => hasTag(e.note, f))) this.filter = null;
 		const filter = this.filter;
 		const shows = (e: DayEntry) => !filter || hasTag(e.note, filter);
-		const box = this.section(b, "today", "Today", day.total ? duration(day.total) : "");
+		const box = this.section(b, "today", "Today", day.total ? duration(day.total) : "", (at) => dayMenu(this.plugin, day.date, at));
 		this.totalEl = box.parentElement?.querySelector<HTMLElement>(":scope > .hours-section-title .tree-item-flair") ?? null;
 		this.barEl = this.makeBar(box, day, rows);
 		if (filter) this.filterRow(box, filter, day.entries.filter(shows));

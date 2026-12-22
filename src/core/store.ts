@@ -64,6 +64,8 @@ interface FileIndex {
 	size: number;
 	byDate: Map<string, DocEntry[]>;
 	bad: Map<string, number>;
+	/** A daily note, parsed for this one date (its lines carry no day headings). */
+	date?: string;
 }
 
 /** What every date reads besides its own file: Waiting (daily-note mode) and the archive files. */
@@ -99,8 +101,10 @@ export class TimeStore {
 	/** Paths seen in entries this session, by key. */
 	seen = new Map<string, string>();
 	private queue: Promise<unknown> = Promise.resolve();
-	/** Parsed Waiting and archive files, by path; good while the file's time and size stay the same. */
+	/** Parsed files (Waiting, archives, month and year files, daily notes), by path; good while the file's time and size stay the same. */
 	private files = new Map<string, FileIndex>();
+	/** Parses under way, so dates read together share one. */
+	private loading = new Map<string, Promise<FileIndex | null>>();
 	/** Entries in the git conflicts the last write merged, or -1 (see resolved). */
 	private lastMerge = -1;
 	/**
@@ -414,30 +418,47 @@ export class TimeStore {
 	 * A file with day headings (Waiting, an archive), parsed once and kept while its time and size stay the
 	 * same. A file whose time is not known is read every time. Null when it is not there.
 	 */
-	private async indexed(path: string): Promise<FileIndex | null> {
+	private indexed(path: string, date?: string): Promise<FileIndex | null> {
 		const m = this.io.mtime(path);
 		const size = m !== 0 ? this.io.size(path) : -1;
 		const had = this.files.get(path);
-		if (m !== 0 && had && had.mtime === m && had.size === size) return had;
+		if (m !== 0 && had && had.mtime === m && had.size === size && had.date === date) return Promise.resolve(had);
+		// Many dates of one file read at once (a month in Review) share one read and parse.
+		const key = `${path}\n${date ?? ""}\n${m}\n${size}`;
+		const going = m !== 0 ? this.loading.get(key) : undefined;
+		if (going) return going;
+		const p = this.parseFile(path, m, size, date).finally(() => this.loading.delete(key));
+		if (m !== 0) this.loading.set(key, p);
+		return p;
+	}
+
+	private async parseFile(path: string, m: number, size: number, date?: string): Promise<FileIndex | null> {
 		const text = await this.io.read(path);
 		if (text === null) {
 			this.files.delete(path);
 			return null;
 		}
 		const l = new Lines(this.view(path, text));
-		const p = parseDoc(l);
 		const byDate = new Map<string, DocEntry[]>();
-		for (const e of p.entries) {
-			const list = byDate.get(e.date);
-			if (list) list.push(e);
-			else byDate.set(e.date, [e]);
-		}
 		const bad = new Map<string, number>();
-		for (const b of p.bad) {
-			const d = dayAbove(l, b.line);
-			if (d) bad.set(d, (bad.get(d) ?? 0) + 1);
+		if (date !== undefined) {
+			// A daily note: every readable line is this date's, and every unreadable line counts for it.
+			const p = parseDoc(l, date);
+			byDate.set(date, p.entries.filter((e) => e.date === date));
+			bad.set(date, p.bad.length);
+		} else {
+			const p = parseDoc(l);
+			for (const e of p.entries) {
+				const list = byDate.get(e.date);
+				if (list) list.push(e);
+				else byDate.set(e.date, [e]);
+			}
+			for (const b of p.bad) {
+				const d = dayAbove(l, b.line);
+				if (d) bad.set(d, (bad.get(d) ?? 0) + 1);
+			}
 		}
-		const idx: FileIndex = { path, mtime: m, size, byDate, bad };
+		const idx: FileIndex = { path, mtime: m, size, byDate, bad, ...(date !== undefined ? { date } : {}) };
 		if (m !== 0) this.files.set(path, idx);
 		else this.files.delete(path);
 		return idx;
@@ -472,18 +493,16 @@ export class TimeStore {
 		const out: DocEntry[] = [];
 		const ids = new Set<string>();
 		let bad = 0;
-		const raw = await this.io.read(src.path);
-		if (raw !== null) {
-			const text = this.view(src.path, raw);
-			const p = parseDoc(text, src.dayHeadings ? "" : date);
+		// Parsed once per change of the file: a month or year file serves every date in it from one parse.
+		const own = await this.indexed(src.path, src.dayHeadings ? undefined : date);
+		if (own) {
 			// Every line of the date's own file counts, even two with one id (one per device).
-			for (const e of p.entries)
-				if (e.date === date) {
-					out.push(e);
-					ids.add(e.id);
-				}
+			for (const e of own.byDate.get(date) ?? []) {
+				out.push(e);
+				ids.add(e.id);
+			}
 			// Unreadable lines: in a daily note all count; in a shared file only the ones under this day.
-			bad += src.dayHeadings ? countBadFor(text, date) : p.bad.length;
+			bad += own.bad.get(date) ?? 0;
 		}
 		if (x.waiting && this.shared.storage === "daily-note") {
 			for (const e of x.waiting.byDate.get(date) ?? []) {
@@ -549,6 +568,11 @@ export class TimeStore {
 	}
 
 	/** What is running now on any device: the newest entry with no end and nothing started after it. */
+	/** Drops a file's parsed copy, so the next read parses it again. For changes made outside Hours. */
+	forget(path: string) {
+		this.files.delete(path);
+	}
+
 	async running(): Promise<DayEntry | null> {
 		return (await this.recentEnds()).filter((e) => e.running).pop() ?? null;
 	}
@@ -595,6 +619,31 @@ export class TimeStore {
 			}
 		}
 		return [...score.values()].sort((a, b) => b.n - a.n || a.last - b.last).slice(0, limit).map((s) => s.path);
+	}
+
+	/**
+	 * What you usually start around now: the path started within an hour of this time on the most of the
+	 * last 14 days, when that is at least 3 days. Null when no habit stands out.
+	 */
+	async usualNow(): Promise<string | null> {
+		const now = this.nowPoint();
+		const days = await this.days(addDays(now.date, -14), addDays(now.date, -1));
+		const hits = new Map<string, { path: string; days: number }>();
+		for (const d of days) {
+			const seenToday = new Set<string>();
+			for (const e of d.entries) {
+				const diff = Math.abs(e.start - now.minute);
+				if (Math.min(diff, DAY - diff) > 60) continue;
+				const k = keyOf(e.shown);
+				if (seenToday.has(k) || this.rowMap().get(k)?.archived) continue;
+				seenToday.add(k);
+				const h = hits.get(k) ?? { path: e.shown, days: 0 };
+				h.days++;
+				hits.set(k, h);
+			}
+		}
+		const best = [...hits.values()].sort((a, b) => b.days - a.days)[0];
+		return best && best.days >= 3 ? best.path : null;
 	}
 
 	// ------------------------------------------------------------ Writing
@@ -810,6 +859,20 @@ export class TimeStore {
 			await this.write(src, date, this.device, entry);
 			await this.totalsFor([date]);
 			return { ...entry, device: this.device, date, line: -1 };
+		});
+	}
+
+	/**
+	 * Puts a removed entry back as it was: same id, same device, same times. For "Undo" after a delete.
+	 * Nothing happens when an entry with that id is there already.
+	 */
+	restore(e: DocEntry): Promise<void> {
+		return this.serial(async () => {
+			if (await this.locate(e.date, e.id)) return;
+			const entry: Entry = { id: e.id, start: e.start, end: e.end, path: e.path, rating: e.rating, note: e.note, hasId: true };
+			const src = await this.writeTarget(e.date);
+			await this.write(src, e.date, cleanDevice(e.device) || this.device, entry);
+			await this.totalsFor([e.date]);
 		});
 	}
 
@@ -1101,12 +1164,6 @@ export class TimeStore {
 		});
 		return tp;
 	}
-}
-
-/** Unreadable lines under one day heading of a month or year file. */
-function countBadFor(text: string, date: string): number {
-	const l = new Lines(text);
-	return parseDoc(l).bad.filter((b) => dayAbove(l, b.line) === date).length;
 }
 
 /** The day heading above a line inside a region, or null when there is none before the region opens. */

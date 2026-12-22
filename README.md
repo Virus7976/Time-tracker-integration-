@@ -99,26 +99,32 @@ How it avoids merge conflicts: [obsi-core/docs/gitsync.md](https://github.com/Vi
 
 | Command | What it does |
 |---|---|
-| **Switch…** | Stops what runs and starts something else (or starts something when nothing runs). |
+| **Switch…** | Stops what runs and starts something else (or starts something when nothing runs). Type `-15` at the end to start it 15 minutes ago, or `13:00-14:10` to add a block you forgot. With nothing typed, the first row is **Stop** while something runs. |
 | **Stop** | Stops what runs. Only offered while something runs. |
 | **Add note** | Adds a line to what runs now. Only offered while something runs. |
 | **Add tag** | Tags what runs now. Only offered while something runs. |
 | **Open today** | Opens Today in the right side bar. |
-| **Review** | Opens Review in a tab. |
+| **Open review** | Opens Review in a tab. |
+| **Add entry…** | Adds a block you forgot. It starts as the last half hour. |
+| **Open today's note** | Opens the note today's entries are in. |
 | **Day off today: no phone reminders** | Only with the ObsiTime phone app: it sends no reminders today. Run it again to undo. |
-| **Merge entries from conflict copies** | Brings entries back from sync conflict copies, then moves the copies to the trash. |
-| **Update today's totals** | Writes today's totals into the daily note now. |
+| **Merge entries from conflict copies** | Brings entries back from sync conflict copies, then moves the copies to the trash. Only offered when there are copies. |
+
+Every start, stop, delete and added block shows a notice with **Undo** for a few seconds.
+
+**The status bar** shows what runs and its clock. Its dot is a tiny clock of today: each tracked stretch in its path's colour. Click it to switch. Right-click it to stop, add a note or a tag, or open Today.
 
 ## Today
 
 What runs now, your recent paths, and today as a bar with every entry under it. Click an entry to change it. Click a gap to fill it.
 
-- **The header** always has the same five buttons in the same places: **Start…** (it turns into **Stop** while something runs), **Switch…**, **Add tag**, **Add note** and **Review**. Add tag and Add note are greyed out while nothing runs.
-- **What runs** is one row: its name and its clock. Point at it to see when it started. A tag under it shows only that tag's entries when clicked.
+- **The header** always has the same five buttons in the same places: **Start…** (it turns into **Stop** while something runs), **Switch…**, **Add tag**, **Add note** and **Review**. Switch, Add tag and Add note are greyed out while nothing runs.
+- **What runs** is one row: its name, when it started and its clock. A tag under it shows only that tag's entries when clicked.
+- **Right-click the Today heading** to add a block you forgot or open today's note.
 - **Recent**: click a path to switch to it. A notice says "Switched to …" with **Undo**, in case it was a slip.
 - **How was it?** shows right under what runs, after a stop or a switch. A face saves it and closes it. While you type a note or a tag, it waits: press Enter or **Done**. Esc or × skips. Left alone, it closes after the time in Settings, keeping a typed note. Nothing is asked for a run under a minute.
-- **Gaps** of 15 minutes or more show in the list. The bar shows every gap.
-- To rate an entry later, right-click it, or click it to open the edit box.
+- **Gaps** of 15 minutes or more show in the list. The bar shows every gap. Click one and pick what it was: it is saved at once, with **Edit** in the notice.
+- To rate an entry later, right-click it, or click it to open the edit box. The same menu opens its note, changes its path (**Change path…**) or renames that path everywhere.
 - The keyboard stays in the pane: after a start, stop or switch it is on what runs, and the arrow keys move between rows.
 
 ## Windows switcher
@@ -131,10 +137,12 @@ On Windows, **Settings → Hours → Windows task switcher → Save .ahk file** 
 
 - **Diary**: every entry with its rating and note, day by day.
 - **Worth it**: how much time you rated Good, and the rating of each path.
-- **Where it went**: time per path, rolled up (`School` counts `School/Math`).
+- **Where it went**: time per path, rolled up (`School` counts `School/Math`). Click a path to see its entries in the diary.
 - **Gaps**: the time you did not track. Click one to fill it.
 
-The search box searches every note and path you ever wrote. Type a month (`march`) to go there.
+Right-click a day's heading to open its note or add an entry. Review keeps its view and dates when Obsidian restarts.
+
+The search box searches every note and path you ever wrote. `#math` finds that tag, not `#mathematics`. `path:School` keeps to the dates on screen. Type a month (`march`) to go there.
 
 ## The hours block
 

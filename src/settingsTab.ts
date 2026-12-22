@@ -2,11 +2,12 @@ import { Notice, Platform, PluginSettingTab, type App, type SettingDefinition, t
 import type { KeyName } from "./core/day";
 import { cleanDevice } from "./core/doc";
 import { templatePath } from "./core/daily";
-import { cleanPath, keyOf } from "./core/paths";
+import { keyOf } from "./core/paths";
 import { SHARED_PATH, type Shared, type StorageMode } from "./core/shared";
 import { WAITING_PATH } from "./core/store";
 import { shownHex } from "./render";
-import { askText, confirm } from "./ui";
+import { renamePath } from "./rows";
+import { confirm } from "./ui";
 import type HoursPlugin from "./main";
 import { memberDesc, otherMembers } from "./obsiFamily";
 import { saveSwitcher } from "./winSwitcher";
@@ -297,7 +298,7 @@ export class HoursSettingTab extends PluginSettingTab {
 							b
 								.setIcon("pencil")
 								.setTooltip("Rename or merge")
-								.onClick(() => void this.rename(path, all)),
+								.onClick(() => this.rename(path)),
 						);
 						st.addExtraButton((b) =>
 							b
@@ -314,19 +315,9 @@ export class HoursSettingTab extends PluginSettingTab {
 			});
 	}
 
-	private async rename(path: string, all: Map<string, string>) {
-		const to = await askText(this.app, { title: `Rename ${path}`, value: path, placeholder: "New/Path", ok: "Rename" });
-		const clean = to ? cleanPath(to) : "";
-		if (!clean || keyOf(clean) === keyOf(path)) return;
-		const merge = all.has(keyOf(clean));
-		if (merge) {
-			const ok = await confirm(this.app, { title: `Merge into ${clean}?`, body: `${clean} exists already. Entries of ${path} will count under ${clean}.`, ok: "Merge" });
-			if (ok !== "ok") return;
-		}
-		await this.store.rename(path, clean);
-		new Notice(merge ? `Merged into ${clean}.` : `Renamed to ${clean}.`);
-		this.plugin.changed();
-		this.update();
+	/** The same rename as a row's menu: a picker of your paths, then one question that says what changes. */
+	private rename(path: string) {
+		renamePath(this.plugin, path, () => this.update());
 	}
 
 	private async changeMode(to: StorageMode) {
