@@ -1,5 +1,12 @@
 # What's new
 
+## 0.2.2
+
+**The Windows switcher opens where you look.**
+
+- Ctrl+Alt+T opens it in the middle of the screen your mouse is on, like Windows search. It no longer opens in a corner.
+- To get the new switcher, copy it again from Settings, Hours.
+
 ## 0.2.1
 
 **Today looks like a part of Obsidian.**

@@ -1,6 +1,6 @@
 {
 	"name": "hours",
-	"version": "0.2.1",
+	"version": "0.2.2",
 	"description": "Track your day in your daily notes, rate how it went, and read it back like a diary.",
 	"main": "main.js",
 	"private": true,

@@ -52,8 +52,6 @@ RowCount := 7
 WinW := 300             ; window width, in 96-dpi units
 BaseName := RegExReplace(A_ScriptName, "\.[^.]*$")
 DataDir := EnvGet("LOCALAPPDATA") != "" ? EnvGet("LOCALAPPDATA") "\Hours switcher" : A_ScriptDir
-IniFile := DataDir "\" BaseName ".ini"          ; window place, kept per computer (not in the vault)
-OldIniFile := A_ScriptDir "\" BaseName ".ini"   ; where older versions kept it
 ErrorLog := DataDir "\errors.log"
 StartupLink := A_Startup "\" BaseName ".lnk"
 Headless := A_Args.Length >= 1 && A_Args[1] = "--headless"   ; tests: no window, no hotkey
@@ -93,7 +91,7 @@ if !Headless {
     OnMessage(0x200, OnHover)         ; WM_MOUSEMOVE: hover colour
     OnMessage(0x2A3, OnHover)         ; WM_MOUSELEAVE
     OnMessage(0x201, OnDrag)          ; WM_LBUTTONDOWN: drag the window by its background
-    OnMessage(0x232, OnMoved)         ; WM_EXITSIZEMOVE: remember where it was put
+    OnMessage(0x232, OnMoved)         ; WM_EXITSIZEMOVE: keep it on the screen after a drag
     OnMessage(0x7E, OnDisplayChange)  ; WM_DISPLAYCHANGE: a screen was added, removed or resized
     OnMessage(0x1A, OnThemeChange)    ; WM_SETTINGCHANGE: light or dark mode
     OnMessage(0x320, OnThemeChange)   ; WM_DWMCOLORIZATIONCOLORCHANGED: accent colour
@@ -1592,12 +1590,10 @@ ShowWin(activate) {
     if ShotMode
         pos := "x12000 y40"
     else {
-        x := SavedPos("x"), y := SavedPos("y")
+        ; Like Windows search: in the middle of the screen you work on, a fifth of the way down.
         ww := Scale(WinW), wh := Scale(WinHeight())
-        if x = "" || y = "" {
-            MonitorGetWorkArea(MonitorGetPrimary(), &wl, &wt, &wr, &wb)
-            x := wr - ww - Scale(24), y := wt + Scale(24)
-        }
+        MonitorGetWorkArea(WorkMonitor(), &wl, &wt, &wr, &wb)
+        x := wl + (wr - wl - ww) // 2, y := wt + (wb - wt) // 5
         ClampToScreen(&x, &y, ww, wh)
         pos := "x" x " y" y
     }
@@ -1609,15 +1605,18 @@ ShowWin(activate) {
     SetTimer Tick, 1000
 }
 
-; A saved window corner, or "" (none yet, or not a number).
-SavedPos(key) {
-    for f in [IniFile, OldIniFile] {
-        v := ""
-        try v := Trim(IniRead(f, "window", key, ""), WS)
-        if RegExMatch(v, "^-?\d{1,6}$")
-            return Integer(v)
+; The screen with the mouse on it; the primary screen when that is unknown.
+WorkMonitor() {
+    CoordMode "Mouse", "Screen"
+    try {
+        MouseGetPos(&mx, &my)
+        loop MonitorGetCount() {
+            MonitorGet(A_Index, &ml, &mt, &mr, &mb)
+            if mx >= ml && mx < mr && my >= mt && my < mb
+                return A_Index
+        }
     }
-    return ""
+    return MonitorGetPrimary()
 }
 
 ; Moves a window of w x h at x, y fully onto the screen that holds most of it
@@ -1718,12 +1717,6 @@ OnMoved(wParam, lParam, msg, hwnd) {
     if !IsObject(G) || hwnd != G.Hwnd || ShotMode
         return
     KeepOnScreen()
-    WinGetPos(&x, &y, , , "ahk_id " G.Hwnd)
-    try {
-        DirCreate DataDir
-        IniWrite x, IniFile, "window", "x"
-        IniWrite y, IniFile, "window", "y"
-    }
 }
 
 SetStatus(text, isError := false) {
