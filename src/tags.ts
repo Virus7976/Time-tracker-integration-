@@ -188,6 +188,8 @@ export interface ChipOptions {
 	opener?: (open: () => void) => void;
 	/** The box closed from the keyboard and there is no "+ Tag" to go back to. */
 	onDone?: () => void;
+	/** The box closed from the keyboard: go here, not back to "+ Tag" (the next step of a stop). */
+	exitTo?: () => void;
 }
 
 /** The menu of one tag: colour, show only it, search the vault for it, remove it. */
@@ -279,7 +281,8 @@ export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOption
 			suggest.close();
 			o.picking?.(false);
 			draw();
-			if (focusAdd) {
+			if (focusAdd && o.exitTo) o.exitTo();
+			else if (focusAdd) {
 				const add = box.querySelector<HTMLElement>(".hours-tag-add");
 				if (add) add.focus();
 				else o.onDone?.();

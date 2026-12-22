@@ -37,13 +37,14 @@ export class Reflection {
 		this.el = null;
 	}
 
-	show(e: DayEntry): void {
+	show(e: DayEntry, next = false): void {
 		this.close();
 		// The window you work in (not a Settings window that happens to have focus).
 		const doc = activeDocument.querySelector(".workspace") ? activeDocument : document;
 		const wrap = doc.body.createDiv({ cls: "hours-reflect" + (Platform.isMobile ? " is-mobile" : ""), attr: { role: "dialog", "aria-label": "How was it?" } });
 		this.el = wrap;
 		this.ask = new Ask(wrap, this.plugin, e, {
+			next,
 			onEnd: () => {
 				if (this.el === wrap) {
 					this.el = null;

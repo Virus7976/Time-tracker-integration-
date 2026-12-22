@@ -58,6 +58,8 @@ export default class HoursPlugin extends Plugin {
 	reflection!: Reflection;
 	/** A stopped entry Today is asking "How was it?" about, in the side panel. */
 	reflecting: DayEntry | null = null;
+	/** The question follows a Stop (not a switch): it ends with picking what is next. */
+	reflectingStop = false;
 	/** What runs now (any device), as of the last refresh. */
 	running: DayEntry | null = null;
 	/** Fires "change" after any change to entries or settings, "tick" each second and "minute" each minute while running. */
@@ -426,7 +428,7 @@ export default class HoursPlugin extends Plugin {
 		try {
 			const ended = await this.store.stop();
 			if (ended) {
-				this.maybeReflect(ended, before);
+				this.maybeReflect(ended, before, true);
 				this.undoNotice(`Stopped ${ended.shown} · ${duration(ended.min)}.`, async () => {
 					if (this.reflecting?.id === ended.id) this.reflecting = null;
 					this.reflection.dismiss(ended.id);
@@ -598,14 +600,15 @@ export default class HoursPlugin extends Plugin {
 	 * Asks "How was it?" when the settings want it for an entry this long. Never for a run under a minute.
 	 * `started` is the exact start of the entry when this device started it.
 	 */
-	maybeReflect(e: DayEntry, started: { id: string; ms: number } | null = this.startedAt) {
+	maybeReflect(e: DayEntry, started: { id: string; ms: number } | null = this.startedAt, stopped = false) {
 		const ran = started && started.id === e.id ? Date.now() - started.ms : null;
 		if (!worthAsking(e.min, askAfter(this.store.shared.ask), ran)) return;
 		// With Today in view, it asks there, under what runs; the floating box is for when it is out of sight.
 		if (this.todayShown()) {
 			this.reflection.close();
 			this.reflecting = e;
-		} else this.reflection.show(e);
+			this.reflectingStop = stopped;
+		} else this.reflection.show(e, stopped);
 	}
 
 	/** "How was it?" in Today about this entry is over. */

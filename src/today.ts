@@ -197,7 +197,7 @@ export class TodayView extends ItemView {
 	// ------------------------------------------------------------ How was it?
 
 	/** Shows, keeps or takes away "How was it?" to match what the plugin asks about now. */
-	private syncAsk() {
+	private syncAsk(): boolean {
 		const want = this.plugin.reflecting;
 		const cur = this.ask;
 		if (cur && (!want || cur.entry.id !== want.id)) {
@@ -210,9 +210,11 @@ export class TodayView extends ItemView {
 		}
 		if (want && !this.ask && this.plugin.leafShown(this.leaf)) {
 			const wrap = this.askSlot.createDiv({ cls: "hours-ask-wrap is-entering" });
-			const ask: Ask = new Ask(wrap.createDiv({ cls: "hours-ask-fold" }), this.plugin, want, { cls: "hours-ask-inline", onEnd: (how) => this.askEnded(ask, how) });
+			const ask: Ask = new Ask(wrap.createDiv({ cls: "hours-ask-fold" }), this.plugin, want, { cls: "hours-ask-inline", next: this.plugin.reflectingStop, onEnd: (how) => this.askEnded(ask, how) });
 			this.ask = ask;
+			return true;
 		}
+		return false;
 	}
 
 	/** Done, Skip, a face or the time-out ended the question. */
@@ -519,10 +521,13 @@ export class TodayView extends ItemView {
 		this.tagsSection(b, day);
 
 		// Slot 2: the question, kept as it is unless it changed.
-		this.syncAsk();
+		const asked = this.syncAsk();
 
-		// Where the keyboard goes now.
-		if (this.homeNext) {
+		// Where the keyboard goes now. A Stop made here: to the question's first face, the next step.
+		if (asked && this.homeNext && !run && this.ask) {
+			this.homeNext = false;
+			this.ask.focusFirst();
+		} else if (this.homeNext) {
 			this.homeNext = false;
 			this.focusHome();
 		} else if (this.focusNext) {

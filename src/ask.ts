@@ -6,6 +6,10 @@
  * - Esc or × skips: what was saved stays (a face, a tag), a typed note is dropped.
  * - Left alone, it ends by itself after the "Rating box stays for" setting, keeping a typed note. It waits
  *   while the pointer is on it, the tag box is open, or a note is being typed.
+ *
+ * After a Stop (`next`), it is a short walk instead: a face, then the tag box, then the note, then Next…
+ * opens the picker for what comes next. Enter moves on at each step, so Stop, a face, Enter, Enter is enough.
+ * It waits as long as the keyboard is in it.
  */
 import { setIcon } from "obsidian";
 import { askWaits, faceFinishes } from "./core/ask";
@@ -23,6 +27,8 @@ export interface AskOptions {
 	onEnd: (how: AskEnd) => void;
 	/** Extra class on the box. */
 	cls?: string;
+	/** It follows a Stop: after the note, Next… opens the picker. */
+	next?: boolean;
 }
 
 export class Ask {
@@ -35,6 +41,7 @@ export class Ask {
 	private note: string;
 	private input!: HTMLInputElement;
 	private faces: HTMLButtonElement[] = [];
+	private openTags: (() => void) | null = null;
 
 	constructor(
 		parent: HTMLElement,
@@ -108,6 +115,8 @@ export class Ask {
 				this.picking = open;
 				this.arm();
 			},
+			opener: (open) => (this.openTags = open),
+			...(o.next ? { exitTo: () => this.input.focus() } : {}),
 		});
 
 		const line = box.createDiv({ cls: "hours-ask-note-row" });
@@ -120,9 +129,14 @@ export class Ask {
 				this.finish("done");
 			}
 		});
-		const done = line.createEl("button", { cls: "hours-ask-done", text: "Done", attr: { "data-hours-focus": "ask-done" } });
+		const done = line.createEl("button", { cls: "hours-ask-done" + (o.next ? " mod-cta" : ""), text: o.next ? "Next…" : "Done", attr: { "data-hours-focus": "ask-done", "aria-label": o.next ? "Save and pick what is next" : "Done" } });
 		done.addEventListener("click", () => this.finish("done"));
 		this.arm();
+	}
+
+	/** The keyboard to the first step: the chosen face, else the first one, else the note. */
+	focusFirst(): void {
+		(this.faces.find((f) => f.hasClass("is-active")) ?? this.faces[0] ?? this.input).focus({ preventScroll: true });
 	}
 
 	/** Still asking (not ended). */
@@ -138,7 +152,13 @@ export class Ask {
 			f.setAttr("aria-checked", String(on));
 		}
 		void this.plugin.rate(this.entry, value);
-		if (faceFinishes(this.input.value, this.picking)) this.finish("done", false);
+		// After a Stop the face is step one: on to the tags (Enter in an empty tag box goes to the note).
+		if (this.o.next) {
+			if (this.picking) this.el.querySelector<HTMLInputElement>(".hours-tag-input")?.focus();
+			else if (this.openTags) this.openTags();
+			else this.input.focus();
+			this.arm();
+		} else if (faceFinishes(this.input.value, this.picking)) this.finish("done", false);
 		else this.arm();
 	}
 
@@ -147,7 +167,8 @@ export class Ask {
 		if (this.ended) return;
 		window.clearTimeout(this.timer);
 		this.timer = window.setTimeout(() => {
-			const typing = this.el.contains(this.el.doc.activeElement) && this.input.value.trim() !== "";
+			const inside = this.el.contains(this.el.doc.activeElement);
+			const typing = inside && (!!this.o.next || this.input.value.trim() !== "");
 			if (this.el.isConnected && askWaits({ hovered: this.hovered, picking: this.picking, typing })) this.arm();
 			else this.finish("timeout");
 		}, this.plugin.prefs.reflectSeconds * 1000);
@@ -166,5 +187,7 @@ export class Ask {
 			}
 		}
 		this.o.onEnd(how);
+		// Next…: pick what comes next, unless something started meanwhile.
+		if (how === "done" && this.o.next && !this.plugin.running) this.plugin.pick();
 	}
 }

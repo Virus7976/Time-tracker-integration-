@@ -1,5 +1,16 @@
 # What's new
 
+## 0.4.1
+
+**Stop, then one smooth walk to what is next.**
+
+- After Stop, "How was it?" walks you through it: pick a face, then add tags, then write what you did, then pick what is next.
+- Enter moves on at each step. Stop, a face, Enter, Enter opens the picker.
+- The last button says "Next…". It saves everything and opens the picker. Esc in the picker leaves nothing running.
+- After a Stop in Today, the keyboard goes straight to the faces.
+- It stays open while you use it. × or Esc still skips.
+- After a switch, nothing changes: a face still saves and closes it.
+
 ## 0.4.0
 
 **Fix a day in seconds.**
