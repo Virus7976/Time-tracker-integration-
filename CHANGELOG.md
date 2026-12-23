@@ -1,5 +1,10 @@
 # What's new
 
+## 0.4.2
+
+- Entries kept in a month or year file: Hours no longer writes totals (time-school, time-total and so on) into your daily notes. The ones it wrote before go away from a day's note the next time that day changes.
+- The "Totals in the daily note" settings show only when entries are kept in daily notes.
+
 ## 0.4.1
 
 **Stop, then one smooth walk to what is next.**

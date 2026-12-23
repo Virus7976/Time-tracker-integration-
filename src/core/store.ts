@@ -906,6 +906,8 @@ export class TimeStore {
 		const day = await this.day(date);
 		const o = { prefix: this.shared.keyPrefix, keys: this.shared.keys, depth: this.shared.keyDepth, rounding: this.shared.rounding };
 		const values = keyValues(day, o);
+		// Entries kept in a month or year file: the daily note gets no totals, and its old ones go.
+		if (this.shared.storage !== "daily-note") for (const k of values.keys()) values.set(k, null);
 		const known = [...this.rows.map((r) => r.path), ...this.rows.flatMap((r) => r.aliases), ...this.seen.values(), ...day.entries.map((e) => e.path)];
 		let changed = false;
 		const apply = (t: string) => {

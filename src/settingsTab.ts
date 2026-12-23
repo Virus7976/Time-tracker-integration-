@@ -211,17 +211,17 @@ export class HoursSettingTab extends PluginSettingTab {
 				type: "group",
 				heading: "Totals in the daily note",
 				items: [
-					{ name: "Write totals", desc: "Numbers in the daily note's properties, for Bases and Dataview.", control: { type: "toggle", key: "totals" } },
+					{ name: "Write totals", desc: "Numbers in the daily note's properties, for Bases and Dataview. Only when entries are kept in daily notes.", visible: daily, control: { type: "toggle", key: "totals" } },
 					{
 						name: "Written by",
 						desc: `One device writes them, counting every device's entries. Now: ${this.writerName()}.`,
-						visible: () => s().totals,
+						visible: () => daily() && s().totals,
 						control: { type: "dropdown", key: "totalsWriter", options: this.writerOptions() },
 					},
-					{ name: "Key prefix", desc: "time-total, time-school and so on.", visible: () => s().totals, control: { type: "text", key: "keyPrefix", placeholder: "time-" } },
-					...KEYS.map(([k, name, desc]): SettingDefinition => ({ name, desc, visible: () => s().totals, control: { type: "toggle", key: `key.${k}` } })),
-					{ name: "Path depth", desc: "1: time-school. 2: also time-school-math.", visible: () => s().totals, control: { type: "dropdown", key: "keyDepth", options: { "1": "1", "2": "2", "3": "3", "4": "4" } } },
-					{ name: "Round to", visible: () => s().totals, control: { type: "dropdown", key: "rounding", options: { "1": "1 minute", "5": "5 minutes", "15": "15 minutes" } } },
+					{ name: "Key prefix", desc: "time-total, time-school and so on.", visible: () => daily() && s().totals, control: { type: "text", key: "keyPrefix", placeholder: "time-" } },
+					...KEYS.map(([k, name, desc]): SettingDefinition => ({ name, desc, visible: () => daily() && s().totals, control: { type: "toggle", key: `key.${k}` } })),
+					{ name: "Path depth", desc: "1: time-school. 2: also time-school-math.", visible: () => daily() && s().totals, control: { type: "dropdown", key: "keyDepth", options: { "1": "1", "2": "2", "3": "3", "4": "4" } } },
+					{ name: "Round to", visible: () => daily() && s().totals, control: { type: "dropdown", key: "rounding", options: { "1": "1 minute", "5": "5 minutes", "15": "15 minutes" } } },
 				],
 			},
 			{

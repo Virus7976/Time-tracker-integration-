@@ -239,6 +239,18 @@ test("totals: renamed paths drop their stale key; the person's own keys stay", a
 	assert.equal(v.writes.get("Daily/2026-12-19.md"), writes, "unchanged totals write nothing");
 });
 
+test("totals: with month storage the daily note gets none, and its old ones go", async () => {
+	const note = "---\ntime-zone: Paris\ntime-school: 99\ntime-total: 99\n---\n# Today\n";
+	const v = vault({ [SHARED_PATH]: "---\ntotals-writer: desk\nstorage: month\n---\n| Path | Colour | Goal | Keywords | Old names |\n| --- | --- | --- | --- | --- |\n| School | | | | |\n", "Daily/2026-12-19.md": note });
+	const s = makeStore(v, new Clock("2026-12-19 12:00"));
+	await s.loadShared();
+	await s.updateTotals(["2026-12-19"]);
+	const fm = readFrontmatter(v.get("Daily/2026-12-19.md")!);
+	assert.equal(fm["time-zone"], "Paris");
+	assert.equal(fm["time-school"], undefined);
+	assert.equal(fm["time-total"], undefined);
+});
+
 test("create-daily off: entries wait in Waiting.md, then move in when the note exists", async () => {
 	const v = vault({ [SHARED_PATH]: "---\ncreate-daily: false\ntotals: false\n---\n" });
 	const c = new Clock("2026-12-19 09:00");
