@@ -4,7 +4,7 @@
  */
 import type { Day, DayEntry } from "./day";
 import { cleanPath, isUnder, keyOf, leafOf, parentOf, type PathRow } from "./paths";
-import { duration, parseYmd } from "./time";
+import { addDays, duration, parseYmd, weekStartOf } from "./time";
 
 export type GoalPer = "day" | "week" | "month";
 
@@ -158,4 +158,131 @@ export function nextPing(run: DayEntry, rows: Map<string, PathRow>, today: Day):
 export function pingText(p: GoalPing): string {
 	const name = leafOf(p.path) || p.path;
 	return p.limit ? `${name}: ${duration(p.target)} today, at your limit. Stop now, or keep going.` : `${name}: ${duration(p.target)} today. Goal reached.`;
+}
+
+/**
+ * Minutes toward a goal for its path (and everything under it) over `days`, and the target for those days: a
+ * daily goal over a week counts only its weekdays; week and month goals are scaled to the days given. Null when
+ * the goal counts on none of them. As the phone's Goals.progress.
+ */
+export function progressOver(g: Goal, path: string, days: Day[]): { done: number; target: number } | null {
+	const key = keyOf(path);
+	const counted = g.per === "day" ? days.filter((d) => countsOn(g, d.date)) : days;
+	if (!counted.length) return null;
+	const done = counted.reduce((s, d) => s + (d.rolled.get(key) ?? 0), 0);
+	const n = counted.length;
+	const target = g.per === "day" ? g.minutes * n : Math.max(1, Math.round((g.minutes * n) / (g.per === "week" ? 7 : 30)));
+	return { done, target };
+}
+
+export interface GoalHits {
+	hit: number;
+	of: number;
+	per: GoalPer;
+	atLeast: boolean;
+}
+
+/** Days (or weeks) as minutes per date, for the goal maths below. */
+function byDate(days: Day[], key: string): Map<string, { done: number; tracked: boolean }> {
+	const m = new Map<string, { done: number; tracked: boolean }>();
+	for (const d of days) m.set(d.date, { done: d.rolled.get(key) ?? 0, tracked: d.total > 0 });
+	return m;
+}
+
+const keptBy = (g: Goal, done: number, tracked: boolean) => (g.atLeast ? done >= g.minutes : tracked && done <= g.minutes);
+
+/**
+ * How many of the days (or weeks) in `days` reached a goal or kept a limit, as the phone's Goals.hits:
+ * - Daily goals count only their weekdays. Today counts once reached; until then it is still open and left out
+ *   (a limit already passed today counts as missed at once).
+ * - A limit counts only days with something tracked: there is no telling an empty day was kept.
+ * - Weekly goals count the weeks that start inside `days`; the week still running only once reached, a week cut
+ *   off by the end of the range not at all.
+ * Null for a monthly goal, or when nothing counts.
+ */
+export function goalHits(g: Goal, path: string, days: Day[], today: string, weekStart = 1): GoalHits | null {
+	const list = days.filter((d) => d.date <= today);
+	if (!list.length) return null;
+	const by = byDate(list, keyOf(path));
+	let hit = 0, of = 0;
+	if (g.per === "day") {
+		for (const d of list) {
+			if (!countsOn(g, d.date)) continue;
+			const { done, tracked } = by.get(d.date)!;
+			if (!g.atLeast && !tracked) continue;
+			const ok = keptBy(g, done, tracked);
+			if (d.date === today && !ok && (g.atLeast || done <= g.minutes)) continue;
+			of++;
+			if (ok) hit++;
+		}
+	} else if (g.per === "week") {
+		const first = list[0].date, last = list[list.length - 1].date;
+		const starts = [...new Set(list.map((d) => weekStartOf(d.date, weekStart)))].filter((w) => w >= first);
+		for (const w of starts) {
+			const week = Array.from({ length: 7 }, (_, i) => addDays(w, i)).filter((d) => d <= today);
+			const done = week.reduce((s, d) => s + (by.get(d)?.done ?? 0), 0);
+			const tracked = week.some((d) => by.get(d)?.tracked);
+			if (!g.atLeast && !tracked) continue;
+			const ok = keptBy(g, done, tracked);
+			const end = addDays(w, 6);
+			const current = end >= today;
+			if (!current && end > last) continue;
+			if (current && !ok && (g.atLeast || done <= g.minutes)) continue;
+			of++;
+			if (ok) hit++;
+		}
+	} else return null;
+	return of ? { hit, of, per: g.per, atLeast: g.atLeast } : null;
+}
+
+/** "Hit 18 of 22 days", "Kept on 20 of 22 days", "Hit 3 of 4 weeks". */
+export function hitsWords(h: GoalHits): string {
+	const unit = h.per === "week" ? (h.of === 1 ? "week" : "weeks") : h.of === 1 ? "day" : "days";
+	return `${h.atLeast ? "Hit" : "Kept on"} ${h.hit} of ${h.of} ${unit}`;
+}
+
+/**
+ * How many days (or weeks) in a row a goal was reached or a limit kept, counted back from today, as the phone's
+ * Streaks: today (this week) counts once reached and is otherwise still open; a limit passed today breaks the run
+ * at once; a weekday goal skips its other days; a past day with nothing tracked breaks a limit's run. Only the
+ * days given are looked at.
+ */
+export function goalStreak(g: Goal, path: string, days: Day[], today: string, weekStart = 1): number {
+	if (!days.length) return 0;
+	const by = byDate(days, keyOf(path));
+	const first = days.reduce((m, d) => (d.date < m ? d.date : m), days[0].date);
+	let n = 0;
+	if (g.per === "day") {
+		for (let d = today; d >= first; d = addDays(d, -1)) {
+			if (!countsOn(g, d)) continue;
+			const v = by.get(d) ?? { done: 0, tracked: false };
+			const kept = keptBy(g, v.done, v.tracked);
+			if (d === today) {
+				if (!g.atLeast && v.done > g.minutes) return 0;
+				if (g.atLeast && kept) n++;
+			} else if (kept) n++;
+			else break;
+		}
+		return n;
+	}
+	if (g.per !== "week") return 0;
+	const thisWeek = weekStartOf(today, weekStart);
+	for (let w = thisWeek; w === thisWeek || w >= first; w = addDays(w, -7)) {
+		const week = Array.from({ length: 7 }, (_, i) => addDays(w, i)).filter((d) => d <= today);
+		const done = week.reduce((s, d) => s + (by.get(d)?.done ?? 0), 0);
+		const tracked = week.some((d) => by.get(d)?.tracked);
+		const kept = keptBy(g, done, tracked);
+		if (w === thisWeek) {
+			if (!g.atLeast && done > g.minutes) return 0;
+			if (g.atLeast && kept) n++;
+		} else if (kept) n++;
+		else break;
+	}
+	return n;
+}
+
+/** "6 days in a row", "3 weeks in a row"; null under two (one is not a run yet). */
+export function streakWords(g: Goal, n: number): string | null {
+	if (n < 2) return null;
+	return g.per === "week" ? `${n} weeks in a row` : `${n} days in a row`;
 }

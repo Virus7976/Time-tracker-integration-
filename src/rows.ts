@@ -2,6 +2,7 @@
 import { MarkdownRenderer, Menu, Notice, setIcon, type Component } from "obsidian";
 import type { DayEntry, Gap } from "./core/day";
 import { formatLine } from "./core/line";
+import { keepTrims, samePath, trimWords, type Overlap } from "./core/overlaps";
 import { isUnder, keyOf } from "./core/paths";
 import { tagsOf } from "./core/tags";
 import { addDays, duration, hhmm } from "./core/time";
@@ -12,6 +13,7 @@ import { searchTag, TagsModal, wireTags } from "./tags";
 import { confirm } from "./ui";
 import { WAITING_PATH } from "./core/store";
 import { paintTags, pathColourMenu } from "./colours";
+import { bulkMenu } from "./select";
 import type HoursPlugin from "./main";
 
 export interface RowOptions {
@@ -95,6 +97,26 @@ async function renameTo(plugin: HoursPlugin, from: string, to: string): Promise<
 	plugin.changed();
 	new Notice(merge ? `Merged ${from} into ${to}.` : `Renamed ${from} to ${to}.`);
 	return true;
+}
+
+/** The fixes for two entries that claim the same minutes, as on the phone: keep one whole, or join them. */
+export function overlapMenu(plugin: HoursPlugin, o: Overlap, at: { x: number; y: number }): Menu {
+	const m = new Menu();
+	const keep = (k: DayEntry, other: DayEntry) => {
+		const words = keepTrims(k, other).map(trimWords).join(", ");
+		m.addItem((i) => i.setTitle(`Keep ${k.shown}${words ? `: ${words}` : ""}`).setIcon("shield-check").onClick(() => void plugin.keepOverlap(k, other)));
+	};
+	const join = () => m.addItem((i) => i.setTitle(samePath(o) ? `Join into one ${o.a.shown}` : `Join into ${(o.a.start <= o.b.start ? o.a : o.b).shown}`).setIcon("merge").onClick(() => void plugin.joinOverlap(o.a, o.b)));
+	// The same path twice is one stretch tracked twice: Join first.
+	if (samePath(o)) join();
+	keep(o.a, o.b);
+	keep(o.b, o.a);
+	if (!samePath(o)) join();
+	m.addSeparator();
+	m.addItem((i) => i.setTitle(`Edit ${o.a.shown}…`).setIcon("pencil").onClick(() => editEntry(plugin, o.a)));
+	m.addItem((i) => i.setTitle(`Edit ${o.b.shown}…`).setIcon("pencil").onClick(() => editEntry(plugin, o.b)));
+	m.showAtPosition(at);
+	return m;
 }
 
 /** A day heading's menu: open the day's note, or add a block you forgot. */
@@ -210,8 +232,17 @@ export function entryRow(parent: HTMLElement, e: DayEntry, plugin: HoursPlugin, 
 	line.createSpan({ cls: "tree-item-flair hours-entry-min", text: duration(e.min) });
 	if (o.mark?.length) markWords(line, o.mark);
 	clickable(self, `Edit ${e.shown} ${rangeText(e)}`, () => editEntry(plugin, e));
-	onMenu(self, (at) => entryMenu(plugin, e, at));
+	pickable(plugin, self, e);
 	return item;
+}
+
+/** The pane a row is in, for picking many rows (select.ts). */
+const paneOf = (el: HTMLElement) => el.closest<HTMLElement>(".hours-today, .hours-review, .hours-block");
+
+/** An entry row that can be one of many picked: its menu acts on all the picked rows when it is one of them. */
+function pickable(plugin: HoursPlugin, row: HTMLElement, e: DayEntry): void {
+	plugin.selection.wire(row, e, () => paneOf(row));
+	onMenu(row, (at) => (plugin.selection.size > 1 && plugin.selection.has(e) ? bulkMenu(plugin, at) : entryMenu(plugin, e, at)));
 }
 
 /** Right-click, or a long press on a touch screen, opens a menu at that spot. */
@@ -352,7 +383,7 @@ export function entryTableRow(parent: HTMLElement, e: DayEntry, plugin: HoursPlu
 		markWords(path, o.mark);
 	}
 	clickable(tr, `Edit ${e.shown} ${rangeText(e)}`, () => editEntry(plugin, e));
-	onMenu(tr, (at) => entryMenu(plugin, e, at));
+	pickable(plugin, tr, e);
 	return tr;
 }
 

@@ -1,24 +1,31 @@
 import { Events, Menu, Notice, Platform, Plugin, TFile, type Editor, type MarkdownFileInfo, type MarkdownView, type WorkspaceLeaf } from "obsidian";
 import { worthAsking } from "./core/ask";
 import type { DailyConfig } from "./core/daily";
-import type { Day, DayEntry } from "./core/day";
+import { buildDays, type Day, type DayEntry } from "./core/day";
 import { cleanDevice, type DocEntry } from "./core/doc";
 import type { Edge } from "./core/drag";
 import { formatGoal, goalFor, goalWords, nextPing, parseGoal, pingText } from "./core/goals";
-import { joinOf, keepTrims, type Trim } from "./core/overlaps";
+import { findOverlaps, joinOf, keepTrims, samePath, type Overlap, type Trim } from "./core/overlaps";
+import { shiftEdit, shiftWords } from "./core/bulk";
+import { dueSlot, learnUsual, lengthWords, longAfter, usualEnd, usualLength, usualWhy, WEEKS, type UsualLength } from "./core/usual";
+import type { Edit } from "./core/store";
 import { summaryMarkdown } from "./core/summary";
+import { filterDay } from "./core/blockOptions";
+import { blockSource, dayLines, keepFor, spanOf, summaryTitle, type InsertPick } from "./core/insert";
+import { FindPicker, InsertPicker } from "./insert";
 import { askAfter, SHARED_PATH } from "./core/shared";
 import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
 import { addTag, tagsOf } from "./core/tags";
 import { TimeStore, WAITING_PATH, type Started } from "./core/store";
-import { addDays, clock, DAY, duration, hhmm, minuteOf, monthStartOf, weekStartOf, ymd } from "./core/time";
+import { addDays, clock, DAY, duration, hhmm, minuteOf, ymd } from "./core/time";
 import { HoursApi } from "./api";
 import { HoursBlock } from "./block";
 import { EntryModal } from "./edit";
 import { momentFormatter, readDailyFiles, VaultIo } from "./io";
 import { PathPicker } from "./picker";
 import { Reflection } from "./reflect";
-import { REVIEW_VIEW, ReviewView } from "./review";
+import { REVIEW_VIEW, ReviewView, TABS } from "./review";
+import { deletePicked, pathPicked, Selection, shiftPicked, tagPicked } from "./select";
 import { paintPath } from "./render";
 import { HoursSettingTab } from "./settingsTab";
 import { TagPicker } from "./tags";
@@ -93,6 +100,18 @@ export default class HoursPlugin extends Plugin {
 	private pinged = new Set<string>();
 	/** When the ticker last ran: a jump of many minutes means the computer slept. */
 	private lastTick = 0;
+	/** Entries picked in a pane, to change many at once. */
+	selection = new Selection(this);
+	/** The weeks before today, read once in a while for the usual times and lengths (they change rarely). */
+	private past: { key: string; at: number; days: Day[] } | null = null;
+	/** How long what runs usually runs, by run id and path. */
+	private usualRun: { key: string; u: UsualLength | null } | null = null;
+	/** What runs has gone on longer than it ever does: the status bar and Today show it. */
+	runLong = false;
+	/** Runs already asked "Still on …?" about. */
+	private longAsked = new Set<string>();
+	/** Today's overlaps, as of the last refresh, for the command that joins them. */
+	todayOverlaps: Overlap[] = [];
 
 	/** A store on this vault. Every write it makes asks for a sync (after the usual quiet wait). */
 	private makeStore(): TimeStore {
@@ -303,6 +322,7 @@ export default class HoursPlugin extends Plugin {
 		} catch {
 			this.running = null;
 		}
+		this.todayOverlaps = await this.store.day(this.store.nowPoint().date).then(findOverlaps).catch(() => []);
 		this.updateTicker();
 		this.drawStatus();
 		this.events.trigger("change");
@@ -356,6 +376,7 @@ export default class HoursPlugin extends Plugin {
 				if (ring) void this.drawDayRing(ring);
 				void this.drawStatusTip();
 				void this.checkGoal();
+				void this.checkLong();
 			}
 			this.app.saveLocalStorage(ALIVE_KEY, String(Date.now()));
 			this.lastMinute = m;
@@ -380,8 +401,10 @@ export default class HoursPlugin extends Plugin {
 		this.statusEl.createSpan({ cls: "hours-status-path", text: r.shown });
 		this.statusEl.createSpan({ cls: "hours-status-time" });
 		this.drawStatusTime();
+		this.statusEl.toggleClass("is-long", this.runLong);
 		void this.drawStatusTip();
 		void this.checkGoal();
+		void this.checkLong();
 	}
 
 	/** The status bar's tooltip: what runs, since when, today's total and its goal. Once a minute. */
@@ -389,7 +412,9 @@ export default class HoursPlugin extends Plugin {
 		const r = this.running;
 		if (!r || !this.prefs.statusBar) return;
 		const day = await this.store.day(this.store.nowPoint().date).catch(() => null);
-		const lines = [r.shown, `Since ${hhmm(r.start)}${day ? ` · today ${duration(day.total)}` : ""}`];
+		const u = this.usualRun?.key === `${r.id}|${r.shown}` ? this.usualRun.u : null;
+		const lines = [r.shown, `Since ${hhmm(r.start)}${u ? ` · ${lengthWords(u)}` : ""}${day ? ` · today ${duration(day.total)}` : ""}`];
+		if (this.runLong) lines.push("Longer than usual");
 		const g = goalFor(r.shown, this.store.rowMap());
 		if (g && day && g.goal.per === "day") lines.push(`${g.path}: ${duration(day.rolled.get(g.path.toLowerCase()) ?? 0)} of ${goalWords(g.goal)}`);
 		if (r.device !== this.store.device) lines.push(`On ${r.device}`);
@@ -412,6 +437,94 @@ export default class HoursPlugin extends Plugin {
 		// Long past (Obsidian opened later): no news.
 		if (now.minute - ping.at > 5) return;
 		new Notice(pingText(ping), 10000);
+	}
+
+	/** The days before today (six weeks), read again at most every five minutes. */
+	async pastDays(): Promise<Day[]> {
+		const today = this.store.nowPoint().date;
+		const key = today;
+		if (this.past?.key === key && Date.now() - this.past.at < 5 * 60000) return this.past.days;
+		const days = await this.store.days(addDays(today, -WEEKS * 7), addDays(today, -1));
+		this.past = { key, at: Date.now(), days };
+		return days;
+	}
+
+	/** What you usually start around now, learned as the phone learns it; the older one-hour habit when that finds none. */
+	async usualNow(): Promise<{ path: string; why: string } | null> {
+		const now = this.store.nowPoint();
+		const [past, today] = await Promise.all([this.pastDays(), this.store.day(now.date)]);
+		const slot = dueSlot(learnUsual(past, now.date, this.store.rowMap()), now.minute, today, this.running?.shown ?? null);
+		if (slot) return { path: slot.path, why: usualWhy(slot, now.date) };
+		const old = await this.store.usualNow();
+		return old ? { path: old, why: "" } : null;
+	}
+
+	/** Starts what you usually start around now, with Undo. */
+	async startUsual() {
+		const u = await this.usualNow();
+		if (!u) {
+			new Notice("Nothing you usually start around now.");
+			return;
+		}
+		await this.startPath(u.path, 0, { undo: true });
+	}
+
+	/** How long what runs usually runs (that exact path, the last six weeks). */
+	private async runUsual(run: DayEntry): Promise<UsualLength | null> {
+		const key = `${run.id}|${run.shown}`;
+		if (this.usualRun?.key === key) return this.usualRun.u;
+		const [past, today] = await Promise.all([this.pastDays().catch(() => [] as Day[]), this.store.day(run.date).catch(() => null)]);
+		const u = usualLength(today ? [...past, today] : past, run.shown);
+		this.usualRun = { key, u };
+		return u;
+	}
+
+	/** The moment what runs would end if it ran its usual length, when that has passed. */
+	usualStop(): Date | null {
+		const run = this.running;
+		if (!run || this.usualRun?.key !== `${run.id}|${run.shown}`) return null;
+		const m = usualEnd(this.usualRun.u, this.elapsed(run) / 60000);
+		if (m === null) return null;
+		const [y, mo, d] = run.date.split("-").map(Number);
+		return new Date(y, mo - 1, d, 0, run.start + m);
+	}
+
+	/**
+	 * Each minute: has what runs gone on longer than it ever does? The status bar dot shows it. For a run started
+	 * here, once, a notice asks the phone's "Still on …?": stop it where it usually ends, or keep it.
+	 */
+	private async checkLong() {
+		const run = this.running;
+		if (!run) {
+			this.runLong = false;
+			return;
+		}
+		const u = await this.runUsual(run);
+		const ran = this.elapsed(run) / 60000;
+		const long = !!u && ran >= longAfter(u);
+		if (long !== this.runLong) {
+			this.runLong = long;
+			this.statusEl.toggleClass("is-long", long);
+			this.events.trigger("long");
+		}
+		if (!long || !u || run.device !== this.store.device || this.longAsked.has(run.id) || ran - longAfter(u) > 10) return;
+		this.longAsked.add(run.id);
+		const at = this.usualStop();
+		const frag = createFragment();
+		frag.createSpan({ text: `Still on ${run.shown}? It ${lengthWords(u)}.` });
+		const stop = at ? frag.createEl("button", { cls: "hours-notice-undo", text: `Stop at ${hhmm(minuteOf(at))}` }) : null;
+		const now = frag.createEl("button", { cls: "hours-notice-undo", text: "Stop now" });
+		const keep = frag.createEl("button", { cls: "hours-notice-undo", text: "Keep" });
+		const n = new Notice(frag, 0);
+		const go = (b: HTMLElement, fn: () => void) =>
+			b.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				n.hide();
+				if (this.running?.id === run.id) fn();
+			});
+		if (stop && at) go(stop, () => void this.stopNow(at));
+		go(now, () => void this.stopNow());
+		go(keep, () => undefined);
 	}
 
 	/**
@@ -717,6 +830,97 @@ export default class HoursPlugin extends Plugin {
 		this.undoNotice(`${e.shown} ${hhmm(s)} – ${e.running && edge === "start" ? "now" : hhmm(t % DAY)}.`, () => this.putBack(partner ? [e, partner] : [e]));
 	}
 
+	/**
+	 * Moves many entries by the same minutes ("Move earlier or later"), as the phone's bulk shift: each keeps its
+	 * length, none leaves its day, none goes past now. One Undo puts them all back.
+	 */
+	async shiftMany(list: DayEntry[], by: number) {
+		const now = this.store.nowPoint();
+		const before: DayEntry[] = [];
+		let skipped = 0;
+		try {
+			for (const e of list) {
+				const c = shiftEdit(e, by, now.date, now.minute);
+				if (!c) {
+					skipped++;
+					continue;
+				}
+				await this.store.edit(e.date, e.id, c);
+				before.push(e);
+				if (this.startedAt?.id === e.id) this.startedAt = null;
+			}
+		} catch (x) {
+			new Notice(`Could not move: ${x instanceof Error ? x.message : String(x)}`);
+		}
+		this.changed();
+		if (before.length) this.undoNotice(`${shiftWords(before.length, by, skipped)}.`, () => this.putBack(before));
+		else new Notice(`${shiftWords(0, by, skipped)}: it would leave the day or pass now.`);
+	}
+
+	/** One change to many entries (path, rating, a tag), with one Undo. */
+	async changeMany(list: DayEntry[], change: (e: DayEntry) => Edit, words: string) {
+		const done: DayEntry[] = [];
+		try {
+			for (const e of list) {
+				await this.store.edit(e.date, e.id, change(e));
+				done.push(e);
+			}
+		} catch (x) {
+			new Notice(`Could not change: ${x instanceof Error ? x.message : String(x)}`);
+		}
+		this.changed();
+		if (done.length) this.undoNotice(words, () => this.putBack(done));
+	}
+
+	/** Deletes many entries (asked once before), with one Undo that brings them all back. */
+	async deleteMany(list: DayEntry[]) {
+		const gone: DayEntry[] = [];
+		try {
+			for (const e of list) {
+				await this.store.remove(e.date, e.id);
+				gone.push(e);
+			}
+		} catch (x) {
+			new Notice(`Could not delete: ${x instanceof Error ? x.message : String(x)}`);
+		}
+		this.selection.clear();
+		this.changed();
+		if (gone.length)
+			this.undoNotice(gone.length === 1 ? `Deleted ${gone[0].shown}.` : `Deleted ${gone.length} entries.`, async () => {
+				for (const e of gone) await this.store.restore(e);
+			});
+	}
+
+	/** Joins every pair of entries that is one stretch tracked twice, with one Undo. */
+	async joinAll(list: Overlap[]) {
+		const before: DayEntry[] = [];
+		const seen = new Set<string>();
+		let n = 0;
+		try {
+			for (const o of list.filter(samePath)) {
+				// An entry already joined into another this round is left for the next look.
+				if (seen.has(o.a.id) || seen.has(o.b.id)) continue;
+				const j = joinOf(o.a, o.b);
+				await this.store.edit(j.first.date, j.first.id, { start: j.start, end: j.end, rating: j.rating, note: j.note });
+				await this.store.remove(j.second.date, j.second.id);
+				before.push(j.first, j.second);
+				seen.add(o.a.id);
+				seen.add(o.b.id);
+				n++;
+			}
+		} catch (x) {
+			new Notice(`Could not join: ${x instanceof Error ? x.message : String(x)}`);
+		}
+		this.changed();
+		if (n) this.undoNotice(n === 1 ? "Joined 1 pair tracked twice." : `Joined ${n} pairs tracked twice.`, () => this.putBack(before));
+	}
+
+	/** The Review in front, for its commands. */
+	activeReview(): ReviewView | null {
+		const v = this.app.workspace.getActiveViewOfType(ReviewView);
+		return v ?? null;
+	}
+
 	/** Sets a path's goal or limit, in the settings file's Goal column (the phone reads the same cell). */
 	async setGoal(path: string) {
 		const row = { ...this.store.row(path) };
@@ -736,13 +940,63 @@ export default class HoursPlugin extends Plugin {
 
 	/** Writes "Tracked today" (or this week, this month) as plain markdown where the cursor is. */
 	async insertSummary(editor: Editor, ctx: MarkdownView | MarkdownFileInfo, span: "day" | "week" | "month") {
+		const anchor = this.anchorOf(ctx);
+		await this.insertPick(editor, ctx, { kind: span, label: span, aux: "", date: anchor }, false);
+	}
+
+	/** The note's date when it is a daily note, else today. */
+	anchorOf(ctx: MarkdownView | MarkdownFileInfo | null): string {
+		return (ctx?.file && this.store.dateOf(ctx.file.path)) || this.store.nowPoint().date;
+	}
+
+	/**
+	 * Writes what "Insert hours…" picked where the cursor is: a live ```hours``` block, or the plain summary (with
+	 * the days it was done on, each linked, for a path, a tag or a search).
+	 */
+	async insertPick(editor: Editor, ctx: MarkdownView | MarkdownFileInfo, p: InsertPick, live: boolean) {
+		if (live) {
+			editor.replaceSelection(blockSource(p));
+			return;
+		}
 		const today = this.store.nowPoint().date;
-		const anchor = (ctx.file && this.store.dateOf(ctx.file.path)) || today;
-		const from = span === "day" ? anchor : span === "week" ? weekStartOf(anchor, this.prefs.weekStart) : monthStartOf(anchor);
-		const to = span === "day" ? anchor : span === "week" ? addDays(from, 6) : addDays(monthStartOf(addDays(from, 32)), -1);
-		const days = await this.store.days(from, to);
-		const title = span === "day" ? (anchor === today ? "Tracked today" : `Tracked ${anchor}`) : span === "week" ? `Tracked the week of ${from}` : `Tracked in ${from.slice(0, 7)}`;
-		editor.replaceSelection(summaryMarkdown(days, { title, ratings: this.store.shared.rating !== "off" }));
+		const ws = this.prefs.weekStart;
+		const span = spanOf(p, today, ws);
+		let days = span ? await this.store.days(span[0], span[1]) : await this.allDays();
+		const keep = keepFor(p, today);
+		if (keep) days = days.map((d) => filterDay(d, keep)).filter((d) => d.entries.length);
+		const month = p.kind === "month";
+		const goals = keep ? [] : this.store.rows.filter((r) => !r.archived).flatMap((r) => {
+			const g = parseGoal(r.goal);
+			return g && (g.per !== "month" || month) ? [{ path: r.path, goal: g }] : [];
+		});
+		let text = summaryMarkdown(days, { title: summaryTitle(p, today, ws), ratings: this.store.shared.rating !== "off", goals, today, weekStart: ws });
+		if (keep) text += dayLines(days, (d) => this.dayLink(d, ctx.file?.path ?? ""));
+		editor.replaceSelection(text);
+	}
+
+	/** A link to a date's daily note, in the vault's own link style when the note is there. */
+	dayLink(date: string, from: string): string {
+		const path = this.store.dailyPathFor(date);
+		const file = this.app.vault.getFileByPath(path);
+		if (file) return this.app.fileManager.generateMarkdownLink(file, from);
+		return `[[${path.replace(/\.md$/, "")}|${date}]]`;
+	}
+
+	/** Every tracked day, for searches over all time. */
+	async allDays(): Promise<Day[]> {
+		const store = this.store;
+		const files = await store.allEntries(store.shared.storage);
+		const entries: DocEntry[] = files.flatMap((f) => f.entries);
+		entries.push(...(await store.waitingEntries()));
+		const dates = [...new Set(entries.map((e) => e.date))].sort();
+		return buildDays(dates, { entries, aliases: store.aliases, now: store.nowPoint() });
+	}
+
+	/** Opens Review on one day. */
+	async reviewDay(date: string) {
+		await this.openReview();
+		const v = this.app.workspace.getLeavesOfType(REVIEW_VIEW)[0]?.view;
+		if (v instanceof ReviewView) v.showDay(date);
 	}
 
 	/** The menu of what runs: on the status bar's right-click. */
@@ -751,6 +1005,8 @@ export default class HoursPlugin extends Plugin {
 		const run = this.running;
 		if (run) {
 			m.addItem((i) => i.setTitle("Stop").setIcon("square").onClick(() => void this.stopNow()));
+			const at = this.usualStop();
+			if (at) m.addItem((i) => i.setTitle(`Stop at ${hhmm(minuteOf(at))}, its usual end`).setIcon("square-dashed").onClick(() => void this.stopNow(at)));
 			m.addItem((i) => i.setTitle("Add note").setIcon("pencil").onClick(() => void this.noteRunning()));
 			m.addItem((i) => i.setTitle("Add tag").setIcon("tag").onClick(() => void this.tagRunning()));
 			m.addSeparator();
@@ -974,6 +1230,67 @@ export default class HoursPlugin extends Plugin {
 				return true;
 			} });
 		this.addCommand({ id: "insert-block", name: "Insert report block", editorCallback: (editor) => editor.replaceSelection("```hours\n```\n") });
+		// One picker for all of the above and more: a day, week, month, path, tag or search, as text or live.
+		this.addCommand({ id: "insert", name: "Insert tracked time…", editorCheckCallback: (checking, editor, ctx) => {
+			if (!this.ready) return false;
+			if (!checking) new InsertPicker(this.app, this, editor, ctx).open();
+			return true;
+		} });
+		this.addCommand({ id: "find", name: "Find when…", checkCallback: (checking) => {
+			if (!this.ready) return false;
+			if (!checking) new FindPicker(this.app, this).open();
+			return true;
+		} });
+		this.addCommand({ id: "start-usual", name: "Start what you usually do now", checkCallback: (checking) => {
+			if (!this.ready) return false;
+			if (!checking) void this.startUsual();
+			return true;
+		} });
+		this.addCommand({ id: "stop-usual", name: "Stop at its usual end", checkCallback: (checking) => {
+			const at = this.usualStop();
+			if (!at) return false;
+			if (!checking) void this.stopNow(at);
+			return true;
+		} });
+		this.addCommand({ id: "join-twice", name: "Join entries tracked twice today", checkCallback: (checking) => {
+			const twice = this.todayOverlaps.filter(samePath);
+			if (!twice.length) return false;
+			if (!checking) void this.joinAll(twice);
+			return true;
+		} });
+		// Many entries at once: only while some are selected.
+		const picked = (go: () => void) => (checking: boolean) => {
+			if (!this.selection.size) return false;
+			if (!checking) go();
+			return true;
+		};
+		this.addCommand({ id: "selected-shift", name: "Move selected entries earlier or later…", checkCallback: picked(() => shiftPicked(this)) });
+		this.addCommand({ id: "selected-path", name: "Change path of selected entries…", checkCallback: picked(() => pathPicked(this)) });
+		this.addCommand({ id: "selected-tag", name: "Tag selected entries…", checkCallback: picked(() => tagPicked(this)) });
+		this.addCommand({ id: "selected-delete", name: "Delete selected entries", checkCallback: picked(() => void deletePicked(this)) });
+		this.addCommand({ id: "selected-clear", name: "Clear selection", checkCallback: picked(() => this.selection.clear()) });
+		// Review, from the keyboard: only while a Review is in front.
+		const inReview = (go: (v: ReviewView) => void) => (checking: boolean) => {
+			const v = this.activeReview();
+			if (!v) return false;
+			if (!checking) go(v);
+			return true;
+		};
+		this.addCommand({ id: "review-earlier", name: "Review: earlier", checkCallback: inReview((v) => v.move(-1)) });
+		this.addCommand({ id: "review-later", name: "Review: later", checkCallback: inReview((v) => v.move(1)) });
+		this.addCommand({ id: "review-today", name: "Review: go to today", checkCallback: inReview((v) => v.goToday()) });
+		this.addCommand({ id: "review-search", name: "Review: search", checkCallback: inReview((v) => v.focusSearch()) });
+		for (const r of ["day", "week", "month"] as const) this.addCommand({ id: `review-${r}`, name: `Review: ${r}`, checkCallback: inReview((v) => v.setRange(r)) });
+		for (const [t, label] of TABS)
+			this.addCommand({ id: `review-${t}`, name: `Review: ${label.toLowerCase()}`, checkCallback: (checking) => {
+				if (t === "goals" && !this.store.rows.some((x) => !x.archived && parseGoal(x.goal))) return false;
+				if (checking) return this.ready;
+				void this.openReview().then(() => {
+					const v = this.app.workspace.getLeavesOfType(REVIEW_VIEW)[0]?.view;
+					if (v instanceof ReviewView) v.setTab(t);
+				});
+				return true;
+			} });
 		// Only when there is something to merge.
 		this.addCommand({
 			id: "merge-copies",

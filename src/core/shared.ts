@@ -292,6 +292,9 @@ export function setRow(l: Lines, row: PathRow): void {
 	let t = findTable(l);
 	if (!t) {
 		let n = l.length;
+		// Above the first heading (the phone's "## Auto track" table lives under one), never inside its section.
+		const heading = l.lines.findIndex((x, i) => i > 0 && /^#{1,6}\s/.test(x) && !inFrontMatter(l, i));
+		if (heading > 0) n = heading;
 		while (n > 0 && l.lines[n - 1].trim() === "") n--;
 		l.insert(n, ...(n > 0 && l.lines[n - 1] !== "---" ? [""] : []), "| " + TABLE_HEAD.join(" | ") + " |", "| ---- | ------ | ---- | -------- | --------- |");
 		t = findTable(l)!;
@@ -311,6 +314,13 @@ export function setRow(l: Lines, row: PathRow): void {
 		}
 	}
 	l.insert(t.last + 1, rowText(row, t.cols, []));
+}
+
+/** True when line i is inside the front matter at the top. */
+function inFrontMatter(l: Lines, i: number): boolean {
+	if (l.lines[0]?.trim() !== "---") return false;
+	const end = l.lines.findIndex((x, k) => k > 0 && x.trim() === "---");
+	return end < 0 || i <= end;
 }
 
 /** Removes a row by path. */

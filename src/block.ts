@@ -5,7 +5,9 @@
 import { Component, MarkdownRenderChild } from "obsidian";
 import { blockFilter, parseOptions, type BlockOptions } from "./core/blockOptions";
 import { sumDays, type Day } from "./core/day";
-import { goalsProgress, goalWords } from "./core/goals";
+import { goalsProgress, goalWords, goalFor } from "./core/goals";
+import { pathYear } from "./core/year";
+import { heatmap } from "./heat";
 import { tagMinutes } from "./core/summary";
 import { addDays, daysBetween, duration, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
 import { colourDot, tagColour } from "./colours";
@@ -91,7 +93,7 @@ export class HoursBlock extends MarkdownRenderChild {
 		this.includesToday = from <= today && today <= to;
 		let days: Day[];
 		try {
-			days = (await this.plugin.store.days(from, to)).map((d) => blockFilter(d, this.o));
+			days = (await this.plugin.store.days(from, to)).map((d) => blockFilter(d, this.o, today));
 		} catch (e) {
 			el.empty();
 			el.createDiv({ cls: "hours-bad", text: `Could not read: ${e instanceof Error ? e.message : String(e)}` });
@@ -112,13 +114,14 @@ export class HoursBlock extends MarkdownRenderChild {
 		head.createSpan({ cls: "hours-strong", text: single ? longDate(from) : `${shortDate(from)} – ${shortDate(to)}` });
 		if (this.o.path) head.createSpan({ cls: "hours-muted", text: ` · ${this.o.path}` });
 		if (this.o.tag) head.createSpan({ cls: "hours-muted", text: ` · #${this.o.tag}` });
+		if (this.o.search) head.createSpan({ cls: "hours-muted", text: ` · "${this.o.search}"` });
 		head.createSpan({ cls: "hours-muted", text: ` · ${duration(sum.total)}` });
-		if (!sum.total && !days.some((d) => d.entries.length)) {
+		if (!sum.total && !days.some((d) => d.entries.length) && !show.has("year")) {
 			el.createDiv({ cls: "hours-empty", text: single ? "Nothing tracked this day." : "Nothing tracked in these days." });
 			return;
 		}
 		if (show.has("bar")) {
-			const filtered = !!(this.o.path || this.o.tag);
+			const filtered = !!(this.o.path || this.o.tag || this.o.search);
 			const now = this.plugin.store.nowPoint();
 			if (single)
 				dayBar(el, days[0], {
@@ -142,6 +145,7 @@ export class HoursBlock extends MarkdownRenderChild {
 		if (show.has("totals")) totalsTree(el, sum.rolled, sum.names, { rows, ratings: sum.ratings, scale, under: this.o.path });
 		if (show.has("tags")) this.drawTags(el, days);
 		if (show.has("goals")) this.drawGoals(el, days, to);
+		if (show.has("year")) await this.drawYear(el, to);
 		if (show.has("worth") && scale !== "off") worthLine(el, sum.good, sum.total, sum.rating, scale);
 		if (show.has("list")) {
 			const list = el.createDiv({ cls: "hours-entries" });
@@ -149,13 +153,36 @@ export class HoursBlock extends MarkdownRenderChild {
 			for (const d of [...days].reverse()) {
 				if (!d.entries.length) continue;
 				if (!single) list.createDiv({ cls: "hours-day-title", text: `${longDate(d.date)} · ${duration(d.total)}` });
-				const items = [...d.entries.map((e) => ({ at: e.start, e })), ...(this.o.path || this.o.tag ? [] : d.gaps.filter((g) => g.end - g.start >= 5).map((g) => ({ at: g.start, g })))].sort((a, b) => a.at - b.at);
+				const items = [...d.entries.map((e) => ({ at: e.start, e })), ...(this.o.path || this.o.tag || this.o.search ? [] : d.gaps.filter((g) => g.end - g.start >= 5).map((g) => ({ at: g.start, g })))].sort((a, b) => a.at - b.at);
 				for (const it of items) {
 					if ("e" in it) entryRow(list, it.e, this.plugin, { markdown: md });
 					else gapRow(list, d.date, it.g, this.plugin);
 				}
 			}
 		}
+	}
+
+	/**
+	 * The year of the block's last day, a cell a day: the block's path (filled to its daily goal when it has one)
+	 * or everything tracked. Its tag filter counts too.
+	 */
+	private async drawYear(el: HTMLElement, last: string) {
+		const store = this.plugin.store;
+		const today = store.nowPoint().date;
+		const y = last.slice(0, 4);
+		const end = `${y}-12-31` < today ? `${y}-12-31` : today;
+		const days = (await store.days(`${y}-01-01`, end).catch(() => [] as Day[])).map((d) => blockFilter(d, this.o, today));
+		const found = this.o.path ? goalFor(this.o.path, store.rowMap()) : null;
+		// Only the path's own goal: a parent's goal measured on one child would never look reached.
+		const goal = found && found.path.toLowerCase() === this.o.path.toLowerCase() && found.goal.per === "day" && found.goal.atLeast ? found.goal.minutes : null;
+		const py = pathYear(days, +y, today, this.o.path, goal);
+		heatmap(el, py, {
+			path: this.o.path,
+			title: this.o.path || (this.o.tag ? `#${this.o.tag}` : this.o.search ? `"${this.o.search}"` : "Everything tracked"),
+			rows: store.rowMap(),
+			weekStart: this.plugin.prefs.weekStart,
+			onDay: (date) => void this.plugin.openDayNote(date),
+		});
 	}
 
 	/** Time per tag in these days, most first. */

@@ -7,29 +7,39 @@
  * file groups (folding tree rows, a flair at the end); the list keeps to the note width when "Readable
  * line length" is on.
  */
-import { Component, ItemView, Menu, setIcon, setTooltip, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
-import { buildDays, newestFirst, sumDays, type Day, type DayEntry } from "./core/day";
-import type { DocEntry } from "./core/doc";
-import { segments } from "./core/paths";
-import { addDays, duration, isYmd, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
-import { isEmptySearch, matchesSearch, parseSearch, pathQuery } from "./core/query";
-import { dot, ratingMark, totalsTree, worthLine } from "./render";
-import { clickable, dayMenu, entryTableRow, gapTableRow, onMenu, rowKeys, tableCell } from "./rows";
+import { AbstractInputSuggest, Component, ItemView, Menu, prepareFuzzySearch, setIcon, setTooltip, type App, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { filterDay } from "./core/blockOptions";
+import { compareRanges, compareWords, priorName, priorOf, signed, type Range as Span } from "./core/compare";
+import { newestFirst, sumDays, type Day, type DayEntry } from "./core/day";
+import { goalHits, goalStreak, goalWords, hitsWords, parseGoal, progressOver, streakWords } from "./core/goals";
+import { findOverlaps, overlapWords, samePath, type Overlap } from "./core/overlaps";
+import { keyOf, segments } from "./core/paths";
+import { addDays, duration, hhmm, isYmd, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
+import { FILTER_HINTS, isEmptySearch, matchesSearch, parseSearch, pathQuery, searchesAllTime, STATES } from "./core/query";
+import { pathYear } from "./core/year";
+import { heatmap } from "./heat";
+import { PathPicker } from "./picker";
+import { dot, paintPath, pathText, ratingMark, totalsTree, worthLine } from "./render";
+import { clickable, dayMenu, entryTableRow, gapTableRow, onMenu, overlapMenu, rowKeys, tableCell } from "./rows";
+import { recentTags } from "./tags";
 import { tagsOf } from "./core/tags";
 import { colourDot, tagColour } from "./colours";
 import { tagMenu } from "./tags";
 import type HoursPlugin from "./main";
+type HoursPluginType = HoursPlugin;
 
 export const REVIEW_VIEW = "hours-review";
 
 type Range = "day" | "week" | "month";
-type Tab = "diary" | "worth" | "where" | "gaps";
+export type Tab = "diary" | "worth" | "where" | "gaps" | "goals" | "year";
 
-const TABS: [Tab, string, string][] = [
+export const TABS: [Tab, string, string][] = [
 	["diary", "Diary", "notebook-text"],
 	["worth", "Worth it", "smile"],
 	["where", "Where it went", "pie-chart"],
 	["gaps", "Gaps", "circle-dashed"],
+	["goals", "Goals", "target"],
+	["year", "Year", "grid-3x3"],
 ];
 const RANGES: [Range, string, string][] = [
 	["day", "Day", "calendar"],
@@ -118,6 +128,10 @@ export class ReviewView extends ItemView {
 	/** Days the diary shows now, and what it showed them for (a new range or search starts over). */
 	private diaryLimit = DIARY_PAGE;
 	private diaryFor = "";
+	/** The path the Year view shows ("" for everything tracked). */
+	private yearPath = "";
+	/** What the count says when nothing is selected, so it comes back after a selection. */
+	private countText = "";
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -138,7 +152,7 @@ export class ReviewView extends ItemView {
 
 	/** Range, view and date stay with the tab, as a note's scroll does, through a restart. */
 	getState(): Record<string, unknown> {
-		return { ...super.getState(), range: this.range, tab: this.tab, anchor: this.anchor };
+		return { ...super.getState(), range: this.range, tab: this.tab, anchor: this.anchor, yearPath: this.yearPath };
 	}
 
 	async setState(state: unknown, result: ViewStateResult): Promise<void> {
@@ -146,6 +160,7 @@ export class ReviewView extends ItemView {
 		if (RANGES.some(([r]) => r === o["range"])) this.range = o["range"] as Range;
 		if (TABS.some(([t]) => t === o["tab"])) this.tab = o["tab"] as Tab;
 		if (typeof o["anchor"] === "string" && isYmd(o["anchor"])) this.anchor = o["anchor"];
+		if (typeof o["yearPath"] === "string") this.yearPath = o["yearPath"];
 		await super.setState(state, result);
 		if (this.body) void this.draw();
 	}
@@ -160,7 +175,7 @@ export class ReviewView extends ItemView {
 		const bar = root.createDiv({ cls: "bases-header hours-review-header" }).createDiv({ cls: "bases-toolbar" });
 		this.tabBtn = toolbarButton(bar, "bases-toolbar-views-menu", { icon: "notebook-text", label: "Diary", menu: true }, (el) => {
 			const m = new Menu();
-			for (const [t, label, ic] of TABS)
+			for (const [t, label, ic] of TABS.filter(([t]) => t !== "goals" || t === this.tab || this.hasGoals()))
 				m.addItem((i) =>
 					i
 						.setTitle(label)
@@ -185,11 +200,8 @@ export class ReviewView extends ItemView {
 					i
 						.setTitle(label)
 						.setIcon(ic)
-						.setChecked(r === this.range)
-						.onClick(() => {
-							this.range = r;
-							void this.draw();
-						}),
+						.setChecked(r === this.range && this.tab !== "year")
+						.onClick(() => this.setRange(r)),
 				);
 			menuUnder(el, m);
 		});
@@ -211,14 +223,17 @@ export class ReviewView extends ItemView {
 		this.searchInput = search.createEl("input", { attr: { type: "search", placeholder: "Search notes and paths, or type a month", "aria-label": "Search", enterkeyhint: "search", spellcheck: "false" } });
 		const clear = search.createDiv({ cls: "search-input-clear-button", attr: { "aria-label": "Clear search" } });
 		this.searchCount = search.createDiv({ cls: "document-search-count" });
+		new FilterSuggest(this.app, this.plugin, this.searchInput, (q) => this.setQuery(q));
 		clear.addEventListener("click", () => {
 			this.searchInput.value = "";
 			this.setQuery("");
 		});
 		this.searchInput.addEventListener("input", () => {
 			window.clearTimeout(this.searchTimer);
-			this.searchTimer = window.setTimeout(() => this.setQuery(this.searchInput.value), 250);
+			this.searchTimer = window.setTimeout(() => this.searchInput.value.trim() !== this.query && this.setQuery(this.searchInput.value), 250);
 		});
+		// An empty box shows the list of filters when clicked into, as core Search does.
+		this.searchInput.addEventListener("focus", () => !this.searchInput.value && this.searchInput.dispatchEvent(new Event("input")));
 		this.searchInput.addEventListener("keydown", (ev) => {
 			if (ev.key === "Escape" && this.searchInput.value) {
 				ev.preventDefault();
@@ -231,13 +246,62 @@ export class ReviewView extends ItemView {
 		this.scroller = root.createDiv({ cls: "bases-view hours-review-body", attr: { "data-view-type": "table" } });
 		this.body = this.scroller.createDiv({ cls: "hours-review-inner" });
 		this.scroller.addEventListener("keydown", (ev) => rowKeys(this.scroller, ev));
+		// "/" searches, "[" and "]" go earlier and later, whenever the keyboard is in Review and not in a box.
+		root.addEventListener("keydown", (ev) => {
+			const t = ev.target as HTMLElement;
+			if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+			if (ev.key === "/") this.focusSearch();
+			else if (ev.key === "[") this.move(-1);
+			else if (ev.key === "]") this.move(1);
+			else return;
+			ev.preventDefault();
+		});
 		this.addChild(this.part);
 		this.registerEvent(this.plugin.events.on("change", () => void this.draw()));
+		this.registerEvent(this.plugin.events.on("selection", () => this.showCount()));
 		this.register(() => window.clearTimeout(this.searchTimer));
 		await this.draw();
 	}
 
-	private goToday() {
+	/** A path has a goal: the Goals view is offered. */
+	hasGoals(): boolean {
+		return this.plugin.store.rows.some((r) => !r.archived && parseGoal(r.goal));
+	}
+
+	/** The count, or how many rows are selected while some are. */
+	private showCount(text?: string) {
+		if (text !== undefined) this.countText = text;
+		const sel = this.plugin.selection;
+		this.countEl.setText(sel.isIn(this.contentEl) ? sel.words() : this.countText);
+	}
+
+	focusSearch() {
+		this.searchInput.focus();
+		this.searchInput.select();
+	}
+
+	setTab(t: Tab) {
+		this.tab = t;
+		void this.draw();
+	}
+
+	setRange(r: Range) {
+		if (this.tab === "year") this.tab = "diary";
+		this.range = r;
+		void this.draw();
+	}
+
+	/** Opens one day in the diary, the search cleared: where "Find when…" lands. */
+	showDay(date: string) {
+		this.tab = "diary";
+		this.range = "day";
+		this.anchor = date;
+		this.query = "";
+		this.searchInput.value = "";
+		void this.draw();
+	}
+
+	goToday() {
 		this.anchor = this.plugin.store.nowPoint().date;
 		void this.draw();
 	}
@@ -254,9 +318,10 @@ export class ReviewView extends ItemView {
 		void this.draw();
 	}
 
-	private move(step: number) {
+	move(step: number) {
 		const a = this.anchor;
-		if (this.range === "day") this.anchor = addDays(a, step);
+		if (this.tab === "year") this.anchor = `${+a.slice(0, 4) + step}${a.slice(4, 8)}01`;
+		else if (this.range === "day") this.anchor = addDays(a, step);
 		else if (this.range === "week") this.anchor = addDays(a, 7 * step);
 		else {
 			const d = parseYmd(monthStartOf(a))!;
@@ -268,6 +333,7 @@ export class ReviewView extends ItemView {
 
 	private span(): [string, string] {
 		const a = this.anchor;
+		if (this.tab === "year") return [`${a.slice(0, 4)}-01-01`, `${a.slice(0, 4)}-12-31`];
 		if (this.range === "day") return [a, a];
 		if (this.range === "week") {
 			const s = weekStartOf(a, this.plugin.prefs.weekStart);
@@ -277,13 +343,8 @@ export class ReviewView extends ItemView {
 	}
 
 	/** Every day with entries in the whole vault (for search). */
-	private async allDays(): Promise<Day[]> {
-		const store = this.plugin.store;
-		const files = await store.allEntries(store.shared.storage);
-		const entries: DocEntry[] = files.flatMap((f) => f.entries);
-		entries.push(...(await store.waitingEntries()));
-		const dates = [...new Set(entries.map((e) => e.date))].sort();
-		return buildDays(dates, { entries, aliases: store.aliases, now: store.nowPoint() });
+	private allDays(): Promise<Day[]> {
+		return this.plugin.allDays();
 	}
 
 	/** Obsidian's "Readable line length" setting: the list keeps to the note width, like a note. */
@@ -318,18 +379,21 @@ export class ReviewView extends ItemView {
 		const [from, to] = this.span();
 		const search = parseSearch(this.query);
 		const filtering = !isEmptySearch(search);
-		// Words and tags look through all time; a path alone keeps to the range on screen.
-		const searching = search.words.length > 0 || search.tags.length > 0;
-		const when = searching ? "All time" : this.range === "day" ? longDate(from) : this.range === "week" ? weekText(from, to) : parseYmd(from)!.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+		// Words, tags and dates look through all time; a path or a state alone keeps to the range on screen. The
+		// Year and Goals views keep to their own dates and count only what the search lets in.
+		const own = tab === "year" || tab === "goals";
+		const searching = !own && searchesAllTime(search);
+		const when = searching ? "All time" : tab === "year" ? from.slice(0, 4) : this.range === "day" ? longDate(from) : this.range === "week" ? weekText(from, to) : parseYmd(from)!.toLocaleDateString(undefined, { month: "long", year: "numeric" });
 		this.dateBtn.label.setText(when);
-		setIcon(this.dateBtn.icon, RANGES.find(([r]) => r === this.range)![2]);
-		this.dateBtn.el.setAttr("aria-label", `${when} (${this.range}). Pick day, week or month`);
+		setIcon(this.dateBtn.icon, tab === "year" ? "grid-3x3" : RANGES.find(([r]) => r === this.range)![2]);
+		this.dateBtn.el.setAttr("aria-label", tab === "year" ? `${when}. Pick day, week or month` : `${when} (${this.range}). Pick day, week or month`);
 		// Tables use the pane's full width, as Bases does; the Where it went tree keeps to the note width.
 		this.body.toggleClass("is-readable-line-width", this.tab === "where" && this.readable());
 		this.scroller.toggleClass("is-grouped", this.tab === "diary" || this.tab === "gaps");
 		let days: Day[];
 		try {
-			days = searching ? await this.allDays() : await this.plugin.store.days(from, to);
+			const today = this.plugin.store.nowPoint().date;
+			days = searching ? await this.allDays() : await this.plugin.store.days(from, tab === "year" && to > today ? today : to);
 		} catch (e) {
 			this.body.empty();
 			this.body.createDiv({ cls: "hours-bad", text: `Could not read: ${e instanceof Error ? e.message : String(e)}` });
@@ -337,19 +401,22 @@ export class ReviewView extends ItemView {
 		}
 		if (gen !== this.drawGen) return;
 		const words = search.words;
-		if (filtering)
-			days = days
-				.map((d) => ({ ...d, entries: d.entries.filter((e) => matchesSearch(e, search, tagsOf(e.note))) }))
-				.filter((d) => d.entries.length);
+		const today = this.plugin.store.nowPoint().date;
+		const fits = (e: DayEntry) => matchesSearch(e, search, tagsOf(e.note), today);
+		// Totals are worked out again from what is left, so Where it went and Worth it count only what fits. Gaps
+		// keep the day's own gaps (a filtered day has none).
+		if (filtering) days = tab === "gaps" ? days.map((d) => ({ ...d, entries: d.entries.filter(fits) })).filter((d) => d.entries.length) : days.map((d) => filterDay(d, fits)).filter((d) => d.entries.length || own);
 		this.body.empty();
 		this.removeChild(this.part);
 		this.part = this.addChild(new Component());
-		this.countEl.setText("");
+		this.showCount("");
 		this.searchCount.setText("");
 		if (tab === "diary") this.diary(days, words, filtering);
 		else if (tab === "worth") this.worth(days);
-		else if (tab === "where") this.where(days);
-		else this.gaps(days);
+		else if (tab === "where") this.where(days, from, to, filtering, gen);
+		else if (tab === "gaps") this.gaps(days);
+		else if (tab === "year") this.year(days, from);
+		else await this.goals(days, gen);
 	}
 
 	private empty(text: string) {
@@ -413,7 +480,7 @@ export class ReviewView extends ItemView {
 		const shown = [...days].reverse().filter((d) => d.entries.length);
 		const n = shown.reduce((k, d) => k + d.entries.length, 0);
 		const total = shown.reduce((k, d) => k + d.total, 0);
-		this.countEl.setText(filtering ? `${n} ${n === 1 ? "entry" : "entries"} on ${shown.length} ${shown.length === 1 ? "day" : "days"}` : n ? `${n} ${n === 1 ? "entry" : "entries"} · ${duration(total)}` : "");
+		this.showCount(filtering ? `${n} ${n === 1 ? "entry" : "entries"} on ${shown.length} ${shown.length === 1 ? "day" : "days"}` : n ? `${n} ${n === 1 ? "entry" : "entries"} · ${duration(total)}` : "");
 		if (filtering) this.searchCount.setText(n ? `${n} ${n === 1 ? "result" : "results"}` : "No results");
 		if (!shown.length) {
 			this.empty(filtering ? "No entries match." : "Nothing tracked in this time.");
@@ -461,11 +528,11 @@ export class ReviewView extends ItemView {
 			return;
 		}
 		if (!s.rated) {
-			this.countEl.setText(`${duration(s.total)} tracked`);
+			this.showCount(`${duration(s.total)} tracked`);
 			this.empty("Rate entries to see this.");
 			return;
 		}
-		this.countEl.setText(`${duration(s.rated)} of ${duration(s.total)} rated`);
+		this.showCount(`${duration(s.rated)} of ${duration(s.total)} rated`);
 		worthLine(this.body, s.good, s.total, s.rating, scale);
 		// Per day: Good time against tracked time. A day opens on its own.
 		const shown = [...days].reverse().filter((d) => d.total);
@@ -516,13 +583,14 @@ export class ReviewView extends ItemView {
 		}
 	}
 
-	private where(days: Day[]) {
+	private where(days: Day[], from: string, to: string, filtering: boolean, gen: number) {
 		const s = sumDays(days);
 		if (!s.total) {
 			this.empty("Nothing tracked in this time.");
 			return;
 		}
-		this.countEl.setText(`${duration(s.total)} tracked`);
+		this.showCount(`${duration(s.total)} tracked`);
+		if (!filtering) void this.compare(days, from, to, s.total, gen);
 		totalsTree(this.body, s.rolled, s.names, {
 			rows: this.plugin.store.rowMap(),
 			ratings: s.ratings,
@@ -582,9 +650,11 @@ export class ReviewView extends ItemView {
 
 	private gaps(days: Day[]) {
 		const s = sumDays(days);
-		this.countEl.setText(`${duration(s.untracked)} not tracked`);
+		this.showCount(`${duration(s.untracked)} not tracked`);
+		this.overlaps(days);
 		const shown = [...days].reverse().filter((d) => d.gaps.length);
 		if (!shown.length) {
+			if (this.body.querySelector(".hours-overlaps")) return;
 			const tracked = days.some((d) => d.entries.length);
 			this.empty(tracked ? "No gaps." : this.range === "day" ? "Nothing tracked this day." : "Nothing tracked in this time.");
 			return;
@@ -598,5 +668,243 @@ export class ReviewView extends ItemView {
 			const rows = this.group(table, `day-${d.date}`, longDate(d.date), `${duration(d.untracked)} not tracked`, d.date);
 			for (const g of [...d.gaps].reverse()) gapTableRow(rows, d.date, g, this.plugin);
 		}
+	}
+
+	/**
+	 * "1h 20m more than last week by now" after the total, and the paths that moved most, fairly: a week still
+	 * running is held against last week up to the same weekday and minute.
+	 */
+	private async compare(days: Day[], from: string, to: string, total: number, gen: number) {
+		const now = this.plugin.store.nowPoint();
+		const r: Span = { kind: this.range, from, to };
+		const { prior } = priorOf(r, now.date, now.minute);
+		const before = await this.plugin.store.days(prior.from, prior.to).catch(() => null);
+		if (!before || gen !== this.drawGen) return;
+		const c = compareRanges(r, days, before, now.date, now.minute);
+		const words = compareWords(c, r, now.date);
+		if (!words) return;
+		this.showCount(`${duration(total)} tracked · ${words.charAt(0).toLowerCase()}${words.slice(1)}`);
+		if (!c.changes.length) return;
+		const rows = this.group(this.table("paths", [
+			["path", "Path", "folder-tree"],
+			["now", "Now", "timer"],
+			["before", "Before", "history"],
+			["delta", "Change", "arrow-up-down"],
+		]), "where-compare", `Than ${priorName(r, now.date)}${c.partial ? (r.kind === "day" ? " at this time" : " by now") : ""}`, String(c.changes.length));
+		const map = this.plugin.store.rowMap();
+		for (const ch of c.changes.slice(0, 12)) {
+			const tr = rows.createDiv({ cls: "bases-tr tree-item-self hours-tr", attr: { "data-hours-focus": `compare-${keyOf(ch.path)}` } });
+			const cell = tableCell(tr, "path");
+			dot(cell, ch.path, map);
+			pathText(cell, ch.path);
+			tableCell(tr, "now").setText(duration(ch.now));
+			tableCell(tr, "before").setText(duration(ch.before));
+			tableCell(tr, "delta").createSpan({ cls: ch.now >= ch.before ? "hours-up" : "hours-down", text: signed(ch.now - ch.before) });
+			clickable(tr, `Show ${ch.path} in the diary`, () => this.showPath(ch.path));
+			onMenu(tr, (at) => this.pathMenu(ch.path, at));
+		}
+	}
+
+	/** Entries that claim the same minutes in these days, with the fixes; "Join all" when one stretch was tracked twice more than once. */
+	private overlaps(days: Day[]) {
+		const list: Overlap[] = days.flatMap((d) => findOverlaps(d));
+		if (!list.length) return;
+		const box = this.body.createDiv({ cls: "hours-overlaps" });
+		const table = box.createDiv({ cls: "hours-table hours-cols-gaps" }).createDiv({ cls: "bases-table-container" });
+		const rows = this.group(table, "overlaps", "Overlaps", String(list.length));
+		const twice = list.filter(samePath);
+		if (twice.length > 1) {
+			const tr = rows.createDiv({ cls: "bases-tr tree-item-self hours-tr", attr: { "data-hours-focus": "overlaps-join-all" } });
+			tableCell(tr, "time").setText("");
+			tableCell(tr, "gap").setText(`Join all ${twice.length} tracked twice`);
+			tableCell(tr, "fill").createSpan({ cls: "hours-gap-fill", text: "Join" });
+			clickable(tr, `Join all ${twice.length} entries tracked twice`, () => void this.plugin.joinAll(twice));
+		}
+		for (const o of list) {
+			const tr = rows.createDiv({ cls: "bases-tr tree-item-self hours-tr", attr: { "data-hours-focus": `overlap-${o.a.id}-${o.b.id}` } });
+			tableCell(tr, "time").setText(`${shortDay(o.a.date)} ${hhmm(o.from)} – ${hhmm(o.to)}`);
+			tableCell(tr, "gap").setText(overlapWords(o));
+			tableCell(tr, "fill").createSpan({ cls: "hours-gap-fill", text: "Fix" });
+			const open = (at: { x: number; y: number }) => overlapMenu(this.plugin, o, at);
+			clickable(tr, `${overlapWords(o)}. Enter for fixes.`, () => {
+				const r = tr.getBoundingClientRect();
+				open({ x: r.left + 40, y: r.bottom });
+			});
+			onMenu(tr, open);
+		}
+	}
+
+	/** Every goal over the dates on screen: how far along, the days it was hit, and the run going now. */
+	private async goals(days: Day[], gen: number) {
+		const store = this.plugin.store;
+		const map = store.rowMap();
+		const goals = store.rows.filter((r) => !r.archived).flatMap((r) => {
+			const g = parseGoal(r.goal);
+			return g ? [{ path: r.path, g }] : [];
+		});
+		if (!goals.length) {
+			this.empty("No goals yet. Right-click a path and pick Set goal….");
+			return;
+		}
+		const today = store.nowPoint().date;
+		const ws = this.plugin.prefs.weekStart;
+		// The runs need the weeks before the range too; read once, a few months back.
+		const history = await store.days(addDays(today, -119), today).catch(() => [] as Day[]);
+		if (gen !== this.drawGen) return;
+		const rows = this.group(this.table("goals", [
+			["path", "Path", "folder-tree"],
+			["goal", "Goal", "target"],
+			["done", "Done", "timer"],
+			["hits", "Days", "calendar-check"],
+			["run", "In a row", "flame"],
+		]), "goals", "Goals", String(goals.length));
+		let hitAll = 0, ofAll = 0;
+		for (const { path, g } of goals) {
+			const prog = progressOver(g, path, days.filter((d) => d.date <= today));
+			const hits = goalHits(g, path, days, today, ws);
+			const run = goalStreak(g, path, history, today, ws);
+			if (hits) {
+				hitAll += hits.hit;
+				ofAll += hits.of;
+			}
+			const tr = rows.createDiv({ cls: "bases-tr tree-item-self hours-tr" + (prog && (g.atLeast ? prog.done >= prog.target : prog.done > prog.target) ? (g.atLeast ? " is-reached" : " is-over") : ""), attr: { "data-hours-focus": `goal-${keyOf(path)}` } });
+			const cell = tableCell(tr, "path");
+			dot(cell, path, map);
+			pathText(cell, path);
+			tableCell(tr, "goal").setText(goalWords(g));
+			const done = tableCell(tr, "done");
+			if (prog) {
+				done.createSpan({ text: `${duration(prog.done)} of ${duration(prog.target)}` });
+				const fill = done.createDiv({ cls: "hours-goal-meter" }).createDiv({ cls: "hours-goal-fill" });
+				fill.setCssStyles({ width: `${Math.round(Math.min(1, prog.done / Math.max(1, prog.target)) * 100)}%` });
+				paintPath(fill, path, map);
+			}
+			tableCell(tr, "hits").setText(hits ? hitsWords(hits) : "");
+			tableCell(tr, "run").setText(streakWords(g, run) ?? "");
+			clickable(tr, `Show ${path} in the diary`, () => this.showPath(path));
+			onMenu(tr, (at) => this.pathMenu(path, at));
+		}
+		this.showCount(ofAll ? `Hit ${hitAll} of ${ofAll}` : `${goals.length} ${goals.length === 1 ? "goal" : "goals"}`);
+	}
+
+	/** The year a cell a day: everything tracked (or the path picked), then each path with a daily goal. */
+	private year(days: Day[], from: string) {
+		const store = this.plugin.store;
+		const map = store.rowMap();
+		const today = store.nowPoint().date;
+		const y = +from.slice(0, 4);
+		const ws = this.plugin.prefs.weekStart;
+		const open = (date: string) => {
+			this.tab = "diary";
+			this.range = "day";
+			this.anchor = date;
+			void this.draw();
+		};
+		const pick = this.body.createDiv({ cls: "tree-item-self hours-year-pick", attr: { "data-hours-focus": "year-pick" } });
+		const inner = pick.createDiv({ cls: "tree-item-inner" });
+		if (this.yearPath) dot(inner, this.yearPath, map);
+		inner.createSpan({ text: this.yearPath || "Everything tracked" });
+		pick.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: "Path…" });
+		clickable(pick, "Pick a path to show", () =>
+			new PathPicker(this.app, this.plugin, (r) => {
+				this.yearPath = r.path;
+				void this.draw();
+			}, { allowAgo: false, placeholder: "Show which path?", verb: "to show", newWord: "", noNew: true }).open(),
+		);
+		if (this.yearPath) onMenu(pick, (at) => {
+			const m = new Menu();
+			m.addItem((i) => i.setTitle("Show everything tracked").setIcon("rotate-ccw").onClick(() => {
+				this.yearPath = "";
+				void this.draw();
+			}));
+			m.showAtPosition(at);
+			return m;
+		});
+		const main = pathYear(days, y, today, this.yearPath, null);
+		this.showCount(main.days ? `${main.days} ${main.days === 1 ? "day" : "days"} · ${duration(main.minutes)}` : "");
+		heatmap(this.body, main, { path: this.yearPath, title: this.yearPath || "Everything tracked", rows: map, weekStart: ws, onDay: open });
+		for (const r of store.rows) {
+			const g = parseGoal(r.goal);
+			if (r.archived || !g || g.per !== "day" || !g.atLeast || keyOf(r.path) === keyOf(this.yearPath)) continue;
+			const py = pathYear(days, y, today, r.path, g.minutes);
+			heatmap(this.body, py, { path: r.path, title: `${r.path} · ${goalWords(g)}`, rows: map, weekStart: ws, onDay: open });
+		}
+	}
+}
+
+function shortDay(date: string): string {
+	const d = parseYmd(date);
+	return d ? d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) : date;
+}
+
+/**
+ * The search box's hints, the way core Search lists its options: on an empty box, the filters; after "path:",
+ * your paths; after "tag:" your tags; after "is:", "has:", "after:" and "before:", what they take. Fuzzy, as
+ * every Hours picker.
+ */
+class FilterSuggest extends AbstractInputSuggest<{ text: string; note: string; insert: string; key?: boolean }> {
+	private tags: string[] = [];
+
+	constructor(
+		app: App,
+		private plugin: HoursPluginType,
+		private input: HTMLInputElement,
+		private onDone: (q: string) => void,
+	) {
+		super(app, input);
+		this.limit = 30;
+		void recentTags(plugin).then((t) => (this.tags = t));
+	}
+
+	protected getSuggestions(q: string): { text: string; note: string; insert: string; key?: boolean }[] {
+		const head = q.slice(0, q.length - (/\S*$/.exec(q)?.[0].length ?? 0));
+		const last = /\S*$/.exec(q)?.[0] ?? "";
+		const m = /^(-?)(path|tag|is|has|after|before):(.*)$/i.exec(last);
+		if (m) {
+			const [, neg, key, part] = m;
+			const k = key.toLowerCase();
+			const vals =
+				k === "path" ? this.plugin.store.knownPaths() :
+				k === "tag" ? this.tags :
+				k === "is" ? [...STATES] :
+				k === "has" ? ["notes", "tags"] :
+				["today", "yesterday", "7d", "30d", "week", "month", "year"];
+			const fuzzy = part ? prepareFuzzySearch(part) : null;
+			return vals
+				.map((v) => ({ v, s: fuzzy ? fuzzy(v)?.score ?? null : 0 }))
+				.filter((x) => x.s !== null)
+				.sort((a, b) => (b.s ?? 0) - (a.s ?? 0))
+				.map(({ v }) => ({ text: v, note: "", insert: `${head}${neg}${k}:${/\s/.test(v) ? `"${v}"` : v} ` }));
+		}
+		// The filters: on an empty box, or once the start of one is typed ("pa" offers path:).
+		const start = last.replace(/^-/, "").toLowerCase();
+		if (last.includes(":") || (!last && q.trim()) || (last && start.length < 2)) return [];
+		return FILTER_HINTS.filter(([k]) => !start || k.startsWith(start)).map(([k, note]) => {
+			const open = k.endsWith(":") || k === "-word";
+			return { text: k, note, insert: `${head}${last.startsWith("-") && k.endsWith(":") ? "-" : ""}${k === "-word" ? "-" : open ? k : `${k} `}`, key: open };
+		});
+	}
+
+	renderSuggestion(v: { text: string; note: string }, el: HTMLElement): void {
+		el.addClass("mod-complex");
+		const c = el.createDiv({ cls: "suggestion-content" });
+		c.createDiv({ cls: "suggestion-title", text: v.text });
+		if (v.note) el.createDiv({ cls: "suggestion-aux" }).createSpan({ cls: "suggestion-flair hours-muted", text: v.note });
+	}
+
+	selectSuggestion(v: { insert: string; key?: boolean }): void {
+		if (!v.insert) {
+			this.close();
+			return;
+		}
+		this.setValue(v.insert);
+		this.input.focus();
+		if (v.key) {
+			// A filter name: its values come next.
+			this.input.dispatchEvent(new Event("input"));
+			return;
+		}
+		this.close();
+		this.onDone(v.insert);
 	}
 }

@@ -895,3 +895,61 @@ a.tag.hours-tag-coloured,
 .hours-block-goals { display: flex; flex-direction: column; gap: var(--size-4-2); margin: var(--size-4-2) 0; }
 .hours-block-tags { display: flex; flex-wrap: wrap; gap: var(--size-2-2) var(--size-4-3); margin: var(--size-4-2) 0; }
 .hours-block-tag { display: inline-flex; align-items: center; gap: var(--size-2-2); }
+
+/* Many entries picked, the way picked files look in the File explorer. */
+.hours-today .tree-item-self.is-selected,
+.hours-review .bases-tr.is-selected,
+.hours-block .tree-item-self.is-selected {
+	background-color: var(--nav-item-background-selected, var(--background-modifier-active-hover));
+	color: var(--nav-item-color-selected, var(--text-normal));
+}
+
+/* What runs has gone on longer than it ever does: the clock and the status bar dot say so. */
+.hours-now-flair.is-long .hours-now-time,
+.hours-status.is-long .hours-status-time { color: var(--text-warning); }
+.hours-status.is-long .hours-status-dot { box-shadow: 0 0 0 1.5px var(--text-warning); }
+
+/* Compare: what moved. */
+.hours-up { color: var(--text-success); }
+.hours-down { color: var(--text-muted); }
+
+/* Goals view. */
+.hours-cols-goals { --hours-cols: minmax(8em, 1fr) minmax(8em, 1fr) minmax(9em, 1.2fr) 9.5em 8em; --hours-min: 620px; }
+.hours-cols-goals .hours-goal-meter { margin-top: 4px; }
+.hours-review .bases-tr.is-reached .hours-cell-done { color: var(--text-success); }
+.hours-review .bases-tr.is-over .hours-cell-done { color: var(--text-error); }
+.hours-review .bases-tr.is-over .hours-goal-fill { background: var(--text-error); }
+@media (max-width: 600px) {
+	.hours-cols-goals { --hours-cols: minmax(6em, 1fr) minmax(6em, 1fr) 7em; --hours-min: 0; }
+	.hours-cols-goals .bases-td[data-property="hours.hits"],
+	.hours-cols-goals .bases-td[data-property="hours.run"] { display: none; }
+}
+
+/* Year: a cell a day. */
+.hours-year-pick { margin: var(--size-4-2) 0; }
+.hours-heat { margin: var(--size-4-3) 0 var(--size-4-5); --hours-cell: 11px; --hours-gapx: 3px; }
+.hours-heat-head { display: flex; flex-wrap: wrap; gap: var(--size-4-2); align-items: baseline; margin-bottom: var(--size-4-1); font-size: var(--font-ui-small); }
+.hours-heat-title { font-weight: var(--font-semibold); }
+.hours-heat-months {
+	display: grid;
+	grid-template-columns: repeat(var(--hours-heat-cols), var(--hours-cell));
+	column-gap: var(--hours-gapx);
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+	height: 1.4em;
+	overflow: hidden;
+}
+.hours-heat-months span { grid-column: var(--hours-heat-col) / span 4; grid-row: 1; white-space: nowrap; }
+.hours-heat-grid { display: flex; gap: var(--hours-gapx); overflow-x: auto; padding: 2px; border-radius: var(--radius-s); }
+.hours-heat-grid:focus-visible { box-shadow: 0 0 0 2px var(--background-modifier-border-focus); outline: none; }
+.hours-heat-col { display: flex; flex-direction: column; gap: var(--hours-gapx); }
+.hours-heat-cell {
+	width: var(--hours-cell);
+	height: var(--hours-cell);
+	border-radius: 2px;
+	background: color-mix(in srgb, var(--hours-c, var(--interactive-accent)) calc(var(--hours-fill, 0) * 100%), var(--background-modifier-border));
+	cursor: pointer;
+}
+.hours-heat-cell.is-blank { background: transparent; cursor: default; }
+.hours-heat-cell.is-empty { background: var(--background-modifier-border); opacity: 0.6; }
+.hours-heat-cell.is-active { outline: 2px solid var(--text-normal); outline-offset: 1px; }

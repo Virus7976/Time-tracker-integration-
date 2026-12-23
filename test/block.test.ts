@@ -13,7 +13,7 @@ test("block options: defaults, new ones, and errors that say what is allowed", (
 	assert.equal(o.tag, "Deep-Work");
 	assert.equal(o.path, "School");
 	assert.deepEqual(o.errors, []);
-	assert.deepEqual(parseOptions("days: 0\nshow: pie\nwho: me").errors, ["days is a number from 1 to 366", "show takes bar, totals, worth, list, tags, goals", "Unknown option: who"]);
+	assert.deepEqual(parseOptions("days: 0\nshow: pie\nwho: me").errors, ["days is a number from 1 to 366", "show takes bar, totals, worth, list, tags, goals, year", "Unknown option: who"]);
 });
 
 test("path and tag filters keep only matching entries and count them again", () => {

@@ -6,16 +6,18 @@
  *   date: 2026-12-19 | today | yesterday
  *   from: 2026-12-01
  *   to: 2026-12-31
- *   show: bar, totals, worth, list, tags, goals
+ *   show: bar, totals, worth, list, tags, goals, year
  *   path: School
  *   tag: focus
+ *   search: essay #draft      (the same search as Review)
  */
 import type { Day, DayEntry } from "./day";
 import { ancestors, cleanPath, isUnder } from "./paths";
-import { hasTag, normTag } from "./tags";
+import { matchesSearch, parseSearch } from "./query";
+import { hasTag, normTag, tagsOf } from "./tags";
 import { isYmd } from "./time";
 
-export const SHOW = ["bar", "totals", "worth", "list", "tags", "goals"] as const;
+export const SHOW = ["bar", "totals", "worth", "list", "tags", "goals", "year"] as const;
 export type Show = (typeof SHOW)[number];
 /** What an empty block shows: the day as it always has. Tags and goals are asked for by name. */
 export const DEFAULT_SHOW: Show[] = ["bar", "totals", "worth", "list"];
@@ -30,13 +32,15 @@ export interface BlockOptions {
 	show: Show[];
 	path: string;
 	tag: string;
+	/** A Review search: words, #tags, path:, is:, has: and the rest. */
+	search: string;
 	errors: string[];
 }
 
 const DATE_WORDS = ["today", "yesterday", "tomorrow"];
 
 export function parseOptions(source: string): BlockOptions {
-	const o: BlockOptions = { range: "day", days: 0, date: "", from: "", to: "", show: [...DEFAULT_SHOW], path: "", tag: "", errors: [] };
+	const o: BlockOptions = { range: "day", days: 0, date: "", from: "", to: "", show: [...DEFAULT_SHOW], path: "", tag: "", search: "", errors: [] };
 	for (const raw of source.split(/\r?\n/)) {
 		const line = raw.trim();
 		if (!line || line.startsWith("#") || line.startsWith("//")) continue;
@@ -63,6 +67,7 @@ export function parseOptions(source: string): BlockOptions {
 			o.show = parts.filter((x): x is Show => (SHOW as readonly string[]).includes(x));
 		} else if (k === "path") o.path = cleanPath(v);
 		else if (k === "tag") o.tag = normTag(v);
+		else if (k === "search") o.search = v;
 		else o.errors.push(`Unknown option: ${k}`);
 	}
 	return o;
@@ -90,8 +95,9 @@ export function filterDay(day: Day, keep: (e: DayEntry) => boolean): Day {
 	return { ...day, entries, total, good, rated, rating: rated ? Math.round((sum / rated) * 10) / 10 : null, rolled, names, gaps: [], untracked: 0, spill: day.spill.filter(keep) };
 }
 
-/** The block's path and tag filters on a day; the day itself when neither is set. */
-export function blockFilter(day: Day, o: Pick<BlockOptions, "path" | "tag">): Day {
-	if (!o.path && !o.tag) return day;
-	return filterDay(day, (e) => (!o.path || isUnder(e.shown, o.path)) && (!o.tag || hasTag(e.note, o.tag)));
+/** The block's path, tag and search filters on a day; the day itself when none is set. */
+export function blockFilter(day: Day, o: Pick<BlockOptions, "path" | "tag"> & { search?: string }, today = ""): Day {
+	if (!o.path && !o.tag && !o.search) return day;
+	const s = o.search ? parseSearch(o.search) : null;
+	return filterDay(day, (e) => (!o.path || isUnder(e.shown, o.path)) && (!o.tag || hasTag(e.note, o.tag)) && (!s || matchesSearch(e, s, tagsOf(e.note), today)));
 }

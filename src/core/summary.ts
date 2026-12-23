@@ -6,6 +6,7 @@ import { sumDays, type Day } from "./day";
 import { segments } from "./paths";
 import { tagsOf } from "./tags";
 import { duration } from "./time";
+import { goalHits, goalWords, hitsWords, progressOver, type Goal } from "./goals";
 
 export interface SummaryOptions {
 	/** "Tracked today", "Tracked this week". */
@@ -14,6 +15,10 @@ export interface SummaryOptions {
 	ratings: boolean;
 	/** Most children named after a path. */
 	children?: number;
+	/** Goals from the paths table, each written with how far along it got and the days it was hit. */
+	goals?: { path: string; goal: Goal }[];
+	today?: string;
+	weekStart?: number;
 }
 
 /** Minutes per tag over days, most first. */
@@ -51,5 +56,12 @@ export function summaryMarkdown(days: Day[], o: SummaryOptions): string {
 	const tags = tagMinutes(days).slice(0, 6);
 	// In code, so the summary does not add the tags to the note itself.
 	if (tags.length) lines.push(`- Tags: ${tags.map((t) => `\`#${t.tag}\` ${duration(t.min)}`).join(", ")}`);
+	// "Reading, 30m a day: 3h 10m of 3h 30m, hit 5 of 7 days", as the phone's report writes its goals.
+	for (const { path, goal } of o.goals ?? []) {
+		const p = progressOver(goal, path, o.today ? days.filter((d) => d.date <= o.today!) : days);
+		if (!p) continue;
+		const h = days.length > 1 && o.today ? goalHits(goal, path, days, o.today, o.weekStart ?? 1) : null;
+		lines.push(`- Goal ${path}, ${goalWords(goal).replace(/^Under/, "under")}: ${duration(p.done)} of ${duration(p.target)}${h ? `, ${hitsWords(h).replace(/^Hit/, "hit").replace(/^Kept/, "kept")}` : ""}`);
+	}
 	return lines.join("\n") + "\n";
 }

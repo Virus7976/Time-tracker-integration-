@@ -24,12 +24,14 @@ interface Known {
 	recents: string[];
 	today: Map<string, number>;
 	usual: string | null;
+	/** "On 5 of the last 6 Tuesdays, around 19:30." */
+	why?: string;
 }
 
 async function loadKnown(plugin: HoursPlugin, habit = false): Promise<Known> {
 	const store = plugin.store;
-	const [recents, d, usual] = await Promise.all([store.recents(8), store.day(store.nowPoint().date), habit ? store.usualNow().catch(() => null) : Promise.resolve(null)]);
-	return { recents, today: d.rolled, usual };
+	const [recents, d, usual] = await Promise.all([store.recents(8), store.day(store.nowPoint().date), habit ? plugin.usualNow().catch(() => null) : Promise.resolve(null)]);
+	return { recents, today: d.rolled, usual: usual?.path ?? null, why: usual?.why };
 }
 
 function poolOf(plugin: HoursPlugin, recents: string[]): PathPool {
@@ -42,7 +44,7 @@ function suggest(plugin: HoursPlugin, q: string, k: Known): Item[] {
 }
 
 /** One path in a list of suggestions: its colour dot, the path, and "new · recent · 1h today" at the end. */
-function renderItem(plugin: HoursPlugin, item: Item, el: HTMLElement, newWord: string, lead = ""): void {
+function renderItem(plugin: HoursPlugin, item: Item, el: HTMLElement, newWord: string, lead = "", why = ""): void {
 	el.addClass("mod-complex", "hours-suggestion");
 	const content = el.createDiv({ cls: "suggestion-content" });
 	const title = content.createDiv({ cls: "suggestion-title" });
@@ -57,7 +59,10 @@ function renderItem(plugin: HoursPlugin, item: Item, el: HTMLElement, newWord: s
 	title.createSpan({ text: item.path });
 	const aux = el.createDiv({ cls: "suggestion-aux" });
 	const bits: string[] = [];
-	if (item.usual) bits.push("usually now");
+	if (item.usual) {
+		bits.push("usually now");
+		if (why) el.setAttr("title", why);
+	}
 	if (item.isNew) bits.push("new");
 	if (item.archived) bits.push("archived");
 	if (item.recent && !item.usual) bits.push("recent");
@@ -82,9 +87,10 @@ export class PathPicker extends SuggestModal<Item> {
 		app: App,
 		private plugin: HoursPlugin,
 		private onPick: (r: PickResult) => void,
-		opts: { placeholder?: string; allowAgo?: boolean; verb?: string; newWord?: string; exact?: boolean } = {},
+		opts: { placeholder?: string; allowAgo?: boolean; verb?: string; newWord?: string; exact?: boolean; noNew?: boolean } = {},
 	) {
 		super(app);
+		this.noNew = opts.noNew ?? false;
 		this.allowAgo = opts.allowAgo ?? true;
 		this.newWord = opts.newWord ?? "Start ";
 		this.exact = opts.exact ?? false;
@@ -109,6 +115,8 @@ export class PathPicker extends SuggestModal<Item> {
 	private newWord: string;
 	/** Offer the typed text as written even when it differs from a path only in capitals (to rename). */
 	private exact: boolean;
+	/** Only paths you have: no "new" row (to show a path, not make one). */
+	private noNew: boolean;
 
 	onOpen(): void {
 		void super.onOpen();
@@ -133,7 +141,7 @@ export class PathPicker extends SuggestModal<Item> {
 		const { q, range } = this.parse(raw);
 		// "13:00-14:10" alone has no path yet: the list waits for one.
 		if (range && !q) return [];
-		const items: Item[] = suggest(this.plugin, q, this.known);
+		const items: Item[] = suggest(this.plugin, q, this.known).filter((i) => !this.noNew || !i.isNew);
 		const typed = cleanPath(q);
 		if (this.exact && typed && !items.some((i) => i.path === typed)) items.push({ path: typed, isNew: true, recent: false, score: 0, today: 0 });
 		if (!q && this.allowAgo) {
@@ -154,7 +162,7 @@ export class PathPicker extends SuggestModal<Item> {
 
 	renderSuggestion(item: Item, el: HTMLElement): void {
 		const { range } = this.parse(this.inputEl.value);
-		renderItem(this.plugin, item, el, this.newWord, range ? `Add ${hhmm(range.start)} – ${hhmm(range.end)} ` : "");
+		renderItem(this.plugin, item, el, this.newWord, range ? `Add ${hhmm(range.start)} – ${hhmm(range.end)} ` : "", this.known.why);
 	}
 
 	onChooseSuggestion(item: Item): void {

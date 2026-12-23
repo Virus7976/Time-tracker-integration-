@@ -109,13 +109,20 @@ How it avoids merge conflicts: [obsi-core/docs/gitsync.md](https://github.com/Vi
 | **Add entry…** | Adds a block you forgot. It starts as the last half hour. |
 | **Open today's note** | Opens the note today's entries are in. |
 | **Day off today: no phone reminders** | Only with the ObsiTime phone app: it sends no reminders today. Run it again to undo. |
-| **Insert day summary** | Writes "Tracked today" into the note at the cursor, as plain text: the total, Good time, each top path with its biggest parts, and tags. In a daily note it is that day. **Insert week summary** and **Insert month summary** do the same for the week or month. |
+| **Insert day summary** | Writes "Tracked today" into the note at the cursor, as plain text: the total, Good time, each top path with its biggest parts, and tags. In a daily note it is that day. **Insert week summary** and **Insert month summary** do the same for the week or month, with each goal and the days it was hit. |
 | **Insert report block** | Puts an empty `hours` block at the cursor. |
+| **Insert tracked time…** | One list of what to put in the note: today, yesterday, this or last week or month (that day, week or month in a daily note), any path, any tag, a date you type like `2026-12-01` or `2026-12`, or a search for anything you type. Enter writes it as plain text; Shift+Enter puts in a live `hours` block that keeps up as you track. A path, a tag or a search covers the last 30 days and its text lists the days, each a link to its daily note. A search's text covers all time; its block, the last year. |
+| **Find when…** | Search every entry ever, the same search as Review: words, `#tags`, `path:`, `after:` and the rest. Newest first. Enter opens that day in Review, Ctrl+Enter (Cmd+Enter) its daily note, and Shift+Enter puts a link to that daily note at the cursor. |
 | **Merge entries from conflict copies** | Brings entries back from sync conflict copies, then moves the copies to the trash. Only offered when there are copies. |
+| **Start what you usually do now** | Starts the path you usually start around this time on this weekday, learned from your days the way ObsiTime learns it. |
+| **Stop at its usual end** | Stops what runs at the time it would have ended had it run its usual length. Only offered once that time has passed. |
+| **Join entries tracked twice today** | Joins every pair of entries that is one stretch tracked on two devices. Only offered when there are some. |
+| **Move selected entries earlier or later…**, **Change path of selected entries…**, **Tag selected entries…**, **Delete selected entries**, **Clear selection** | Act on the entries you selected. Only offered while some are selected. |
+| **Review: earlier / later / go to today / search / day / week / month**, **Review: diary / worth it / where it went / gaps / goals / year** | Move around Review from the keyboard. |
 
 Every start, stop, delete and added block shows a notice with **Undo** for a few seconds.
 
-**The status bar** shows what runs and its clock. Point at it for when it started, today's total and its goal. Its dot is a tiny clock of today: each tracked stretch in its path's colour. Click it to switch. Right-click it to stop, add a note or a tag, or open Today.
+**The status bar** shows what runs and its clock. Point at it for when it started, how long it usually runs, today's total and its goal. Its dot is a tiny clock of today: each tracked stretch in its path's colour. Click it to switch. Right-click it to stop, add a note or a tag, or open Today.
 
 ## Today
 
@@ -131,7 +138,8 @@ What runs now, your recent paths, and today as a bar with every entry under it. 
 - The keyboard stays in the pane: after a start, stop or switch it is on what runs, and the arrow keys move between rows.
 - **Drag an edge** of an entry on the bar to change its time. It snaps to 5 minutes (hold Shift for 1), shows the time as you drag, and Esc puts it back. When two entries touch, the edge between them moves both. A notice offers **Undo**. The same works on a one-day `hours` block.
 - **Overlaps** shows only when two entries claim the same minutes, often the phone and the computer both tracking. Click one: **Keep** either one whole (the other ends earlier, starts later, goes, or is cut round it), or **Join** them into one. Every fix has **Undo**.
-- **Goals** shows only when a path has a goal. Each one has a thin bar and what is left: "1h 20m to go", "Done", "10m over". Click to start that path.
+- **Goals** shows only when a path has a goal. Each one has a thin bar and what is left: "1h 20m to go", "Done", "10m over", with the run going now: "Done · 6 days in a row". Point at one for this month's hits. Click to start that path.
+- **Longer than usual**: once what runs has gone on longer than nearly every earlier run of it, its clock turns amber. For a timer started here, a notice asks once: stop it at its usual end, stop now, or keep it.
 
 ## Goals
 
@@ -156,16 +164,34 @@ On Windows, **Settings → Hours → Windows task switcher → Save .ahk file** 
 
 ## Review
 
-**Day**, **Week** or **Month**, with the arrows to go back.
+**Day**, **Week** or **Month**, with the arrows to go back. `[` and `]` do the same from the keyboard, `/` searches.
 
 - **Diary**: every entry with its rating and note, day by day.
 - **Worth it**: how much time you rated Good, and the rating of each path.
-- **Where it went**: time per path, rolled up (`School` counts `School/Math`). Click a path to see its entries in the diary.
-- **Gaps**: the time you did not track. Click one to fill it.
+- **Where it went**: time per path, rolled up (`School` counts `School/Math`). Click a path to see its entries in the diary. The count says how it compares with the time before, fairly: this week so far against last week up to the same day and minute. **Than last week** lists the paths that moved most.
+- **Gaps**: the time you did not track. Click one to fill it. Overlaps in these days are listed first, with the same fixes as Today, and **Join all** when the same stretch was tracked twice more than once.
+- **Goals** (once a path has a goal): each goal over the dates on screen, how many days it was hit ("Hit 18 of 22 days") and the run going now ("6 days in a row").
+- **Year**: a cell a day, for everything tracked and for each path with a daily goal. **Path…** shows any other path. Arrow keys move over the days, Enter opens one.
 
 Right-click a day's heading to open its note or add an entry. Review keeps its view and dates when Obsidian restarts.
 
-The search box searches every note and path you ever wrote. `#math` finds that tag, not `#mathematics`. `path:School` keeps to the dates on screen. Type a month (`march`) to go there.
+### Search
+
+The search box searches every note and path you ever wrote. Accents do not count, and one slip in a longer word is forgiven. Type a month (`march`) to go there. Click into the empty box for the list of filters.
+
+| You type | It finds |
+|---|---|
+| `#math` or `tag:math` | That tag, or one under it. Never `#mathematics`. |
+| `path:School` | School and the paths under it, in the dates on screen. |
+| `is:good`, `is:ok`, `is:bad`, `is:rated`, `is:unrated`, `is:running` | Entries in that state. |
+| `has:notes`, `has:tags` | Entries with a note, or with tags. |
+| `after:7d`, `before:2026-12` | Dates: `today`, `yesterday`, `week`, `month`, `7d`, `2w`, a month or a day. |
+| `>1h`, `<15m` | Longer or shorter than that. |
+| `-word`, `-#chill`, `-path:Phone` | Leaves those out. |
+
+### Many entries at once
+
+Ctrl+click (Cmd+click on a Mac) entries in Today, Review or a block to select them. Shift+click selects a run of them, Shift+arrow keys grow it, Ctrl+A selects all, Esc clears. Right-click a selected entry to move them all earlier or later, change their path, add a tag, rate, copy or delete them, with one Undo. A move keeps each entry's length, never leaves its day and never goes past now.
 
 ## The hours block
 
@@ -186,7 +212,8 @@ It shows the day of a daily note, or today. Options, one per line:
 | `days` | `days: 7` | The last 7 days up to the date. |
 | `path` | `path: School` | Only this path and the ones under it. |
 | `tag` | `tag: focus` | Only entries with this tag. |
-| `show` | `show: bar, totals, tags` | Any of `bar`, `totals`, `worth`, `list`, `tags` (time per tag), `goals` (each goal on the last day). `bar, totals, worth, list` by default. |
+| `search` | `search: essay #draft` | Only what this search finds, the same search as Review. |
+| `show` | `show: bar, totals, tags` | Any of `bar`, `totals`, `worth`, `list`, `tags` (time per tag), `goals` (each goal on the last day), `year` (the year, a cell a day, for the path or tag). `bar, totals, worth, list` by default. |
 
 ## Where entries go
 

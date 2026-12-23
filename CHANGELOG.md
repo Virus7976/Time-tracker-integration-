@@ -1,5 +1,61 @@
 # What's new
 
+## Not released yet
+
+**Everything the phone does with your time, at the desk too.**
+
+- Review has a **Goals** view (once a path has a goal): how far each goal got in the dates on screen, "Hit 18 of 22 days", and the run going now, "6 days in a row".
+- Review has a **Year** view: a cell a day for everything tracked, then one for each path with a daily goal (full once the goal is reached). Pick any path with Path…. Arrow keys move over the days; Enter or a click opens one.
+- **Where it went** says how this week compares with last week, fairly: a week still running is held against last week up to the same day and minute. "Than last week" lists the paths that moved most.
+- Today's goals show their run: "Done · 6 days in a row". Point at one for this month's hits.
+- **Gaps** in Review lists the overlaps in the whole range, with the same fixes as Today, and "Join all" when the phone and the desk both tracked the same stretch more than once.
+- The usual task for now follows the same rule as the phone: the same weekday at about the same time, three times or more. Point at "usually now" to see why.
+- What runs knows how long it usually takes. Past nearly every earlier run, its clock and the status bar dot turn amber, and once a notice asks "Still on Math? It usually takes 45m." with Stop at its usual end, Stop now or Keep. The status bar menu has "Stop at 14:50, its usual end".
+- Insert week summary and Insert month summary write each goal: how far it got and the days it was hit.
+- The hours block takes `show: year`: the block's year, a cell a day, for its path or tag.
+
+**Find it and put it in your writing.**
+
+- **Insert tracked time…** is one list of what to put in a note: today, yesterday, this or last week or month, any path, any tag, a date you type, or a search for anything you type. Enter writes plain text, Shift+Enter a live block. In a daily note the dates are about that note's day.
+- A path, tag or search written as text lists the days it was done on, newest first, each a link to its daily note.
+- **Find when…** searches every entry you ever tracked, newest first. Enter opens the day in Review, Ctrl+Enter its daily note, Shift+Enter links that day where you are writing.
+- The hours block takes `search:`, the same search as Review: `search: essay #draft`.
+
+**Change many entries at once.**
+
+- Ctrl+click (Cmd+click) entries in Today, Review or a block to select them, Shift+click for a run of them, Shift+arrow keys to grow it, Ctrl+A for all. Esc clears.
+- Right-click a selected entry: move them all earlier or later (pick a step, or type "-20" or "1h later"), change their path, add a tag, rate them, copy their lines or delete them. One Undo puts everything back.
+- Each entry keeps its length, none leaves its day and none goes past now. Entries that cannot move stay as they are, and the notice says how many.
+- While entries are selected, the count in Review and the Today total say how many, and for how long.
+
+**Search like the phone.**
+
+- Review's search takes `is:good` (`ok`, `bad`, `rated`, `unrated`, `running`), `has:notes`, `has:tags`, `tag:`, `after:7d`, `before:2026-12`, `>1h`, `<15m`, and a minus to leave things out: `-#chill`, `-path:Phone`, `-word`.
+- Accents do not count ("cafe" finds "café"), and one slip in a longer word is forgiven ("worksheat").
+- Click into an empty search box for the list of filters, like core Search. After `path:` or `tag:` it offers your own paths and tags.
+- Worth it and Where it went count only what the search lets in.
+
+**Keys for everything.**
+
+- New commands: Start what you usually do now, Stop at its usual end, Join entries tracked twice today, and for selected entries Move earlier or later, Change path, Tag, Delete and Clear selection.
+- Review commands: earlier, later, go to today, search, day, week, month, and each view by name.
+- In Review, `/` searches, and `[` and `]` go earlier and later.
+
+**From the last round, not released before.**
+
+- Overlaps in Today: when two entries claim the same minutes, keep either one whole or join them, with Undo.
+- Goals and limits, shared with ObsiTime through the Goal column: Set goal… on any path, a Goals section in Today, and a notice when what runs reaches today's goal.
+- Drag an edge of an entry on the day bar to change its time.
+- Away from the computer for more than 10 minutes while a timer ran: a notice offers Stop at the time you left, or Keep.
+- Insert day, week and month summary, and more options for the hours block (`from`, `to`, `days`, `path`, `tag`, `show`).
+- Time files merge by themselves when the phone and the desk both wrote: a .gitattributes line keeps both sides, and twins are kept once.
+- Faster to start and a smaller download.
+
+**Fixed.**
+
+- Worth it and Where it went ignored a `path:` search and counted every path.
+- A path table Hours adds to ObsiTime.md goes above the phone's Auto track section, never inside it.
+
 ## 0.4.2
 
 - Entries kept in a month or year file: Hours no longer writes totals (time-school, time-total and so on) into your daily notes. The ones it wrote before go away from a day's note the next time that day changes.

@@ -7,18 +7,18 @@
  * it?" for what just ended, then the rest (recents, today's bar and entries, tags). A redraw rebuilds the
  * first and last; the question keeps its own box, so what is typed there and its time-out live through it.
  */
-import { Component, ItemView, Menu, setIcon, type WorkspaceLeaf } from "obsidian";
+import { Component, ItemView, setIcon, type WorkspaceLeaf } from "obsidian";
 import { Ask, type AskEnd } from "./ask";
 import { newestFirst, type Day, type DayEntry } from "./core/day";
 import { keyOf } from "./core/paths";
 import { hasTag, joinNote, tagsOf, withoutTags } from "./core/tags";
-import { clock, duration, hhmm, monthStartOf, weekStartOf } from "./core/time";
-import { goalsProgress, goalWords, parseGoal, type GoalProgress } from "./core/goals";
-import { findOverlaps, keepTrims, overlapDevices, overlapWords, samePath, trimWords, type Overlap } from "./core/overlaps";
+import { addDays, clock, duration, hhmm, monthStartOf, weekStartOf } from "./core/time";
+import { goalHits, goalsProgress, goalStreak, goalWords, hitsWords, parseGoal, streakWords, type GoalProgress } from "./core/goals";
+import { findOverlaps, overlapDevices, overlapWords } from "./core/overlaps";
 import type { PathRow } from "./core/paths";
 import { dayBar, dot, icon, moodBar, paintPath as paintPathFill, pathText } from "./render";
 import { colourDot, paintTags, tagColour } from "./colours";
-import { badLinesRow, dayMenu, editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, pathMenu, rowKeys, section } from "./rows";
+import { badLinesRow, dayMenu, editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, overlapMenu, pathMenu, rowKeys, section } from "./rows";
 import { tagChips, tagMenu } from "./tags";
 import type HoursPlugin from "./main";
 
@@ -66,6 +66,10 @@ export class TodayView extends ItemView {
 	private goalSpans: { week: Day[]; month: Day[] } = { week: [], month: [] };
 	/** Each goal row's bar and words, so the minute can move them without a redraw. */
 	private goalEls = new Map<string, { row: HTMLElement; fill: HTMLElement; flair: HTMLElement }>();
+	/** The days before today, read once a day for the goals' runs and this month's hits. */
+	private past: { key: string; days: Day[] | null } | null = null;
+	/** Each goal's run in a row and this month's hits, as of the last draw or minute. */
+	private runs = new Map<string, { run: string | null; hits: string }>();
 	private barEl: HTMLElement | null = null;
 
 	constructor(
@@ -113,6 +117,9 @@ export class TodayView extends ItemView {
 		this.registerEvent(this.plugin.events.on("change", () => void this.draw()));
 		this.registerEvent(this.plugin.events.on("tick", () => this.tick()));
 		this.registerEvent(this.plugin.events.on("minute", () => void this.minute()));
+		this.registerEvent(this.plugin.events.on("long", () => this.nowEl.querySelector(".hours-now-flair")?.toggleClass("is-long", this.plugin.runLong)));
+		// While entries are picked here, the Today count says how many.
+		this.registerEvent(this.plugin.events.on("selection", () => this.showTotal()));
 		this.registerEvent(
 			this.app.workspace.on("active-leaf-change", (leaf) => {
 				if (leaf === this.leaf) this.showTab();
@@ -171,19 +178,30 @@ export class TodayView extends ItemView {
 		const bar = this.makeBar(createDiv(), day, store.rowMap());
 		this.barEl.replaceWith(bar);
 		this.barEl = bar;
-		this.totalEl.setText(day.total ? duration(day.total) : "");
+		this.dayTotal = day.total;
+		this.showTotal();
 		this.updateGoals(day);
+	}
+
+	private dayTotal = 0;
+
+	/** The Today heading's count: the day's total, or how many entries are selected while some are. */
+	private showTotal() {
+		if (!this.totalEl?.isConnected) return;
+		const sel = this.plugin.selection;
+		this.totalEl.setText(sel.isIn(this.contentEl) ? sel.words() : this.dayTotal ? duration(this.dayTotal) : "");
 	}
 
 	/** Goals measured again with this minute's today: only their bars and words change. */
 	private updateGoals(day: Day) {
 		if (!this.goalEls.size) return;
+		this.measureRuns(day);
 		const swap = (list: Day[]) => (list.length ? list.map((d) => (d.date === day.date ? day : d)) : [day]);
 		for (const g of goalsProgress(this.plugin.store.rowMap(), day, swap(this.goalSpans.week), swap(this.goalSpans.month))) {
 			const el = this.goalEls.get(keyOf(g.path));
 			if (!el?.row.isConnected) continue;
 			el.fill.setCssStyles({ width: `${Math.round(g.fill * 100)}%` });
-			el.flair.setText(goalFlair(g));
+			el.flair.setText(this.flairOf(g));
 			el.row.toggleClass("is-reached", g.reached);
 			el.row.toggleClass("is-over", g.over);
 		}
@@ -364,7 +382,7 @@ export class TodayView extends ItemView {
 			inner.createSpan({ text: overlapWords(o) });
 			const dev = overlapDevices(o);
 			row.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: dev ? `${duration(o.to - o.from)} · ${dev}` : duration(o.to - o.from) });
-			const open = (at: { x: number; y: number }) => this.overlapMenu(o, at);
+			const open = (at: { x: number; y: number }) => overlapMenu(this.plugin, o, at);
 			row.addEventListener("click", (ev) => open({ x: ev.clientX, y: ev.clientY }));
 			row.addEventListener("keydown", (ev) => {
 				if (ev.key !== "Enter" && ev.key !== " ") return;
@@ -376,30 +394,12 @@ export class TodayView extends ItemView {
 		}
 	}
 
-	private overlapMenu(o: Overlap, at: { x: number; y: number }): Menu {
-		const m = new Menu();
-		const keep = (k: typeof o.a, other: typeof o.a) => {
-			const words = keepTrims(k, other).map(trimWords).join(", ");
-			m.addItem((i) => i.setTitle(`Keep ${k.shown}${words ? `: ${words}` : ""}`).setIcon("shield-check").onClick(() => void this.plugin.keepOverlap(k, other)));
-		};
-		const join = () => m.addItem((i) => i.setTitle(samePath(o) ? `Join into one ${o.a.shown}` : `Join into ${(o.a.start <= o.b.start ? o.a : o.b).shown}`).setIcon("merge").onClick(() => void this.plugin.joinOverlap(o.a, o.b)));
-		// The same path twice is one stretch tracked twice: Join first.
-		if (samePath(o)) join();
-		keep(o.a, o.b);
-		keep(o.b, o.a);
-		if (!samePath(o)) join();
-		m.addSeparator();
-		m.addItem((i) => i.setTitle(`Edit ${o.a.shown}…`).setIcon("pencil").onClick(() => editEntry(this.plugin, o.a)));
-		m.addItem((i) => i.setTitle(`Edit ${o.b.shown}…`).setIcon("pencil").onClick(() => editEntry(this.plugin, o.b)));
-		m.showAtPosition(at);
-		return m;
-	}
-
 	/**
 	 * Goals and limits from the paths table, each over its own span, with a thin bar of how far along. Only
 	 * shown when a path has a goal. Click starts the path; right-click changes the goal.
 	 */
 	private goalsSection(parent: HTMLElement, day: Day) {
+		this.measureRuns(day);
 		const rows = this.plugin.store.rowMap();
 		this.goalEls.clear();
 		const list = goalsProgress(rows, day, this.goalSpans.week.length ? this.goalSpans.week : [day], this.goalSpans.month.length ? this.goalSpans.month : [day]);
@@ -417,8 +417,10 @@ export class TodayView extends ItemView {
 			const meter = inner.createDiv({ cls: "hours-goal-meter" }).createDiv({ cls: "hours-goal-fill" });
 			meter.setCssStyles({ width: `${Math.round(g.fill * 100)}%` });
 			paintPathFill(meter, g.path, rows);
-			const flair = row.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: goalFlair(g) });
+			const flair = row.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: this.flairOf(g) });
 			this.goalEls.set(keyOf(g.path), { row, fill: meter, flair });
+			const more = this.runs.get(keyOf(g.path));
+			if (more?.hits) row.setAttr("title", `${goalWords(g.goal)}\n${[more.run, `${more.hits} this month`].filter(Boolean).join(" · ")}`);
 			const go = () => {
 				this.homeNext = true;
 				void this.plugin.startPath(g.path, 0, { undo: true });
@@ -431,6 +433,42 @@ export class TodayView extends ItemView {
 				}
 			});
 			onMenu(row, (at) => pathMenu(this.plugin, g.path, at, row, () => (this.homeNext = true)));
+		}
+	}
+
+	/** "1h 20m to go", with the run going now once there is one: "Done · 6 days in a row". */
+	private flairOf(g: GoalProgress): string {
+		const run = this.runs.get(keyOf(g.path))?.run;
+		return run ? `${goalFlair(g)} · ${run}` : goalFlair(g);
+	}
+
+	/**
+	 * Each goal's run in a row and this month's hits. The days before today are read once a day, after the panel
+	 * is drawn (the goals show at once, their runs a moment later); today is measured fresh each time.
+	 */
+	private measureRuns(day: Day) {
+		const store = this.plugin.store;
+		const goals = store.rows.filter((r) => !r.archived && parseGoal(r.goal));
+		this.runs.clear();
+		if (!goals.length) return;
+		if (this.past?.key !== day.date) {
+			const key = day.date;
+			this.past = { key, days: null };
+			void store.days(addDays(day.date, -89), addDays(day.date, -1)).then((days) => {
+				if (this.past?.key !== key) return;
+				this.past.days = days;
+				void this.draw();
+			}).catch(() => undefined);
+			return;
+		}
+		if (!this.past.days) return;
+		const ws = this.plugin.prefs.weekStart;
+		const all = [...this.past.days, day];
+		const month = all.filter((d) => d.date >= monthStartOf(day.date));
+		for (const r of goals) {
+			const g = parseGoal(r.goal)!;
+			const h = goalHits(g, r.path, month, day.date, ws);
+			this.runs.set(keyOf(r.path), { run: streakWords(g, goalStreak(g, r.path, all, day.date, ws)), hits: h ? hitsWords(h) : "" });
 		}
 	}
 
@@ -513,7 +551,7 @@ export class TodayView extends ItemView {
 			dot(inner, run.shown, rows);
 			pathText(inner, run.shown, "hours-now-path");
 			// "14:05 · 1:12:04": when it began, then how long it has run.
-			const flair = top.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair hours-now-flair" });
+			const flair = top.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair hours-now-flair" + (this.plugin.runLong ? " is-long" : "") });
 			flair.createSpan({ cls: "hours-now-since", text: `${hhmm(run.start)} · ` });
 			this.timeEl = flair.createSpan({ cls: "hours-now-time", text: clock(this.plugin.elapsed()) });
 			top.addEventListener("click", () => editEntry(this.plugin, run));
@@ -627,8 +665,10 @@ export class TodayView extends ItemView {
 		const filter = this.filter;
 		const shows = (e: DayEntry) => !filter || hasTag(e.note, filter);
 		this.overlapsSection(b, day);
-		const box = this.section(b, "today", "Today", day.total ? duration(day.total) : "", (at) => dayMenu(this.plugin, day.date, at));
+		const box = this.section(b, "today", "Today", day.total ? duration(day.total) : " ", (at) => dayMenu(this.plugin, day.date, at));
 		this.totalEl = box.parentElement?.querySelector<HTMLElement>(":scope > .hours-section-title .tree-item-flair") ?? null;
+		this.dayTotal = day.total;
+		this.showTotal();
 		this.barEl = this.makeBar(box, day, rows);
 		if (filter) this.filterRow(box, filter, day.entries.filter(shows));
 		const ul = box.createDiv({ cls: "hours-entries" });
