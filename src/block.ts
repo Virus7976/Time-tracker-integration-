@@ -1,80 +1,19 @@
 /**
  * The ```hours``` code block. Empty, it shows the day of the note it is in (or today): the bar, totals by
- * path, worth-it time and the entries. Options, one per line:
- *
- *   range: day | week | month
- *   date: 2026-12-19 | today | yesterday
- *   from: 2026-12-01
- *   to: 2026-12-31
- *   show: bar, totals, worth, list
- *   path: School
+ * path, worth-it time and the entries. Options are in core/blockOptions.ts.
  */
 import { Component, MarkdownRenderChild } from "obsidian";
+import { blockFilter, parseOptions, type BlockOptions } from "./core/blockOptions";
 import { sumDays, type Day } from "./core/day";
-import { ancestors, cleanPath, isUnder } from "./core/paths";
-import { addDays, daysBetween, duration, isYmd, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
-import { dayBar, totalsTree, worthLine } from "./render";
+import { goalsProgress, goalWords } from "./core/goals";
+import { tagMinutes } from "./core/summary";
+import { addDays, daysBetween, duration, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
+import { colourDot, tagColour } from "./colours";
+import { dayBar, dot, paintPath, pathText, totalsTree, worthLine } from "./render";
 import { editEntry, entryRow, fillGap, gapRow } from "./rows";
 import type HoursPlugin from "./main";
 
-const SHOW = ["bar", "totals", "worth", "list"] as const;
-type Show = (typeof SHOW)[number];
-
-export interface BlockOptions {
-	range: "day" | "week" | "month";
-	date: string;
-	from: string;
-	to: string;
-	show: Show[];
-	path: string;
-	errors: string[];
-}
-
-export function parseOptions(source: string): BlockOptions {
-	const o: BlockOptions = { range: "day", date: "", from: "", to: "", show: [...SHOW], path: "", errors: [] };
-	for (const raw of source.split(/\r?\n/)) {
-		const line = raw.trim();
-		if (!line || line.startsWith("#") || line.startsWith("//")) continue;
-		const m = /^([\w-]+)\s*:\s*(.*)$/.exec(line);
-		if (!m) {
-			o.errors.push(`Not an option: ${line}`);
-			continue;
-		}
-		const k = m[1].toLowerCase(), v = m[2].trim();
-		if (k === "range") {
-			if (v === "day" || v === "week" || v === "month") o.range = v;
-			else o.errors.push(`range is day, week or month`);
-		} else if (k === "date" || k === "from" || k === "to") {
-			if (v === "today" || v === "yesterday" || v === "tomorrow" || isYmd(v)) o[k] = v;
-			else o.errors.push(`${k} is a date like 2026-12-19`);
-		} else if (k === "show") {
-			const parts = v.split(/[\s,]+/).filter(Boolean).map((x) => x.toLowerCase());
-			const bad = parts.filter((x) => !(SHOW as readonly string[]).includes(x));
-			if (bad.length) o.errors.push(`show takes ${SHOW.join(", ")}`);
-			o.show = parts.filter((x): x is Show => (SHOW as readonly string[]).includes(x));
-		} else if (k === "path") o.path = cleanPath(v);
-		else o.errors.push(`Unknown option: ${k}`);
-	}
-	return o;
-}
-
-/** Keeps only entries under a path and works the numbers out again. */
-export function underPath(day: Day, path: string): Day {
-	if (!path) return day;
-	const entries = day.entries.filter((e) => isUnder(e.shown, path));
-	const rolled = new Map<string, number>();
-	let total = 0, good = 0, rated = 0, sum = 0;
-	for (const e of entries) {
-		total += e.min;
-		if (e.rating !== null) {
-			rated += e.min;
-			sum += e.rating * e.min;
-			if (e.rating >= 4) good += e.min;
-		}
-		for (const a of ancestors(e.shown)) rolled.set(a.toLowerCase(), (rolled.get(a.toLowerCase()) ?? 0) + e.min);
-	}
-	return { ...day, entries, total, good, rated, rating: rated ? Math.round((sum / rated) * 10) / 10 : null, rolled, gaps: [], untracked: 0, spill: day.spill.filter((e) => isUnder(e.shown, path)) };
-}
+export { parseOptions };
 
 function longDate(date: string): string {
 	const d = parseYmd(date);
@@ -129,7 +68,8 @@ export class HoursBlock extends MarkdownRenderChild {
 		const rel = (v: string) => (v === "today" ? today : v === "yesterday" ? addDays(today, -1) : v === "tomorrow" ? addDays(today, 1) : v);
 		const a = this.anchor();
 		let from = a, to = a;
-		if (this.o.range === "week") {
+		if (this.o.days) from = addDays(a, 1 - this.o.days);
+		else if (this.o.range === "week") {
 			from = weekStartOf(a, this.plugin.prefs.weekStart);
 			to = addDays(from, 6);
 		} else if (this.o.range === "month") {
@@ -151,7 +91,7 @@ export class HoursBlock extends MarkdownRenderChild {
 		this.includesToday = from <= today && today <= to;
 		let days: Day[];
 		try {
-			days = (await this.plugin.store.days(from, to)).map((d) => underPath(d, this.o.path));
+			days = (await this.plugin.store.days(from, to)).map((d) => blockFilter(d, this.o));
 		} catch (e) {
 			el.empty();
 			el.createDiv({ cls: "hours-bad", text: `Could not read: ${e instanceof Error ? e.message : String(e)}` });
@@ -171,13 +111,24 @@ export class HoursBlock extends MarkdownRenderChild {
 		const head = el.createDiv({ cls: "hours-block-head" });
 		head.createSpan({ cls: "hours-strong", text: single ? longDate(from) : `${shortDate(from)} – ${shortDate(to)}` });
 		if (this.o.path) head.createSpan({ cls: "hours-muted", text: ` · ${this.o.path}` });
+		if (this.o.tag) head.createSpan({ cls: "hours-muted", text: ` · #${this.o.tag}` });
 		head.createSpan({ cls: "hours-muted", text: ` · ${duration(sum.total)}` });
 		if (!sum.total && !days.some((d) => d.entries.length)) {
 			el.createDiv({ cls: "hours-empty", text: single ? "Nothing tracked this day." : "Nothing tracked in these days." });
 			return;
 		}
 		if (show.has("bar")) {
-			if (single) dayBar(el, days[0], { rows, onEntry: (e) => editEntry(this.plugin, e), onGap: this.o.path ? undefined : (g) => fillGap(this.plugin, days[0].date, g) });
+			const filtered = !!(this.o.path || this.o.tag);
+			const now = this.plugin.store.nowPoint();
+			if (single)
+				dayBar(el, days[0], {
+					rows,
+					onEntry: (e) => editEntry(this.plugin, e),
+					onGap: filtered ? undefined : (g) => fillGap(this.plugin, days[0].date, g),
+					// Dragging needs every neighbour on the bar: not with a filter on.
+					onDrag: filtered ? undefined : (e, edge, m, partner) => void this.plugin.dragEdge(e, edge, m, partner),
+					nowMin: now.date === days[0].date ? now.minute : undefined,
+				});
 			else {
 				const box = el.createDiv({ cls: "hours-bars" });
 				for (const d of days) {
@@ -189,6 +140,8 @@ export class HoursBlock extends MarkdownRenderChild {
 			}
 		}
 		if (show.has("totals")) totalsTree(el, sum.rolled, sum.names, { rows, ratings: sum.ratings, scale, under: this.o.path });
+		if (show.has("tags")) this.drawTags(el, days);
+		if (show.has("goals")) this.drawGoals(el, days, to);
 		if (show.has("worth") && scale !== "off") worthLine(el, sum.good, sum.total, sum.rating, scale);
 		if (show.has("list")) {
 			const list = el.createDiv({ cls: "hours-entries" });
@@ -196,12 +149,49 @@ export class HoursBlock extends MarkdownRenderChild {
 			for (const d of [...days].reverse()) {
 				if (!d.entries.length) continue;
 				if (!single) list.createDiv({ cls: "hours-day-title", text: `${longDate(d.date)} · ${duration(d.total)}` });
-				const items = [...d.entries.map((e) => ({ at: e.start, e })), ...(this.o.path ? [] : d.gaps.filter((g) => g.end - g.start >= 5).map((g) => ({ at: g.start, g })))].sort((a, b) => a.at - b.at);
+				const items = [...d.entries.map((e) => ({ at: e.start, e })), ...(this.o.path || this.o.tag ? [] : d.gaps.filter((g) => g.end - g.start >= 5).map((g) => ({ at: g.start, g })))].sort((a, b) => a.at - b.at);
 				for (const it of items) {
 					if ("e" in it) entryRow(list, it.e, this.plugin, { markdown: md });
 					else gapRow(list, d.date, it.g, this.plugin);
 				}
 			}
+		}
+	}
+
+	/** Time per tag in these days, most first. */
+	private drawTags(el: HTMLElement, days: Day[]) {
+		const list = tagMinutes(days);
+		if (!list.length) return;
+		const box = el.createDiv({ cls: "hours-block-tags" });
+		for (const t of list) {
+			const row = box.createDiv({ cls: "hours-block-tag" });
+			colourDot(row, tagColour(this.plugin, t.tag));
+			row.createSpan({ cls: "hours-tag-name", text: `#${t.tag}` });
+			row.createSpan({ cls: "hours-muted", text: duration(t.min) });
+		}
+	}
+
+	/**
+	 * The goals of the paths table, measured on the block's last day: day goals that day, week and month
+	 * goals over the part of their span the block shows.
+	 */
+	private drawGoals(el: HTMLElement, days: Day[], last: string) {
+		const rows = this.plugin.store.rowMap();
+		const day = days.find((d) => d.date === last) ?? days[days.length - 1];
+		if (!day) return;
+		const wk = weekStartOf(last, this.plugin.prefs.weekStart), mo = monthStartOf(last);
+		const list = goalsProgress(rows, day, days.filter((d) => d.date >= wk), days.filter((d) => d.date >= mo));
+		if (!list.length) return;
+		const box = el.createDiv({ cls: "hours-block-goals" });
+		for (const g of list) {
+			const row = box.createDiv({ cls: "hours-goal-row" + (g.over ? " is-over" : g.reached ? " is-reached" : "") });
+			const top = row.createDiv({ cls: "hours-goal-line" });
+			dot(top, g.path, rows);
+			pathText(top, g.path);
+			top.createSpan({ cls: "hours-muted", text: ` ${duration(g.done)} of ${goalWords(g.goal)}` });
+			const fill = row.createDiv({ cls: "hours-goal-meter" }).createDiv({ cls: "hours-goal-fill" });
+			fill.setCssStyles({ width: `${Math.round(g.fill * 100)}%` });
+			paintPath(fill, g.path, rows);
 		}
 	}
 }

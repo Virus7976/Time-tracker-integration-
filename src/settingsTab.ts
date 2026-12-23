@@ -1,3 +1,4 @@
+import { goalWords, parseGoal } from "./core/goals";
 import { Notice, Platform, PluginSettingTab, type App, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
 import type { KeyName } from "./core/day";
 import { cleanDevice } from "./core/doc";
@@ -272,7 +273,8 @@ export class HoursSettingTab extends PluginSettingTab {
 			.sort((a, b) => a.localeCompare(b))
 			.map((path): SettingDefinition => {
 				const row = this.store.row(path);
-				const desc = [row.archived ? "Archived" : "", row.aliases.length ? `Was: ${row.aliases.join(", ")}` : ""].filter(Boolean).join(" · ");
+				const goal = parseGoal(row.goal);
+				const desc = [goal ? `Goal: ${goalWords(goal)}` : "", row.archived ? "Archived" : "", row.aliases.length ? `Was: ${row.aliases.join(", ")}` : ""].filter(Boolean).join(" · ");
 				return {
 					name: path,
 					id: `path:${keyOf(path)}`,
@@ -294,6 +296,12 @@ export class HoursSettingTab extends PluginSettingTab {
 										this.update();
 									}),
 							);
+						st.addExtraButton((b) =>
+							b
+								.setIcon("target")
+								.setTooltip(goal ? "Change goal" : "Set a goal or limit")
+								.onClick(() => void this.plugin.setGoal(path).then(() => this.update())),
+						);
 						st.addExtraButton((b) =>
 							b
 								.setIcon("pencil")

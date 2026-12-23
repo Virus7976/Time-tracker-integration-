@@ -1,13 +1,17 @@
-import { Events, Menu, Notice, Plugin, TFile, type WorkspaceLeaf } from "obsidian";
+import { Events, Menu, Notice, Platform, Plugin, TFile, type Editor, type MarkdownFileInfo, type MarkdownView, type WorkspaceLeaf } from "obsidian";
 import { worthAsking } from "./core/ask";
 import type { DailyConfig } from "./core/daily";
 import type { Day, DayEntry } from "./core/day";
-import { cleanDevice } from "./core/doc";
+import { cleanDevice, type DocEntry } from "./core/doc";
+import type { Edge } from "./core/drag";
+import { formatGoal, goalFor, goalWords, nextPing, parseGoal, pingText } from "./core/goals";
+import { joinOf, keepTrims, type Trim } from "./core/overlaps";
+import { summaryMarkdown } from "./core/summary";
 import { askAfter, SHARED_PATH } from "./core/shared";
 import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
 import { addTag, tagsOf } from "./core/tags";
 import { TimeStore, WAITING_PATH, type Started } from "./core/store";
-import { addDays, clock, DAY, duration, hhmm, ymd } from "./core/time";
+import { addDays, clock, DAY, duration, hhmm, minuteOf, monthStartOf, weekStartOf, ymd } from "./core/time";
 import { HoursApi } from "./api";
 import { HoursBlock } from "./block";
 import { EntryModal } from "./edit";
@@ -83,6 +87,12 @@ export default class HoursPlugin extends Plugin {
 	private io!: VaultIo;
 	/** Hours' own lines of each note as last seen, to tell a change to entries from a person typing. */
 	private seenLines = new Map<string, string>();
+	/** File events waiting out their quiet time, by path: a burst of saves is handled once. */
+	private pendingFiles = new Map<string, number>();
+	/** Goals already announced, "date|path". */
+	private pinged = new Set<string>();
+	/** When the ticker last ran: a jump of many minutes means the computer slept. */
+	private lastTick = 0;
 
 	/** A store on this vault. Every write it makes asks for a sync (after the usual quiet wait). */
 	private makeStore(): TimeStore {
@@ -138,6 +148,7 @@ export default class HoursPlugin extends Plugin {
 		this.settingTab = new HoursSettingTab(this.app, this);
 		this.addSettingTab(this.settingTab);
 		this.register(() => {
+			for (const t of this.pendingFiles.values()) window.clearTimeout(t);
 			window.clearInterval(this.ticker);
 			window.clearTimeout(this.refreshTimer);
 			window.clearTimeout(this.midnightTimer);
@@ -145,15 +156,16 @@ export default class HoursPlugin extends Plugin {
 			this.sync.cancel();
 		});
 
-		this.app.workspace.onLayoutReady(() => void this.start());
+		// Nothing heavy while Obsidian opens: after the layout, when the app is idle.
+		this.app.workspace.onLayoutReady(() => whenIdle(() => void this.start()));
 	}
 
 	private async start() {
 		await this.reloadConfig();
 		await this.store.loadShared();
 		this.ready = true;
-		const onFile = (path: string) => {
-			this.store.forget(path);
+		const handle = (path: string) => {
+			this.pendingFiles.delete(path);
 			if (path === SHARED_PATH || this.store.isOurs(path)) void this.noteChanged(path);
 			if (path === SHARED_PATH)
 				void this.store.loadShared().then(() => {
@@ -167,6 +179,13 @@ export default class HoursPlugin extends Plugin {
 				void this.store.resolveFile(path).catch(() => -1);
 				this.refreshSoon();
 			}
+		};
+		// The parse is forgotten at once (cheap); reading the file again waits until it is quiet for a moment.
+		const onFile = (path: string) => {
+			this.store.forget(path);
+			if (path !== SHARED_PATH && !this.store.isOurs(path)) return;
+			window.clearTimeout(this.pendingFiles.get(path));
+			this.pendingFiles.set(path, window.setTimeout(() => handle(path), FILE_QUIET_MS));
 		};
 		this.registerEvent(this.app.vault.on("modify", (f) => f instanceof TFile && onFile(f.path)));
 		this.registerEvent(this.app.vault.on("delete", (f) => f instanceof TFile && onFile(f.path)));
@@ -187,6 +206,7 @@ export default class HoursPlugin extends Plugin {
 		if (this.app.vault.getFileByPath(WAITING_PATH)) await this.store.flushWaiting();
 		await this.refresh();
 		this.armMidnight();
+		this.checkClosedWhileRunning();
 		this.settingTab.update();
 		await this.noteRecentLines().catch(() => undefined);
 		// A saved Windows switcher from an older version (or older settings) is brought up to date.
@@ -312,15 +332,20 @@ export default class HoursPlugin extends Plugin {
 	private updateTicker() {
 		const want = !!this.running;
 		if (want && !this.ticker) {
+			this.lastTick = Date.now();
 			this.ticker = window.setInterval(() => this.tick(), 1000);
 			this.registerInterval(this.ticker);
 		} else if (!want && this.ticker) {
 			window.clearInterval(this.ticker);
 			this.ticker = 0;
+			this.lastTick = 0;
 		}
 	}
 
 	private tick() {
+		const nowMs = Date.now();
+		if (this.lastTick && nowMs - this.lastTick > AWAY_MS) this.cameBack(this.lastTick, nowMs, "Away");
+		this.lastTick = nowMs;
 		this.drawStatusTime();
 		this.events.trigger("tick");
 		const m = Math.floor(Date.now() / 60000);
@@ -329,7 +354,10 @@ export default class HoursPlugin extends Plugin {
 				this.events.trigger("minute");
 				const ring = this.statusEl.querySelector<HTMLElement>(".hours-status-dot");
 				if (ring) void this.drawDayRing(ring);
+				void this.drawStatusTip();
+				void this.checkGoal();
 			}
+			this.app.saveLocalStorage(ALIVE_KEY, String(Date.now()));
 			this.lastMinute = m;
 			// Crossing midnight changes what "today" means everywhere.
 			const today = ymd(new Date());
@@ -352,6 +380,72 @@ export default class HoursPlugin extends Plugin {
 		this.statusEl.createSpan({ cls: "hours-status-path", text: r.shown });
 		this.statusEl.createSpan({ cls: "hours-status-time" });
 		this.drawStatusTime();
+		void this.drawStatusTip();
+		void this.checkGoal();
+	}
+
+	/** The status bar's tooltip: what runs, since when, today's total and its goal. Once a minute. */
+	private async drawStatusTip() {
+		const r = this.running;
+		if (!r || !this.prefs.statusBar) return;
+		const day = await this.store.day(this.store.nowPoint().date).catch(() => null);
+		const lines = [r.shown, `Since ${hhmm(r.start)}${day ? ` · today ${duration(day.total)}` : ""}`];
+		const g = goalFor(r.shown, this.store.rowMap());
+		if (g && day && g.goal.per === "day") lines.push(`${g.path}: ${duration(day.rolled.get(g.path.toLowerCase()) ?? 0)} of ${goalWords(g.goal)}`);
+		if (r.device !== this.store.device) lines.push(`On ${r.device}`);
+		lines.push("Click to switch. Right-click for more.");
+		if (this.running?.id === r.id) this.statusEl.setAttr("aria-label", lines.join("\n"));
+	}
+
+	/** Once, when what runs reaches today's goal or limit (the same moment the phone pings). */
+	private async checkGoal() {
+		const run = this.running;
+		if (!run) return;
+		const day = await this.store.day(run.date).catch(() => null);
+		if (!day) return;
+		const ping = nextPing(run, this.store.rowMap(), day);
+		if (!ping) return;
+		const key = `${day.date}|${ping.path.toLowerCase()}`;
+		const now = this.store.nowPoint();
+		if (this.pinged.has(key) || now.date !== day.date || now.minute < ping.at) return;
+		this.pinged.add(key);
+		// Long past (Obsidian opened later): no news.
+		if (now.minute - ping.at > 5) return;
+		new Notice(pingText(ping), 10000);
+	}
+
+	/**
+	 * The computer slept, or Obsidian was closed, while a timer started here ran. Asks once, in a Notice that
+	 * stays: stop it where you left, or keep it. Desktop only: a phone in a pocket pauses apps all the time.
+	 */
+	private cameBack(fromMs: number, toMs: number, what: "Away" | "Closed") {
+		const run = this.running;
+		if (!run || run.device !== this.store.device || !Platform.isDesktop) return;
+		const startMs = Date.now() - this.elapsed(run);
+		if (fromMs <= startMs + 60000) return;
+		const from = new Date(fromMs);
+		const frag = createFragment();
+		frag.createSpan({ text: `${what === "Away" ? "Away" : "Obsidian was closed"} ${duration((toMs - fromMs) / 60000)} while ${run.shown} ran.` });
+		const stop = frag.createEl("button", { cls: "hours-notice-undo", text: `Stop at ${hhmm(minuteOf(from))}` });
+		const keep = frag.createEl("button", { cls: "hours-notice-undo", text: "Keep" });
+		const n = new Notice(frag, 0);
+		keep.addEventListener("click", (ev) => {
+			ev.stopPropagation();
+			n.hide();
+		});
+		stop.addEventListener("click", (ev) => {
+			ev.stopPropagation();
+			n.hide();
+			if (this.running?.id !== run.id) return;
+			void this.stopNow(from);
+		});
+	}
+
+	/** At start: a timer of this device ran on while Obsidian was closed for a while. */
+	private checkClosedWhileRunning() {
+		const raw = this.app.loadLocalStorage(ALIVE_KEY) as string | null;
+		const alive = raw ? Number(raw) : 0;
+		if (alive > 0 && Date.now() - alive > AWAY_MS) this.cameBack(alive, Date.now(), "Closed");
 	}
 
 	private drawStatusTime() {
@@ -423,10 +517,10 @@ export default class HoursPlugin extends Plugin {
 		this.startedAt = before;
 	}
 
-	async stopNow() {
+	async stopNow(at?: Date) {
 		const before = this.startedAt;
 		try {
-			const ended = await this.store.stop();
+			const ended = await this.store.stop(at);
 			if (ended) {
 				this.maybeReflect(ended, before, true);
 				this.undoNotice(`Stopped ${ended.shown} · ${duration(ended.min)}.`, async () => {
@@ -526,6 +620,129 @@ export default class HoursPlugin extends Plugin {
 			return;
 		}
 		await this.app.workspace.getLeaf(false).openFile(file, { active: true });
+	}
+
+	/** The entry that ended last, in the last week: what Resume starts again. */
+	async lastEntry(): Promise<DayEntry | null> {
+		const today = this.store.nowPoint().date;
+		const days = await this.store.days(addDays(today, -6), today);
+		for (const d of [...days].reverse()) {
+			const done = d.entries.filter((e) => !e.running).sort((a, b) => b.until - a.until);
+			if (done.length) return done[0];
+		}
+		return null;
+	}
+
+	/** Starts the last path again, with Undo. */
+	async resumeLast() {
+		const last = await this.lastEntry();
+		if (!last) {
+			new Notice("Nothing to resume in the last week.");
+			return;
+		}
+		await this.startPath(last.shown, 0, { undo: true });
+	}
+
+	/**
+	 * Puts entries back the way they were: each one there is changed back, each one gone comes back, and
+	 * entries a fix added go. The Undo of every fix that touches more than one entry.
+	 */
+	private async putBack(before: DayEntry[], added: DocEntry[] = []) {
+		for (const a of added) await this.store.remove(a.date, a.id);
+		for (const e of before) {
+			const there = (await this.store.day(e.date)).entries.some((x) => x.id === e.id);
+			if (there) await this.store.edit(e.date, e.id, { start: e.start, end: e.end, path: e.path, rating: e.rating, note: e.note });
+			else await this.store.restore(e);
+		}
+	}
+
+	private async applyTrim(t: Trim): Promise<DocEntry | null> {
+		const o = t.other;
+		switch (t.kind) {
+			case "end": await this.store.edit(o.date, o.id, { end: t.end }); return null;
+			case "start": await this.store.edit(o.date, o.id, { start: t.start }); return null;
+			case "remove": await this.store.remove(o.date, o.id); return null;
+			case "cut":
+				await this.store.edit(o.date, o.id, { end: t.cutFrom });
+				return this.store.add(o.date, { start: t.cutTo, end: o.end ?? o.until, path: o.path, rating: o.rating, note: o.note });
+		}
+	}
+
+	/** An overlap fixed by keeping one entry whole: the other gives way. With Undo. */
+	async keepOverlap(keep: DayEntry, other: DayEntry) {
+		const trims = keepTrims(keep, other);
+		if (!trims.length) return;
+		const added: DocEntry[] = [];
+		try {
+			for (const t of trims) {
+				const a = await this.applyTrim(t);
+				if (a) added.push(a);
+			}
+		} catch (e) {
+			new Notice(`Could not fix: ${e instanceof Error ? e.message : String(e)}`);
+		}
+		this.changed();
+		this.undoNotice(`Kept ${keep.shown} whole.`, () => this.putBack([other], added));
+	}
+
+	/** Two overlapping entries made one: the earlier keeps its id. With Undo. */
+	async joinOverlap(a: DayEntry, b: DayEntry) {
+		const j = joinOf(a, b);
+		try {
+			await this.store.edit(j.first.date, j.first.id, { start: j.start, end: j.end, rating: j.rating, note: j.note });
+			await this.store.remove(j.second.date, j.second.id);
+		} catch (e) {
+			new Notice(`Could not join: ${e instanceof Error ? e.message : String(e)}`);
+		}
+		this.changed();
+		this.undoNotice(`Joined into ${j.first.shown}.`, () => this.putBack([j.first, j.second]));
+	}
+
+	/** An edge dragged on the day bar. A shared edge moves the neighbour too. With Undo. */
+	async dragEdge(e: DayEntry, edge: Edge, minute: number, partner: DayEntry | null) {
+		try {
+			if (edge === "start") {
+				if (partner) await this.store.edit(partner.date, partner.id, { end: minute });
+				await this.store.edit(e.date, e.id, { start: minute });
+			} else {
+				await this.store.edit(e.date, e.id, { end: minute });
+				if (partner) await this.store.edit(partner.date, partner.id, { start: minute });
+			}
+		} catch (x) {
+			new Notice(`Could not change: ${x instanceof Error ? x.message : String(x)}`);
+		}
+		if (this.startedAt?.id === e.id && edge === "start") this.startedAt = null;
+		this.changed();
+		const s = edge === "start" ? minute : e.start, t = edge === "end" ? minute : e.until;
+		this.undoNotice(`${e.shown} ${hhmm(s)} – ${e.running && edge === "start" ? "now" : hhmm(t % DAY)}.`, () => this.putBack(partner ? [e, partner] : [e]));
+	}
+
+	/** Sets a path's goal or limit, in the settings file's Goal column (the phone reads the same cell). */
+	async setGoal(path: string) {
+		const row = { ...this.store.row(path) };
+		const text = await askText(this.app, { title: `Goal for ${path}`, value: row.goal, placeholder: "4h day, ≤ 1h day, 10h week, 3h day Mon-Fri", ok: "Save" });
+		if (text === null) return;
+		const g = text.trim() ? parseGoal(text) : null;
+		if (text.trim() && !g) {
+			new Notice("Could not read that goal. Try 4h day, ≤ 1h day or 10h week.");
+			return;
+		}
+		row.path = row.path || path;
+		row.goal = g ? formatGoal(g) : "";
+		await this.store.saveRow(row);
+		new Notice(g ? `Goal for ${path}: ${goalWords(g)}.` : `No goal for ${path}.`);
+		this.changed();
+	}
+
+	/** Writes "Tracked today" (or this week, this month) as plain markdown where the cursor is. */
+	async insertSummary(editor: Editor, ctx: MarkdownView | MarkdownFileInfo, span: "day" | "week" | "month") {
+		const today = this.store.nowPoint().date;
+		const anchor = (ctx.file && this.store.dateOf(ctx.file.path)) || today;
+		const from = span === "day" ? anchor : span === "week" ? weekStartOf(anchor, this.prefs.weekStart) : monthStartOf(anchor);
+		const to = span === "day" ? anchor : span === "week" ? addDays(from, 6) : addDays(monthStartOf(addDays(from, 32)), -1);
+		const days = await this.store.days(from, to);
+		const title = span === "day" ? (anchor === today ? "Tracked today" : `Tracked ${anchor}`) : span === "week" ? `Tracked the week of ${from}` : `Tracked in ${from.slice(0, 7)}`;
+		editor.replaceSelection(summaryMarkdown(days, { title, ratings: this.store.shared.rating !== "off" }));
 	}
 
 	/** The menu of what runs: on the status bar's right-click. */
@@ -723,6 +940,11 @@ export default class HoursPlugin extends Plugin {
 		this.addCommand({ id: "stop", name: "Stop", checkCallback: whileRunning(() => void this.stopNow()) });
 		this.addCommand({ id: "note", name: "Add note", checkCallback: whileRunning(() => void this.noteRunning()) });
 		this.addCommand({ id: "tag", name: "Add tag", checkCallback: whileRunning(() => void this.tagRunning()) });
+		this.addCommand({ id: "resume", name: "Resume last", checkCallback: (checking) => {
+			if (!this.ready || this.running) return false;
+			if (!checking) void this.resumeLast();
+			return true;
+		} });
 		this.addCommand({ id: "open-today", name: "Open today", callback: () => void this.openToday() });
 		this.addCommand({ id: "open-review", name: "Open review", callback: () => void this.openReview() });
 		this.addCommand({ id: "add-entry", name: "Add entry…", checkCallback: (checking) => {
@@ -744,6 +966,14 @@ export default class HoursPlugin extends Plugin {
 				return true;
 			},
 		});
+		// Written into the note, so it reads anywhere (the hours block is the live view).
+		for (const span of ["day", "week", "month"] as const)
+			this.addCommand({ id: `insert-${span}-summary`, name: `Insert ${span} summary`, editorCheckCallback: (checking, editor, ctx) => {
+				if (!this.ready) return false;
+				if (!checking) void this.insertSummary(editor, ctx, span);
+				return true;
+			} });
+		this.addCommand({ id: "insert-block", name: "Insert report block", editorCallback: (editor) => editor.replaceSelection("```hours\n```\n") });
 		// Only when there is something to merge.
 		this.addCommand({
 			id: "merge-copies",
@@ -755,6 +985,20 @@ export default class HoursPlugin extends Plugin {
 			},
 		});
 	}
+}
+
+/** A file event waits this long for the next one before it is read. */
+const FILE_QUIET_MS = 500;
+/** A gap this long between two ticks of the clock means the computer slept. */
+const AWAY_MS = 10 * 60000;
+/** When this device's timer was last seen running, for a restart after Obsidian was closed. */
+const ALIVE_KEY = "hours-alive";
+
+/** Runs `fn` when the app is idle (or soon, where idle callbacks are missing). */
+function whenIdle(fn: () => void): void {
+	const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
+	if (w.requestIdleCallback) w.requestIdleCallback(fn, { timeout: 2000 });
+	else window.setTimeout(fn, 200);
 }
 
 /** "Merged a sync conflict in 2026-12-21: 2 entries kept from both sides." Once per merge, no dialog. */

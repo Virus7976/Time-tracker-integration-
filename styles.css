@@ -836,3 +836,62 @@ a.tag.hours-tag-coloured,
 
 /* Review: the diary's "Show more" after its first 200 days. */
 .hours-show-more { margin-block: var(--size-4-2); color: var(--text-muted); }
+
+/* ---------------------------------------------------------------- Drag an entry's edge on the bar */
+
+.hours-bar-wrap { position: relative; }
+.hours-bar-handle {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 6px;
+	cursor: ew-resize;
+	touch-action: none;
+	z-index: 2;
+}
+.hours-bar-handle.is-start { left: -3px; }
+.hours-bar-handle.is-end { right: -3px; }
+.hours-bar-handle:hover,
+.hours-bar-wrap.is-dragging .hours-bar-handle:active { background: color-mix(in srgb, var(--text-normal) 35%, transparent); }
+@media (pointer: coarse) {
+	.hours-bar-handle { width: 14px; }
+	.hours-bar-handle.is-start { left: -7px; }
+	.hours-bar-handle.is-end { right: -7px; }
+}
+.hours-bar-wrap.is-dragging { cursor: ew-resize; user-select: none; }
+.hours-bar-drag-label {
+	position: absolute;
+	bottom: 100%;
+	margin-bottom: 2px;
+	transform: translateX(-50%);
+	padding: 1px var(--size-2-2);
+	border-radius: var(--radius-s);
+	background: var(--background-modifier-message);
+	color: var(--text-on-accent, var(--text-normal));
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+	pointer-events: none;
+	z-index: 3;
+}
+
+/* ---------------------------------------------------------------- Overlaps and goals */
+
+.hours-overlap-row .tree-item-inner { display: flex; align-items: center; gap: var(--size-2-2); }
+.hours-overlap-icon { display: inline-flex; color: var(--text-warning); }
+.hours-overlap-icon svg { width: var(--icon-xs); height: var(--icon-xs); }
+.hours-goal-inner { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.hours-goal-line { display: flex; align-items: center; gap: var(--size-2-2); min-width: 0; }
+.hours-goal-meter {
+	height: 3px;
+	border-radius: 2px;
+	background: var(--background-modifier-border);
+	overflow: hidden;
+}
+.hours-goal-fill { height: 100%; background: var(--hours-c, var(--interactive-accent)); }
+.hours-goal-row.is-reached .tree-item-flair { color: var(--text-success); }
+.hours-goal-row.is-over .tree-item-flair,
+.hours-goal-row.is-over .hours-muted { color: var(--text-error); }
+.hours-goal-row.is-over .hours-goal-fill { background: var(--text-error); }
+.hours-block-goals { display: flex; flex-direction: column; gap: var(--size-4-2); margin: var(--size-4-2) 0; }
+.hours-block-tags { display: flex; flex-wrap: wrap; gap: var(--size-2-2) var(--size-4-3); margin: var(--size-4-2) 0; }
+.hours-block-tag { display: inline-flex; align-items: center; gap: var(--size-2-2); }

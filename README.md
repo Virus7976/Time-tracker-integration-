@@ -103,16 +103,19 @@ How it avoids merge conflicts: [obsi-core/docs/gitsync.md](https://github.com/Vi
 | **Stop** | Stops what runs. Only offered while something runs. |
 | **Add note** | Adds a line to what runs now. Only offered while something runs. |
 | **Add tag** | Tags what runs now. Only offered while something runs. |
+| **Resume last** | Starts the last thing you tracked again. Only offered while nothing runs. |
 | **Open today** | Opens Today in the right side bar. |
 | **Open review** | Opens Review in a tab. |
 | **Add entry…** | Adds a block you forgot. It starts as the last half hour. |
 | **Open today's note** | Opens the note today's entries are in. |
 | **Day off today: no phone reminders** | Only with the ObsiTime phone app: it sends no reminders today. Run it again to undo. |
+| **Insert day summary** | Writes "Tracked today" into the note at the cursor, as plain text: the total, Good time, each top path with its biggest parts, and tags. In a daily note it is that day. **Insert week summary** and **Insert month summary** do the same for the week or month. |
+| **Insert report block** | Puts an empty `hours` block at the cursor. |
 | **Merge entries from conflict copies** | Brings entries back from sync conflict copies, then moves the copies to the trash. Only offered when there are copies. |
 
 Every start, stop, delete and added block shows a notice with **Undo** for a few seconds.
 
-**The status bar** shows what runs and its clock. Its dot is a tiny clock of today: each tracked stretch in its path's colour. Click it to switch. Right-click it to stop, add a note or a tag, or open Today.
+**The status bar** shows what runs and its clock. Point at it for when it started, today's total and its goal. Its dot is a tiny clock of today: each tracked stretch in its path's colour. Click it to switch. Right-click it to stop, add a note or a tag, or open Today.
 
 ## Today
 
@@ -126,6 +129,26 @@ What runs now, your recent paths, and today as a bar with every entry under it. 
 - **Gaps** of 15 minutes or more show in the list. The bar shows every gap. Click one and pick what it was: it is saved at once, with **Edit** in the notice.
 - To rate an entry later, right-click it, or click it to open the edit box. The same menu opens its note, changes its path (**Change path…**) or renames that path everywhere.
 - The keyboard stays in the pane: after a start, stop or switch it is on what runs, and the arrow keys move between rows.
+- **Drag an edge** of an entry on the bar to change its time. It snaps to 5 minutes (hold Shift for 1), shows the time as you drag, and Esc puts it back. When two entries touch, the edge between them moves both. A notice offers **Undo**. The same works on a one-day `hours` block.
+- **Overlaps** shows only when two entries claim the same minutes, often the phone and the computer both tracking. Click one: **Keep** either one whole (the other ends earlier, starts later, goes, or is cut round it), or **Join** them into one. Every fix has **Undo**.
+- **Goals** shows only when a path has a goal. Each one has a thin bar and what is left: "1h 20m to go", "Done", "10m over". Click to start that path.
+
+## Goals
+
+Right-click a path anywhere and pick **Set goal…**, or use the target button in **Settings → Hours → Paths**. Type it the way you would say it:
+
+| You type | It means |
+|---|---|
+| `4h day` | At least 4 hours a day. |
+| `3h day Mon-Fri` | On weekdays only. `weekdays`, `weekends` and `sat sun` work too. |
+| `10h week` | At least 10 hours each week. |
+| `≤ 1h day` | A limit: stay under 1 hour. `under`, `max` and `<` work too. |
+
+The goal goes into the Goal column of `Obsi/ObsiTime/ObsiTime.md`, so ObsiTime on the phone shows the same goal. A goal counts its path and every path under it. A path with no goal uses its parent's. When what runs reaches today's goal, a notice says so once.
+
+## Away from the computer
+
+On a computer, if it sleeps or Obsidian is closed for more than 10 minutes while a timer started there runs, a notice asks when you are back: **Stop at 14:05** (when you left) or **Keep**. Nothing changes until you pick.
 
 ## Windows switcher
 
@@ -160,8 +183,10 @@ It shows the day of a daily note, or today. Options, one per line:
 | `range` | `range: week` | `day`, `week` or `month` around the date. |
 | `date` | `date: yesterday` | A date, `today`, `yesterday` or `tomorrow`. |
 | `from`, `to` | `from: 2026-12-01` | Any range of dates. |
+| `days` | `days: 7` | The last 7 days up to the date. |
 | `path` | `path: School` | Only this path and the ones under it. |
-| `show` | `show: bar, totals` | Any of `bar`, `totals`, `worth`, `list`. All by default. |
+| `tag` | `tag: focus` | Only entries with this tag. |
+| `show` | `show: bar, totals, tags` | Any of `bar`, `totals`, `worth`, `list`, `tags` (time per tag), `goals` (each goal on the last day). `bar, totals, worth, list` by default. |
 
 ## Where entries go
 
@@ -245,6 +270,8 @@ const hours = app.plugins.plugins.hours.api;
 await hours.day("2026-12-18");          // entries, total, rating, gaps
 await hours.totals("2026-12-01", "2026-12-31", { by: 1 }); // minutes per path
 await hours.running();                  // what runs now, or null
+await hours.goals();                    // each goal: done, target, reached, over
+await hours.overlaps("2026-12-18");     // entries that claim the same minutes
 ```
 
 ## Settings

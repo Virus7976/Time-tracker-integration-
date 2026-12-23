@@ -119,6 +119,7 @@ export function pathMenu(plugin: HoursPlugin, path: string, at: { x: number; y: 
 			}),
 	);
 	m.addItem((i) => i.setTitle("Colour…").setIcon("palette").onClick(() => pathColourMenu(plugin, path, at, back)));
+	m.addItem((i) => i.setTitle(plugin.store.row(path).goal ? "Change goal…" : "Set goal…").setIcon("target").onClick(() => void plugin.setGoal(path)));
 	m.addItem((i) => i.setTitle("Rename path everywhere…").setIcon("pencil-line").onClick(() => renamePath(plugin, path)));
 	m.showAtPosition(at);
 	return m;
@@ -276,6 +277,7 @@ export function entryMenu(plugin: HoursPlugin, e: DayEntry, at: { x: number; y: 
 	m.addItem((i) => i.setTitle("Change path…").setIcon("folder-input").onClick(() => changePath(plugin, e)));
 	m.addItem((i) => i.setTitle("Rename path everywhere…").setIcon("pencil-line").onClick(() => renamePath(plugin, e.shown)));
 	m.addItem((i) => i.setTitle("Colour…").setIcon("palette").onClick(() => pathColourMenu(plugin, e.shown, at)));
+	m.addItem((i) => i.setTitle(plugin.store.row(e.shown).goal ? "Change goal…" : "Set goal…").setIcon("target").onClick(() => void plugin.setGoal(e.shown)));
 	if (scale !== "off") {
 		m.addSeparator();
 		const now = choiceFor(e.rating, scale);

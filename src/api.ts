@@ -9,7 +9,9 @@
  * Everything returned is plain data (numbers in minutes, dates as "YYYY-MM-DD").
  */
 import { sumDays, type Day, type DayEntry } from "./core/day";
-import { addDays, isYmd } from "./core/time";
+import { goalsProgress, goalWords } from "./core/goals";
+import { findOverlaps } from "./core/overlaps";
+import { addDays, hhmm, isYmd, monthStartOf, weekStartOf } from "./core/time";
 import type HoursPlugin from "./main";
 
 export interface ApiEntry {
@@ -124,5 +126,20 @@ export class HoursApi {
 	async running(): Promise<ApiEntry | null> {
 		const r = await this.plugin.store.running();
 		return r ? entryOut(r) : null;
+	}
+
+	/** Every goal and limit of the paths table as of a date: minutes done, the target, reached, over. */
+	async goals(date?: unknown): Promise<{ path: string; goal: string; per: string; done: number; target: number; reached: boolean; over: boolean }[]> {
+		const d = toDate(date, this.today), store = this.plugin.store;
+		const wk = weekStartOf(d, this.plugin.prefs.weekStart), mo = monthStartOf(d);
+		const month = await store.days(mo < wk ? mo : wk, d);
+		const day = month[month.length - 1];
+		return goalsProgress(store.rowMap(), day, month.filter((x) => x.date >= wk), month.filter((x) => x.date >= mo)).map((g) => ({ path: g.path, goal: goalWords(g.goal), per: g.goal.per, done: g.done, target: g.target, reached: g.reached, over: g.over }));
+	}
+
+	/** Entries of a day that claim the same minutes, as "HH:MM" from and to with both entries. */
+	async overlaps(date?: unknown): Promise<{ from: string; to: string; minutes: number; a: ApiEntry; b: ApiEntry }[]> {
+		const day = await this.plugin.store.day(toDate(date, this.today));
+		return findOverlaps(day).map((o) => ({ from: hhmm(o.from), to: hhmm(o.to), minutes: o.to - o.from, a: entryOut(o.a), b: entryOut(o.b) }));
 	}
 }

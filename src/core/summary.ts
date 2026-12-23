@@ -1,0 +1,55 @@
+/**
+ * "Tracked today" as plain markdown, to paste into a note: it stays readable in any app, in an export or on
+ * a phone without Hours. The live view is the ```hours``` block; this is the written record. Pure.
+ */
+import { sumDays, type Day } from "./day";
+import { segments } from "./paths";
+import { tagsOf } from "./tags";
+import { duration } from "./time";
+
+export interface SummaryOptions {
+	/** "Tracked today", "Tracked this week". */
+	title: string;
+	/** Rated minutes count. Off: the Good part is left out. */
+	ratings: boolean;
+	/** Most children named after a path. */
+	children?: number;
+}
+
+/** Minutes per tag over days, most first. */
+export function tagMinutes(days: Day[]): { tag: string; min: number }[] {
+	const m = new Map<string, { tag: string; min: number }>();
+	for (const d of days)
+		for (const e of d.entries)
+			for (const t of tagsOf(e.note)) {
+				const k = t.toLowerCase();
+				const c = m.get(k) ?? { tag: t, min: 0 };
+				c.min += e.min;
+				m.set(k, c);
+			}
+	return [...m.values()].sort((a, b) => b.min - a.min || a.tag.localeCompare(b.tag));
+}
+
+export function summaryMarkdown(days: Day[], o: SummaryOptions): string {
+	const sum = sumDays(days);
+	if (!sum.total) return `**${o.title}:** nothing.\n`;
+	const head = [`**${o.title}:** ${duration(sum.total)}`];
+	if (o.ratings && sum.good) head.push(`Good ${duration(sum.good)}`);
+	if (sum.untracked) head.push(`${duration(sum.untracked)} not tracked`);
+	const lines = [head.join(" · ")];
+	const keys = [...sum.rolled.keys()];
+	const tops = keys.filter((k) => segments(k).length === 1).sort((a, b) => sum.rolled.get(b)! - sum.rolled.get(a)! || a.localeCompare(b));
+	const most = o.children ?? 3;
+	for (const k of tops) {
+		const kids = keys
+			.filter((c) => segments(c).length === 2 && c.startsWith(k + "/"))
+			.sort((a, b) => sum.rolled.get(b)! - sum.rolled.get(a)! || a.localeCompare(b));
+		const shown = kids.slice(0, most).map((c) => `${segments(sum.names.get(c) ?? c)[1]} ${duration(sum.rolled.get(c)!)}`);
+		if (kids.length > most) shown.push(`${kids.length - most} more`);
+		lines.push(`- ${sum.names.get(k) ?? k} ${duration(sum.rolled.get(k)!)}${shown.length ? ` (${shown.join(", ")})` : ""}`);
+	}
+	const tags = tagMinutes(days).slice(0, 6);
+	// In code, so the summary does not add the tags to the note itself.
+	if (tags.length) lines.push(`- Tags: ${tags.map((t) => `\`#${t.tag}\` ${duration(t.min)}`).join(", ")}`);
+	return lines.join("\n") + "\n";
+}

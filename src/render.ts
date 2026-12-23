@@ -1,6 +1,7 @@
 /** Pieces the side panel, the code block and Review all draw: the day bar, rows, ratings, totals. */
 import { setIcon, setTooltip } from "obsidian";
 import type { Day, DayEntry, Gap } from "./core/day";
+import { dragPlan, snapMinute, type Edge } from "./core/drag";
 import { colourOf, leafOf, parentOf, segments, type PathRow } from "./core/paths";
 import type { RatingScale } from "./core/shared";
 import { DAY, daysBetween, duration, hhmm } from "./core/time";
@@ -105,6 +106,13 @@ export interface BarOptions {
 	ticks?: boolean;
 	/** Entries to show faded (a tag filter is on and they do not have it). */
 	dim?: (e: DayEntry) => boolean;
+	/**
+	 * Edges drag: an edge moved to a new minute. A shared edge moves the neighbour too (partner). Snaps to
+	 * 5 minutes, Shift for 1, Esc puts it back.
+	 */
+	onDrag?: (e: DayEntry, edge: Edge, minute: number, partner: DayEntry | null) => void;
+	/** Minutes after midnight now, when the day is today: a free end stops there. */
+	nowMin?: number;
 }
 
 /** The 24-hour bar: one block per entry, gaps left open (and clickable to fill). */
@@ -112,7 +120,8 @@ export function dayBar(parent: HTMLElement, day: Day, o: BarOptions): HTMLElemen
 	const wrap = parent.createDiv({ cls: "hours-bar-wrap" });
 	const bar = wrap.createDiv({ cls: "hours-bar", attr: { role: "img", "aria-label": `${duration(day.total)} tracked` } });
 	const pct = (m: number) => `${(Math.max(0, Math.min(DAY, m)) / DAY) * 100}%`;
-	const block = (e: DayEntry, s: number, t: number) => {
+	const blocks = new Map<string, HTMLElement>();
+	const block = (e: DayEntry, s: number, t: number, own: boolean) => {
 		if (t <= s) return;
 		const b = bar.createDiv({ cls: "hours-bar-block" + (e.running ? " is-running" : "") + (o.dim?.(e) ? " is-dim" : "") });
 		b.setCssStyles({ left: pct(s), width: pct(t - s) });
@@ -122,9 +131,11 @@ export function dayBar(parent: HTMLElement, day: Day, o: BarOptions): HTMLElemen
 			b.addClass("is-clickable");
 			b.addEventListener("click", () => o.onEntry!(e));
 		}
+		if (own) blocks.set(e.id, b);
 	};
-	for (const e of day.spill) block(e, 0, e.until - daysBetween(e.date, day.date) * DAY);
-	for (const e of day.entries) block(e, e.start, Math.min(DAY, e.until));
+	for (const e of day.spill) block(e, 0, e.until - daysBetween(e.date, day.date) * DAY, false);
+	for (const e of day.entries) block(e, e.start, Math.min(DAY, e.until), true);
+	if (o.onDrag) for (const e of day.entries) dragHandles(wrap, bar, day, e, blocks, o, pct);
 	if (o.onGap)
 		for (const g of day.gaps) {
 			const b = bar.createDiv({ cls: "hours-bar-gap is-clickable" });
@@ -140,6 +151,72 @@ export function dayBar(parent: HTMLElement, day: Day, o: BarOptions): HTMLElemen
 		}
 	}
 	return wrap;
+}
+
+/**
+ * The two edge handles of an entry's block. Dragging shows the time under the bar and moves the block (and a
+ * neighbour that shares the edge) live; nothing is written until the pointer lets go.
+ */
+function dragHandles(wrap: HTMLElement, bar: HTMLElement, day: Day, e: DayEntry, blocks: Map<string, HTMLElement>, o: BarOptions, pct: (m: number) => string): void {
+	const b = blocks.get(e.id);
+	if (!b || o.dim?.(e)) return;
+	for (const edge of ["start", "end"] as Edge[]) {
+		if (!dragPlan(day, e, edge, o.nowMin ?? null)) continue;
+		const h = b.createDiv({ cls: `hours-bar-handle is-${edge}`, attr: { "aria-hidden": "true" } });
+		h.addEventListener("click", (ev) => ev.stopPropagation());
+		h.addEventListener("pointerdown", (down) => {
+			if (down.button !== 0) return;
+			const plan = dragPlan(day, e, edge, o.nowMin ?? null);
+			if (!plan) return;
+			down.preventDefault();
+			down.stopPropagation();
+			h.setPointerCapture(down.pointerId);
+			const rect = bar.getBoundingClientRect();
+			const from = edge === "start" ? e.start : Math.min(DAY, e.until);
+			const p = plan.partner, pb = p ? blocks.get(p.id) : undefined;
+			const end = Math.min(DAY, e.until);
+			const label = wrap.createDiv({ cls: "hours-bar-drag-label" });
+			wrap.addClass("is-dragging");
+			let at = from;
+			const paint = (m: number) => {
+				if (edge === "start") b.setCssStyles({ left: pct(m), width: pct(end - m) });
+				else b.setCssStyles({ width: pct(m - e.start) });
+				if (p && pb) {
+					if (edge === "start") pb.setCssStyles({ width: pct(m - p.start) });
+					else pb.setCssStyles({ left: pct(m), width: pct(Math.min(DAY, p.until) - m) });
+				}
+				label.setText(hhmm(m));
+				label.setCssStyles({ left: pct(m) });
+			};
+			paint(from);
+			const move = (ev: PointerEvent) => {
+				at = snapMinute(((ev.clientX - rect.left) / Math.max(1, rect.width)) * DAY, plan, ev.shiftKey ? 1 : 5);
+				paint(at);
+			};
+			const done = (keep: boolean) => {
+				h.removeEventListener("pointermove", move);
+				h.removeEventListener("pointerup", up);
+				h.removeEventListener("pointercancel", cancel);
+				h.doc.removeEventListener("keydown", esc, true);
+				label.remove();
+				wrap.removeClass("is-dragging");
+				if (keep && at !== from) o.onDrag!(e, edge, at, p);
+				else paint(from);
+			};
+			const up = () => done(true);
+			const cancel = () => done(false);
+			const esc = (ev: KeyboardEvent) => {
+				if (ev.key !== "Escape") return;
+				ev.preventDefault();
+				ev.stopPropagation();
+				done(false);
+			};
+			h.addEventListener("pointermove", move);
+			h.addEventListener("pointerup", up);
+			h.addEventListener("pointercancel", cancel);
+			h.doc.addEventListener("keydown", esc, true);
+		});
+	}
 }
 
 /** Minutes rated good, OK and bad in a day (on any scale: 4–5 good, 3 OK, 1–2 bad). */
