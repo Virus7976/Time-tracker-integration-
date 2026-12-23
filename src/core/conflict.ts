@@ -23,16 +23,41 @@ import { Lines } from "./text";
 const MARK = /^(<{7}|\|{7}|={7}|>{7})(?:\s.*)?$/;
 const QUICK = /^(<{7}|\|{7}|>{7})/m;
 const EMPTY_BULLET = /^\s*[-*+]\s*$/;
+const BLOCK_ID = /\^([A-Za-z0-9-]+)[ \t]*$/gm;
 
 /** True for a git conflict marker line: "<<<<<<< HEAD", "|||||||", "=======", ">>>>>>> origin/main". */
 export function isConflictMarker(t: string): boolean {
 	return MARK.test(t);
 }
 
-/** True when the text may hold a git conflict (a cheap test before the full read). */
+/**
+ * True when the text may hold a git conflict (a cheap test before the full read): conflict markers, or one
+ * entry id twice, which is what git's union merge leaves (see GIT_ATTRIBUTES).
+ */
 export function mayHaveConflict(text: string): boolean {
-	return QUICK.test(text);
+	return QUICK.test(text) || mayHaveTwins(text);
 }
+
+/** True when some block id ("^th5fmwb") is on two lines. */
+export function mayHaveTwins(text: string): boolean {
+	const seen = new Set<string>();
+	for (const m of text.matchAll(BLOCK_ID)) {
+		if (seen.has(m[1])) return true;
+		seen.add(m[1]);
+	}
+	return false;
+}
+
+/**
+ * The .gitattributes ObsiTime and Hours put in their folder. When the phone and the computer change the same
+ * time file before they sync, git keeps the lines of both sides instead of stopping with a merge question; the
+ * apps then keep each entry once (the fuller line, see fuller). The settings file keeps git's usual merge.
+ */
+export const GIT_ATTRIBUTES =
+	"# Made by ObsiTime and Hours. When two devices change the same time file before they sync,\n" +
+	"# git keeps the lines of both, and the apps keep each entry once. So git never stops to ask.\n" +
+	"*.md merge=union\n" +
+	"ObsiTime.md !merge\n";
 
 export interface Zone {
 	/** First and last marker line of the conflict. */
@@ -147,7 +172,27 @@ export function resolveConflicts(text: string, date: string): Resolved | null {
 		if (plan.result) return plan.result;
 		ok = ok.filter((z) => !plan.failed.includes(z));
 	}
-	return null;
+	return resolveTwins(l, date);
+}
+
+/**
+ * One entry on two lines in a device's region, with no markers: git's union merge kept both sides. Each such
+ * region is read as a conflict of its own and merged the same way. Resolved.entries counts the twins.
+ */
+function resolveTwins(l: Lines, date: string): Resolved | null {
+	if (!mayHaveTwins(l.toString())) return null;
+	const p = parseDoc(l, date);
+	const count = new Map<string, number>();
+	for (const e of p.entries) {
+		const k = `${e.device}|${e.date}|${e.id}`;
+		count.set(k, (count.get(k) ?? 0) + 1);
+	}
+	const twins = [...count].filter(([, n]) => n > 1).map(([k]) => k);
+	if (!twins.length) return null;
+	const devices = new Set(twins.map((k) => k.slice(0, k.indexOf("|"))));
+	const zones: Zone[] = p.regions.filter((r) => devices.has(r.device)).map((r) => ({ from: r.open, to: lastOf(r), ours: true }));
+	const plan = tryPlan(l, zones, date);
+	return plan.result ? { ...plan.result, entries: twins.length } : null;
 }
 
 function tryPlan(l: Lines, zones: Zone[], date: string): Plan {

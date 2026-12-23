@@ -75,6 +75,18 @@ export class VaultIo implements Io {
 		this.wrote(p);
 	}
 
+	async readHidden(path: string): Promise<string | null> {
+		const p = normalizePath(path);
+		return (await this.app.vault.adapter.exists(p)) ? await this.app.vault.adapter.read(p) : null;
+	}
+
+	async createHidden(path: string, text: string): Promise<void> {
+		const p = normalizePath(path);
+		const dir = p.split("/").slice(0, -1).join("/");
+		if (dir && !(await this.app.vault.adapter.exists(dir))) await this.app.vault.adapter.mkdir(dir);
+		await this.app.vault.adapter.write(p, text);
+	}
+
 	list(folder: string): string[] {
 		const pre = folder ? normalizePath(folder) + "/" : "";
 		return this.app.vault

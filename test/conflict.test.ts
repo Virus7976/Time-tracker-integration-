@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemVault, Clock, makeStore, DAILY_JSON } from "./helpers";
-import { conflictZones, resolveConflicts } from "../src/core/conflict";
+import { conflictZones, GIT_ATTRIBUTES, mayHaveConflict, resolveConflicts } from "../src/core/conflict";
 import { parseDoc } from "../src/core/doc";
 import { keepsTheirText } from "../src/core/safety";
 import { Lines } from "../src/core/text";
+import { SHARED_PATH } from "../src/core/shared";
 
 const PATH = "Daily/2026-12-21.md";
 
@@ -232,4 +233,56 @@ test("an entry on another day inside a daily note's conflict is left for the per
 test("CRLF notes stay CRLF", () => {
 	const text = "%% hours phone %%\r\n<<<<<<< HEAD\r\n- 08:00 – 09:00 **A** ^a\r\n=======\r\n- 08:00 – 09:30 **A** ^a\r\n>>>>>>> origin/main\r\n%% /hours phone %%\r\n";
 	assert.equal(resolveConflicts(text, "2026-12-21")!.text, "%% hours phone %%\r\n- 08:00 – 09:30 **A** ^a\r\n%% /hours phone %%\r\n");
+});
+
+/** Jake's 2026-12-23 month file after git's union merge: the phone and the desk changed one entry. */
+const UNION_MONTH = [
+	"---", "tags: [hours-log]", "month: 2026-12", "---", "",
+	"%% hours desk %%", "## 2026-12-23",
+	"- 07:00 – 08:48 **sleep** ^tsleep01",
+	"- 08:48 – 09:44 **school** ★5 ^th5fmwb",
+	"- 08:48 – 09:41 **school** ★5 #physics ^th5fmwb",
+	"- 09:41 – **school** ^twyqlyv",
+	"%% /hours desk %%", "",
+].join("\n");
+
+test("a union merge keeps each entry once, the fuller line", () => {
+	assert.ok(mayHaveConflict(UNION_MONTH));
+	const r = resolveConflicts(UNION_MONTH, "")!;
+	const ids = r.text.split("\n").filter((t) => t.includes("^th5fmwb"));
+	assert.equal(ids.length, 1, r.text);
+	assert.ok(ids[0].includes("09:44") && ids[0].includes("#physics") && ids[0].includes("★5"), ids[0]);
+	assert.ok(r.text.includes("- 09:41 – **school** ^twyqlyv"));
+	assert.ok(r.text.includes("^tsleep01"));
+	assert.ok(r.text.startsWith("---\ntags: [hours-log]\nmonth: 2026-12\n---\n"));
+	assert.equal(r.entries, 1, "one entry was twice");
+	assert.equal(resolveConflicts(r.text, ""), null, "a second run finds nothing");
+	assert.ok(keepsTheirText(UNION_MONTH, r.text));
+});
+
+test("one id on two devices is not a twin", () => {
+	const text = ["%% hours desk %%", "## 2026-12-23", "- 08:00 – 09:00 **A** ^ta", "%% /hours desk %%",
+		"%% hours phone %%", "## 2026-12-23", "- 08:00 – 09:00 **A** ^ta", "%% /hours phone %%", ""].join("\n");
+	assert.equal(resolveConflicts(text, ""), null);
+});
+
+test("a month file with twins is merged on write", async () => {
+	const path = "Obsi/ObsiTime/2026-12.md";
+	const v = vault({ [SHARED_PATH]: "---\nstorage: month\n---\n", [path]: UNION_MONTH });
+	const s = makeStore(v, new Clock("2026-12-23 10:00"));
+	await s.loadShared();
+	await s.start("Reading");
+	assert.equal(v.get(path)!.split("\n").filter((t) => t.includes("^th5fmwb")).length, 1, v.get(path)!);
+});
+
+test("the folder gets .gitattributes once and never overwritten", async () => {
+	const v = vault({ [SHARED_PATH]: "---\nstorage: month\n---\n" });
+	await makeStore(v, new Clock("2026-12-23 10:00")).loadShared();
+	assert.equal(v.get("Obsi/ObsiTime/.gitattributes"), GIT_ATTRIBUTES);
+	const mine = vault({ [SHARED_PATH]: "---\nstorage: month\n---\n", "Obsi/ObsiTime/.gitattributes": "*.md text\n" });
+	await makeStore(mine, new Clock("2026-12-23 10:00")).loadShared();
+	assert.equal(mine.get("Obsi/ObsiTime/.gitattributes"), "*.md text\n");
+	const fresh = vault();
+	await makeStore(fresh, new Clock("2026-12-23 10:00")).loadShared();
+	assert.equal(fresh.get("Obsi/ObsiTime/.gitattributes"), undefined, "no settings file yet: the vault is not set up");
 });

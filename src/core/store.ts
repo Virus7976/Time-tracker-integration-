@@ -6,7 +6,7 @@
  * through Io.process, so nothing else in the note changes, ever. Each change is checked before it is written
  * (safety.ts): one that would drop or alter the person's text is refused, and nothing is written.
  */
-import { isConflictMarker, mayHaveConflict, resolveConflicts } from "./conflict";
+import { GIT_ATTRIBUTES, isConflictMarker, mayHaveConflict, resolveConflicts } from "./conflict";
 import { type DateFormatter } from "./dateFormat";
 import { dailyPath, dateOfDaily, fillTemplate, templatePath, type DailyConfig } from "./daily";
 import { buildDays, keyValues, resolveEnds, staleKeys, type Day, type DayEntry, type Now } from "./day";
@@ -34,6 +34,10 @@ export interface Io {
 	size?(path: string): number;
 	/** Deletes a file. True when it is gone. */
 	delete?(path: string): Promise<boolean>;
+	/** A file the vault does not list (a dot file such as .gitattributes), or null. Falls back to read. */
+	readHidden?(path: string): Promise<string | null>;
+	/** Makes such a file. Falls back to create. */
+	createHidden?(path: string, text: string): Promise<void>;
 }
 
 export interface StoreEnv {
@@ -113,7 +117,7 @@ export class TimeStore {
 	 * its encoding is checked). Front matter keys count as ours only with our prefix. A refused write is logged
 	 * (no Notice: the caller decides what the person sees) and throws, with the file as it was.
 	 */
-	private io: Required<Io>;
+	private io: Required<Omit<Io, "readHidden" | "createHidden">>;
 
 	constructor(private env: StoreEnv) {
 		const io = env.io, files = this.files;
@@ -191,6 +195,30 @@ export class TimeStore {
 		this.shared = text === null ? { ...DEFAULT_SHARED } : readShared(text);
 		this.rows = text === null ? [] : readRows(text);
 		this.aliases = new Aliases(this.rows);
+		// Once a session, when the vault is set up: the file that lets git merge time files by itself.
+		if (text !== null && !this.attributesChecked) {
+			this.attributesChecked = true;
+			await this.ensureGitAttributes();
+		}
+	}
+
+	private attributesChecked = false;
+
+	/**
+	 * Puts GIT_ATTRIBUTES in the folder when no .gitattributes is there, so git merges two devices' changes to a
+	 * time file by itself. One that is there already is left as it is. True when made.
+	 */
+	async ensureGitAttributes(): Promise<boolean> {
+		const path = this.shared.folder.replace(/\/+$/, "") + "/.gitattributes";
+		try {
+			const io = this.env.io;
+			const had = io.readHidden ? await io.readHidden(path) : await io.read(path);
+			if (had !== null) return false;
+			await (io.createHidden ? io.createHidden(path, GIT_ATTRIBUTES) : io.create(path, GIT_ATTRIBUTES));
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	/** Changes the settings file by line (made when missing). */
