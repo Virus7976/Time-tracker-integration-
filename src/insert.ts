@@ -4,11 +4,27 @@
  */
 import { Platform, SuggestModal, type App, type Editor, type MarkdownFileInfo, type MarkdownView } from "obsidian";
 import type { Day } from "./core/day";
-import { findEntries, insertChoices, type Found, type InsertPick } from "./core/insert";
+import { findEntries, insertChoices, placeBlock, placeInline, type Found, type InsertPick } from "./core/insert";
 import { duration } from "./core/time";
 import { dot, rangeText } from "./render";
 import { recentTags } from "./tags";
 import type HoursPlugin from "./main";
+
+/**
+ * Puts a summary or block in at the cursor on lines of its own (see placeBlock), and the cursor after it, or at
+ * `inside` (an offset into `text`) when given: the empty line of a new block, ready to type its options.
+ */
+export function putBlock(editor: Editor, text: string, inside?: number): void {
+	const from = editor.getCursor("from");
+	const to = editor.getCursor("to");
+	const before = editor.getLine(from.line).slice(0, from.ch);
+	const after = editor.getLine(to.line).slice(to.ch);
+	const out = placeBlock(text, before, after, from.line > 0 ? editor.getLine(from.line - 1) : "");
+	const start = editor.posToOffset(from);
+	editor.replaceSelection(out);
+	if (inside != null) editor.setCursor(editor.offsetToPos(start + out.indexOf(text.replace(/\s+$/, "")) + inside));
+	editor.focus();
+}
 
 /** Shift+Enter chooses too, with the event saying Shift was held. */
 function shiftEnter(m: SuggestModal<unknown>) {
@@ -31,9 +47,9 @@ export class InsertPicker extends SuggestModal<InsertPick> {
 		super(app);
 		this.setPlaceholder("Day, week, month, path, #tag, or search…");
 		this.setInstructions([
-			{ command: "↵", purpose: "to insert as text" },
-			{ command: "shift ↵", purpose: "to insert a live block" },
-			{ command: "esc", purpose: "to close" },
+			{ command: "↵", purpose: "insert as text" },
+			{ command: "shift ↵", purpose: "insert live block" },
+			{ command: "esc", purpose: "close" },
 		]);
 		this.limit = 60;
 		shiftEnter(this);
@@ -85,11 +101,11 @@ export class FindPicker extends SuggestModal<Found> {
 		super(app);
 		this.setPlaceholder("Find entries: words, #tag, path:, after:7d…");
 		const ins = [
-			{ command: "↵", purpose: "to open the day in Review" },
-			{ command: Platform.isMacOS ? "cmd ↵" : "ctrl ↵", purpose: "to open its daily note" },
+			{ command: "↵", purpose: "open day in Review" },
+			{ command: Platform.isMacOS ? "cmd ↵" : "ctrl ↵", purpose: "open daily note" },
 		];
-		if (this.target?.editor) ins.push({ command: "shift ↵", purpose: "to link the day here" });
-		ins.push({ command: "esc", purpose: "to close" });
+		if (this.target?.editor) ins.push({ command: "shift ↵", purpose: "link day here" });
+		ins.push({ command: "esc", purpose: "close" });
 		this.setInstructions(ins);
 		this.limit = 100;
 		this.emptyStateText = "Reading…";
@@ -131,8 +147,12 @@ export class FindPicker extends SuggestModal<Found> {
 
 	onChooseSuggestion(f: Found, ev: MouseEvent | KeyboardEvent): void {
 		const ed = this.target?.editor;
-		if (ev.shiftKey && ed) ed.replaceSelection(this.plugin.dayLink(f.date, this.target?.file?.path ?? ""));
-		else if (ev.ctrlKey || ev.metaKey) void this.plugin.openDayNote(f.date);
+		if (ev.shiftKey && ed) {
+			const from = ed.getCursor("from");
+			const to = ed.getCursor("to");
+			ed.replaceSelection(placeInline(this.plugin.dayLink(f.date, this.target?.file?.path ?? ""), ed.getLine(from.line).slice(0, from.ch), ed.getLine(to.line).slice(to.ch)));
+			ed.focus();
+		} else if (ev.ctrlKey || ev.metaKey) void this.plugin.openDayNote(f.date);
 		else void this.plugin.reviewDay(f.date);
 	}
 }

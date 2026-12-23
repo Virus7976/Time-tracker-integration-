@@ -11,8 +11,8 @@ import { dueSlot, learnUsual, lengthWords, longAfter, usualEnd, usualLength, usu
 import type { Edit } from "./core/store";
 import { summaryMarkdown } from "./core/summary";
 import { filterDay } from "./core/blockOptions";
-import { blockSource, dayLines, keepFor, spanOf, summaryTitle, type InsertPick } from "./core/insert";
-import { FindPicker, InsertPicker } from "./insert";
+import { blockSource, dayLines, keepFor, spanOf, summaryTitle, withDays, type InsertPick } from "./core/insert";
+import { FindPicker, InsertPicker, putBlock } from "./insert";
 import { askAfter, SHARED_PATH } from "./core/shared";
 import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
 import { addTag, tagsOf } from "./core/tags";
@@ -955,7 +955,7 @@ export default class HoursPlugin extends Plugin {
 	 */
 	async insertPick(editor: Editor, ctx: MarkdownView | MarkdownFileInfo, p: InsertPick, live: boolean) {
 		if (live) {
-			editor.replaceSelection(blockSource(p));
+			putBlock(editor, blockSource(p));
 			return;
 		}
 		const today = this.store.nowPoint().date;
@@ -970,8 +970,8 @@ export default class HoursPlugin extends Plugin {
 			return g && (g.per !== "month" || month) ? [{ path: r.path, goal: g }] : [];
 		});
 		let text = summaryMarkdown(days, { title: summaryTitle(p, today, ws), ratings: this.store.shared.rating !== "off", goals, today, weekStart: ws });
-		if (keep) text += dayLines(days, (d) => this.dayLink(d, ctx.file?.path ?? ""));
-		editor.replaceSelection(text);
+		if (keep) text = withDays(text, dayLines(days, (d) => this.dayLink(d, ctx.file?.path ?? "")));
+		putBlock(editor, text);
 	}
 
 	/** A link to a date's daily note, in the vault's own link style when the note is there. */
@@ -1229,7 +1229,7 @@ export default class HoursPlugin extends Plugin {
 				if (!checking) void this.insertSummary(editor, ctx, span);
 				return true;
 			} });
-		this.addCommand({ id: "insert-block", name: "Insert report block", editorCallback: (editor) => editor.replaceSelection("```hours\n```\n") });
+		this.addCommand({ id: "insert-block", name: "Insert report block", editorCallback: (editor) => putBlock(editor, "```hours\n\n```", "```hours\n".length) });
 		// One picker for all of the above and more: a day, week, month, path, tag or search, as text or live.
 		this.addCommand({ id: "insert", name: "Insert tracked time…", editorCheckCallback: (checking, editor, ctx) => {
 			if (!this.ready) return false;

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseDoc } from "../src/core/doc";
 import { buildDays } from "../src/core/day";
 import { blockFilter, parseOptions } from "../src/core/blockOptions";
-import { blockSource, dayLines, findEntries, fitScore, insertChoices, keepFor, spanOf, summaryTitle } from "../src/core/insert";
+import { blockSource, dayLines, findEntries, fitScore, insertChoices, keepFor, placeBlock, placeInline, spanOf, summaryTitle, withDays } from "../src/core/insert";
 
 const day = (date: string, body: string) => buildDays([date], { entries: parseDoc(`%% hours desk %%\n${body}\n%% /hours desk %%\n`, date).entries, now: { date: "2026-12-23", minute: 23 * 60 } })[0];
 const ctx = { today: "2026-12-23", anchor: "2026-12-23", weekStart: 1, paths: ["School/Math", "Reading", "Body Care"], tags: ["focus", "essay"] };
@@ -100,4 +100,21 @@ test("find when: the search Review uses, newest first, an empty search lists the
 	assert.deepEqual(findEntries(days, "", t).map((f) => f.entry.id), ["c", "b", "d", "a"]);
 	assert.deepEqual(findEntries(days, "", t, 2).map((f) => f.entry.id), ["c", "b"]);
 	assert.deepEqual(findEntries(days, "path:Body", t).map((f) => f.entry.id), ["d"]);
+});
+
+test("a summary or block goes on lines of its own, with blank lines where words touch it", () => {
+	assert.equal(placeBlock("**Tracked today:** 3h\n", "", "", ""), "**Tracked today:** 3h\n");
+	assert.equal(placeBlock("**Tracked today:** 3h\n", "I worked", "", ""), "\n\n**Tracked today:** 3h\n");
+	assert.equal(placeBlock("**Tracked today:** 3h\n", "", "", "A paragraph."), "\n**Tracked today:** 3h\n");
+	assert.equal(placeBlock("```hours\n```\n", "", "and more", ""), "```hours\n```\n\n");
+});
+
+test("the days list is its own paragraph, not part of the summary's last item", () => {
+	assert.equal(withDays("**T:** 3h\n- S 3h\n", "Days:\n- [[d]] 3h\n"), "**T:** 3h\n- S 3h\n\nDays:\n- [[d]] 3h\n");
+	assert.equal(withDays("**T:** nothing.\n", ""), "**T:** nothing.\n");
+});
+
+test("a day link in a sentence gets spaces where words touch it", () => {
+	assert.equal(placeInline("[[d]]", "on", "I"), " [[d]] ");
+	assert.equal(placeInline("[[d]]", "on ", "."), "[[d]]");
 });

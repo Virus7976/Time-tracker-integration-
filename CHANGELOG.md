@@ -20,6 +20,9 @@
 - A path, tag or search written as text lists the days it was done on, newest first, each a link to its daily note.
 - **Find when…** searches every entry you ever tracked, newest first. Enter opens the day in Review, Ctrl+Enter its daily note, Shift+Enter links that day where you are writing.
 - The hours block takes `search:`, the same search as Review: `search: essay #draft`.
+- What Insert tracked time… and the Insert … summary commands write goes on lines of its own, with a blank line above it under a paragraph and after it before more words, the way Clips and Reel put a quote in. The list of days is its own paragraph under the summary.
+- Insert report block puts the cursor inside the new block, ready for its options.
+- Find when… Shift+Enter puts the day's link in your sentence with a space on each side, and you keep typing where you were.
 
 **Change many entries at once.**
 

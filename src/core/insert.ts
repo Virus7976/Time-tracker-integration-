@@ -125,6 +125,26 @@ export function blockSource(p: InsertPick): string {
 	return "```hours\n" + lines.join("\n") + "\n```\n";
 }
 
+/**
+ * Where a summary or block goes at the cursor: on lines of its own, a blank line above it when the line before has
+ * words and a blank line after it before more words, the way Clips and Reel put in a quote. `before` and `after`
+ * are the cursor's line either side of it, `prev` the line above. The cursor goes at the end of the text.
+ */
+export function placeBlock(text: string, before: string, after: string, prev: string): string {
+	const pre = before.trim() ? "\n\n" : prev.trim() ? "\n" : "";
+	return pre + text.replace(/\s+$/, "") + (after.trim() ? "\n\n" : "\n");
+}
+
+/** A link in your sentence: a space on each side where a word touches it, none before punctuation. */
+export function placeInline(text: string, before: string, after: string): string {
+	return (before && !/\s$/.test(before) ? " " : "") + text + (after && !/^[\s.,;:!?)\]]/.test(after) ? " " : "");
+}
+
+/** The summary, and the days list for a path, tag or search, with a blank line between so the list stays its own. */
+export function withDays(summary: string, days: string): string {
+	return days ? `${summary.replace(/\s+$/, "")}\n\n${days}` : summary;
+}
+
 /** The title the written summary gets: "Tracked today", "Tracked on School/Math, last 30 days". */
 export function summaryTitle(p: InsertPick, today: string, weekStart: number): string {
 	const span = spanOf(p, today, weekStart);
