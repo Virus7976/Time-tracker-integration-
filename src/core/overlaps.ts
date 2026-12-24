@@ -67,21 +67,42 @@ export function keepTrims(keep: DayEntry, other: DayEntry): Trim[] {
 }
 
 export interface Joined {
+	/** The two by start: earlier, later. */
 	first: DayEntry;
 	second: DayEntry;
+	/** The entry that stays (its id and line): the running one when one runs, so the timer goes on; else the earlier. */
+	keep: DayEntry;
+	/** The entry that goes. */
+	drop: DayEntry;
 	start: number;
 	/** Null while either runs. */
 	end: number | null;
 	rating: number | null;
 	note: string;
+	/** Another entry that starts inside the joined stretch: joining would cover it, so the join is refused. */
+	blocker: DayEntry | null;
 }
 
-/** Two entries as one: the earlier stays (it keeps its id), the other goes. Both notes kept once; the first rating wins. */
-export function joinOf(a: DayEntry, b: DayEntry): Joined {
+/**
+ * Two entries as one, from the earlier start to the later end. The running one stays when one runs: it takes
+ * the earlier start and keeps running (made the other way round, the earlier entry would run from its start,
+ * a later entry in between would close it there, and the timer would stop). Else the earlier stays (it keeps
+ * its id). Both notes kept once; the first rating wins. `day`: the day's entries, to find a blocker.
+ */
+export function joinOf(a: DayEntry, b: DayEntry, day: DayEntry[] = []): Joined {
 	const [first, second] = a.start <= b.start ? [a, b] : [b, a];
-	const end = first.running || second.running ? null : Math.max(first.until, second.until);
+	const running = second.running ? second : first.running ? first : null;
+	const keep = running ?? first, drop = keep === first ? second : first;
+	const end = running ? null : Math.max(first.until, second.until);
+	const to = Math.max(first.until, second.until);
+	const blocker = day.filter((x) => x.id !== a.id && x.id !== b.id && x.date === first.date && x.start > first.start && x.start < to).sort((x, y) => x.start - y.start)[0] ?? null;
 	const notes = [first.note.trim(), second.note.trim()].filter(Boolean);
-	return { first, second, start: first.start, end, rating: first.rating ?? second.rating, note: [...new Set(notes)].join(" ") };
+	return { first, second, keep, drop, start: first.start, end, rating: first.rating ?? second.rating, note: [...new Set(notes)].join(" "), blocker };
+}
+
+/** Why a join is refused, or null: "Not joined: Lunch starts at 12:10, inside that stretch." */
+export function joinRefusal(j: Joined): string | null {
+	return j.blocker ? `Not joined: ${j.blocker.shown} starts at ${hhmm(j.blocker.start)}, inside that stretch. Fix that one first.` : null;
 }
 
 const name = (e: DayEntry) => leafOf(e.shown) || e.shown;

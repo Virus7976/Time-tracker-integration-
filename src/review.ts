@@ -280,12 +280,19 @@ export class ReviewView extends ItemView {
 		this.searchInput.select();
 	}
 
+	/** Entries picked here let go: another tab, range, day or search shows other rows. */
+	private dropPicks() {
+		if (this.plugin.selection.isIn(this.containerEl)) this.plugin.selection.clear();
+	}
+
 	setTab(t: Tab) {
+		this.dropPicks();
 		this.tab = t;
 		void this.draw();
 	}
 
 	setRange(r: Range) {
+		this.dropPicks();
 		if (this.tab === "year") this.tab = "diary";
 		this.range = r;
 		void this.draw();
@@ -293,6 +300,7 @@ export class ReviewView extends ItemView {
 
 	/** Opens one day in the diary, the search cleared: where "Find when…" lands. */
 	showDay(date: string) {
+		this.dropPicks();
 		this.tab = "diary";
 		this.range = "day";
 		this.anchor = date;
@@ -302,11 +310,13 @@ export class ReviewView extends ItemView {
 	}
 
 	goToday() {
+		this.dropPicks();
 		this.anchor = this.plugin.store.nowPoint().date;
 		void this.draw();
 	}
 
 	private setQuery(q: string) {
+		this.dropPicks();
 		const month = monthFromQuery(q, this.plugin.store.nowPoint().date);
 		if (month) {
 			// "march" opens March.
@@ -319,6 +329,7 @@ export class ReviewView extends ItemView {
 	}
 
 	move(step: number) {
+		this.dropPicks();
 		const a = this.anchor;
 		if (this.tab === "year") this.anchor = `${+a.slice(0, 4) + step}${a.slice(4, 8)}01`;
 		else if (this.range === "day") this.anchor = addDays(a, step);

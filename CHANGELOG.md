@@ -58,6 +58,17 @@
 
 - Worth it and Where it went ignored a `path:` search and counted every path.
 - A path table Hours adds to ObsiTime.md goes above the phone's Auto track section, never inside it.
+- After the phone and the desk both changed a day before syncing, the change you made wins. Before, the longer copy of an entry won, so a shortened end, a start moved earlier, a tag or rating you took off, or a new path came back after a sync. An entry you deleted no longer comes back either. Hours remembers what each time file looked like before the sync to tell which copy changed.
+- The sync rule Hours and ObsiTime put in their folder now covers only the time files (Waiting, the imports, the month and year files). Your own notes in that folder merge the usual way again. The old rule is updated by itself when you never changed it.
+- Undo after deleting an imported entry puts it back in its "Imported from" file, not in that day's daily note.
+- Undo puts each entry's line back exactly as it was, spacing and all.
+- Undo of a fix, a drag or a bulk change no longer starts again a timer you stopped since.
+- A bulk change (path, tag, rating, move) uses each entry as it is now, not as it was when you selected it, so a tag added since is not lost.
+- Joining an overlap into the entry that runs keeps it running from the earlier start. Before, an entry in between could stop the timer. When another entry starts inside the stretch, the join says so and changes nothing.
+- The end of an entry that runs past midnight no longer drags, so it cannot be cut off at midnight by mistake.
+- Selected entries no longer carry over into another pane, another Review range or search. Ctrl+A in a pane selects only that pane's entries.
+- Typing in a daily note no longer makes Hours read and redraw everything on each save; only a change to your time lines does.
+- Search, Find when… and year summaries count imported entries, and an entry the sync left twice counts once. They read only the files that changed since last time.
 
 ## 0.4.2
 

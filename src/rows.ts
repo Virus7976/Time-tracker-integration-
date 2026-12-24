@@ -2,7 +2,7 @@
 import { MarkdownRenderer, Menu, Notice, setIcon, type Component } from "obsidian";
 import type { DayEntry, Gap } from "./core/day";
 import { formatLine } from "./core/line";
-import { keepTrims, samePath, trimWords, type Overlap } from "./core/overlaps";
+import { joinOf, keepTrims, samePath, trimWords, type Overlap } from "./core/overlaps";
 import { isUnder, keyOf } from "./core/paths";
 import { tagsOf } from "./core/tags";
 import { addDays, duration, hhmm } from "./core/time";
@@ -46,9 +46,10 @@ export function changePath(plugin: HoursPlugin, e: DayEntry): void {
 			if (!r.path || r.path === e.path) return;
 			void plugin.store
 				.edit(e.date, e.id, { path: r.path })
-				.then(() => {
+				.then((was) => {
 					plugin.changed();
-					plugin.undoNotice(`Moved to ${r.path}.`, () => plugin.store.edit(e.date, e.id, { path: e.path }));
+					// Only the path goes back: an end or tag added since stays.
+					plugin.undoNotice(`Moved to ${r.path}.`, () => plugin.store.edit(e.date, e.id, { path: was.entry.path }));
 				})
 				.catch((x) => new Notice(`Could not change: ${x instanceof Error ? x.message : String(x)}`));
 		},
@@ -106,7 +107,7 @@ export function overlapMenu(plugin: HoursPlugin, o: Overlap, at: { x: number; y:
 		const words = keepTrims(k, other).map(trimWords).join(", ");
 		m.addItem((i) => i.setTitle(`Keep ${k.shown}${words ? `: ${words}` : ""}`).setIcon("shield-check").onClick(() => void plugin.keepOverlap(k, other)));
 	};
-	const join = () => m.addItem((i) => i.setTitle(samePath(o) ? `Join into one ${o.a.shown}` : `Join into ${(o.a.start <= o.b.start ? o.a : o.b).shown}`).setIcon("merge").onClick(() => void plugin.joinOverlap(o.a, o.b)));
+	const join = () => m.addItem((i) => i.setTitle(samePath(o) ? `Join into one ${o.a.shown}` : `Join into ${joinOf(o.a, o.b).keep.shown}`).setIcon("merge").onClick(() => void plugin.joinOverlap(o.a, o.b)));
 	// The same path twice is one stretch tracked twice: Join first.
 	if (samePath(o)) join();
 	keep(o.a, o.b);

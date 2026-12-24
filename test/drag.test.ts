@@ -42,3 +42,11 @@ test("snapping keeps to five minutes and the plan", () => {
 	assert.equal(snapMinute(400, plan), 541);
 	assert.equal(snapMinute(700, plan), 659);
 });
+
+test("the end of an entry past midnight does not drag (it would be cut at midnight)", () => {
+	const d = day("- 23:00 – 01:30 **Sleep** ^s");
+	const [s] = d.entries;
+	assert.ok(s.until > 24 * 60);
+	assert.equal(dragPlan(d, s, "end"), null);
+	assert.ok(dragPlan(d, s, "start"), "its start still drags");
+});

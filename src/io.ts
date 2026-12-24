@@ -4,7 +4,8 @@ import { dailyConfig, type DailyConfig } from "./core/daily";
 import { checkWrite } from "./core/safety";
 import { RecentWrites } from "./core/ask";
 import { SHARED_PATH } from "./core/shared";
-import type { Io } from "./core/store";
+import type { Before } from "./core/conflict";
+import type { Io, Memo } from "./core/store";
 
 /**
  * The vault as the store sees it. Writes go through Vault.process, so they are fresh and atomic (no re-read
@@ -87,6 +88,10 @@ export class VaultIo implements Io {
 		await this.app.vault.adapter.write(p, text);
 	}
 
+	async writeHidden(path: string, text: string): Promise<void> {
+		await this.app.vault.adapter.write(normalizePath(path), text);
+	}
+
 	list(folder: string): string[] {
 		const pre = folder ? normalizePath(folder) + "/" : "";
 		return this.app.vault
@@ -153,4 +158,54 @@ export async function readDailyFiles(app: App): Promise<{ daily: DailyConfig; da
 		/* a broken templates.json: use the defaults */
 	}
 	return { daily: dailyConfig({ dailyNotes, periodicNotes, communityPlugins }), dateFormat, timeFormat };
+}
+
+/**
+ * The store's memo of each time file before a merge (see Before in core/conflict.ts), kept in this device's
+ * local storage (per vault, never synced), so a pull right after Obsidian opens is still settled against what
+ * was there before it. The most recently used files only; saved a moment after the last change.
+ */
+export class LocalMemo implements Memo {
+	static readonly KEY = "hours-merge-memo";
+	static readonly MAX = 40;
+	private map = new Map<string, Before>();
+	private timer = 0;
+
+	constructor(private app: App) {
+		try {
+			const raw: unknown = app.loadLocalStorage(LocalMemo.KEY);
+			const list: unknown = typeof raw === "string" ? JSON.parse(raw) : raw;
+			if (Array.isArray(list))
+				for (const x of list as unknown[]) {
+					if (!Array.isArray(x) || x.length !== 3) continue;
+					const [p, base, mine] = x as unknown[];
+					if (typeof p === "string" && typeof base === "string" && typeof mine === "string") this.map.set(p, { base, mine });
+				}
+		} catch {
+			/* a broken memo is no memo: the next look starts it again */
+		}
+	}
+
+	get(path: string): Before | undefined {
+		return this.map.get(path);
+	}
+
+	set(path: string, b: Before): void {
+		this.map.delete(path);
+		this.map.set(path, b);
+		while (this.map.size > LocalMemo.MAX) this.map.delete(this.map.keys().next().value!);
+		window.clearTimeout(this.timer);
+		this.timer = window.setTimeout(() => this.save(), 2000);
+	}
+
+	/** Writes it now (on unload). */
+	save(): void {
+		window.clearTimeout(this.timer);
+		this.timer = 0;
+		try {
+			this.app.saveLocalStorage(LocalMemo.KEY, JSON.stringify([...this.map].map(([p, b]) => [p, b.base, b.mine])));
+		} catch {
+			/* full or refused: kept in memory for this session */
+		}
+	}
 }

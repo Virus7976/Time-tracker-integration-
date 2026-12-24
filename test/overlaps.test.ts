@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseDoc } from "../src/core/doc";
 import { buildDays } from "../src/core/day";
-import { doubled, findOverlaps, joinOf, keepTrims, overlapDevices, overlapWords, trimWords } from "../src/core/overlaps";
+import { doubled, findOverlaps, joinOf, joinRefusal, keepTrims, overlapDevices, overlapWords, trimWords } from "../src/core/overlaps";
 
 const day = (text: string, minute = 23 * 60) => buildDays(["2026-12-21"], { entries: parseDoc(text, "2026-12-21").entries, now: { date: "2026-12-21", minute } })[0];
 const TWO = "%% hours desk %%\n- 09:00 – 10:00 **School/Math** #a ^d1\n%% /hours desk %%\n%% hours phone %%\n- 09:30 – 10:30 **Reading** ★5 ^p1\n%% /hours phone %%\n";
@@ -77,4 +77,26 @@ test("a cut fix on the phone's entry leaves one line per entry and no overlap", 
 	const text = v.get("Daily/2026-12-21.md")!;
 	assert.match(text, /- 09:00 – 10:00 \*\*Reading\*\* ★4 #book \^p1\n/);
 	assert.match(text, /- 11:00 – 12:00 \*\*Reading\*\* ★4 #book \^t\w{6}\n/);
+});
+
+test("joining into a running later entry keeps it running from the earlier start", () => {
+	const d = day("%% hours desk %%\n- 09:00 – 10:00 **A** ★4 ^a\n%% /hours desk %%\n%% hours phone %%\n- 09:30 – **A** ^b\n%% /hours phone %%\n", 11 * 60);
+	const [a, b] = d.entries;
+	const j = joinOf(a, b, d.entries);
+	assert.equal(j.keep.id, "b", "the running line stays, so the timer goes on");
+	assert.equal(j.drop.id, "a");
+	assert.equal(j.start, 540);
+	assert.equal(j.end, null);
+	assert.equal(j.rating, 4);
+	assert.equal(j.blocker, null);
+	assert.equal(joinRefusal(j), null);
+});
+
+test("a join is refused when another entry starts inside the stretch", () => {
+	const d = day("%% hours desk %%\n- 09:00 – 10:00 **A** ^a\n- 09:20 – 09:25 **Tea** ^t\n%% /hours desk %%\n%% hours phone %%\n- 09:30 – **A** ^b\n%% /hours phone %%\n", 11 * 60);
+	const a = d.entries.find((e) => e.id === "a")!, b = d.entries.find((e) => e.id === "b")!;
+	const j = joinOf(a, b, d.entries);
+	assert.equal(j.blocker?.id, "t");
+	assert.ok(b.running);
+	assert.match(joinRefusal(j)!, /Tea starts at 09:20/);
 });

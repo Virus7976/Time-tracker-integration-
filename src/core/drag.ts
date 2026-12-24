@@ -15,12 +15,15 @@ export interface DragPlan {
 	partner: DayEntry | null;
 }
 
-/** Where an edge of `e` may go on `day`; null when it cannot move (a running end, an entry from yesterday). */
+/**
+ * Where an edge of `e` may go on `day`; null when it cannot move (a running end, an entry from yesterday, the
+ * end of an entry that runs past midnight: the bar ends at midnight, and dragging there would cut it off).
+ */
 export function dragPlan(day: Day, e: DayEntry, edge: Edge, nowMin: number | null = null): DragPlan | null {
 	if (!day.entries.some((x) => x.id === e.id)) return null;
 	const others = day.entries.filter((x) => x.id !== e.id && x.until > x.start);
 	if (edge === "end") {
-		if (e.running) return null;
+		if (e.running || e.until > DAY) return null;
 		const next = others.filter((x) => x.start >= e.until - 1 && x.start <= e.until + 1).sort((x, y) => x.start - y.start)[0] ?? null;
 		const later = others.filter((x) => x.start >= e.until).reduce((m, x) => Math.min(m, x.start), Infinity);
 		const cap = nowMin ?? DAY;

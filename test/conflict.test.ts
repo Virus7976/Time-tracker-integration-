@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemVault, Clock, makeStore, DAILY_JSON } from "./helpers";
-import { conflictZones, GIT_ATTRIBUTES, mayHaveConflict, resolveConflicts } from "../src/core/conflict";
+import { attributesUpdate, conflictZones, GIT_ATTRIBUTES, mayHaveConflict, OLD_GIT_ATTRIBUTES, resolveConflicts } from "../src/core/conflict";
 import { parseDoc } from "../src/core/doc";
 import { keepsTheirText } from "../src/core/safety";
 import { Lines } from "../src/core/text";
@@ -285,4 +285,24 @@ test("the folder gets .gitattributes once and never overwritten", async () => {
 	const fresh = vault();
 	await makeStore(fresh, new Clock("2026-12-23 10:00")).loadShared();
 	assert.equal(fresh.get("Obsi/ObsiTime/.gitattributes"), undefined, "no settings file yet: the vault is not set up");
+});
+
+test(".gitattributes names only the time files, anchored to the folder", () => {
+	const rules = GIT_ATTRIBUTES.split("\n").filter((t) => t && !t.startsWith("#"));
+	assert.ok(rules.every((t) => t.startsWith("/") && t.endsWith(" merge=union")), rules.join("\n"));
+	assert.ok(!rules.includes("*.md merge=union"), "no longer every note at any depth");
+});
+
+test("the old generated .gitattributes is brought up to date; one the person changed is not", async () => {
+	assert.equal(attributesUpdate(OLD_GIT_ATTRIBUTES), GIT_ATTRIBUTES);
+	assert.equal(attributesUpdate(OLD_GIT_ATTRIBUTES.replace(/\n/g, "\r\n")), GIT_ATTRIBUTES.replace(/\n/g, "\r\n"), "CRLF stays CRLF");
+	assert.equal(attributesUpdate(OLD_GIT_ATTRIBUTES + "*.png binary\n"), null);
+	assert.equal(attributesUpdate(GIT_ATTRIBUTES), null, "the new one is left alone");
+	const old = vault({ [SHARED_PATH]: "---\nstorage: month\n---\n", "Obsi/ObsiTime/.gitattributes": OLD_GIT_ATTRIBUTES });
+	await makeStore(old, new Clock("2026-12-23 10:00")).loadShared();
+	assert.equal(old.get("Obsi/ObsiTime/.gitattributes"), GIT_ATTRIBUTES);
+	const edited = OLD_GIT_ATTRIBUTES + "# mine\n";
+	const theirs = vault({ [SHARED_PATH]: "---\nstorage: month\n---\n", "Obsi/ObsiTime/.gitattributes": edited });
+	await makeStore(theirs, new Clock("2026-12-23 10:00")).loadShared();
+	assert.equal(theirs.get("Obsi/ObsiTime/.gitattributes"), edited);
 });

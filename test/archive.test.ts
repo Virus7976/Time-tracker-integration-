@@ -139,3 +139,24 @@ test("the date's own entry wins over the archive", async () => {
 	assert.ok(v.get("Daily/2025-03-01.md")!.includes("**School/Math** ★2 Redone ^ta1"));
 	assert.equal(v.get(ARCHIVE), ARCHIVE_TEXT);
 });
+
+test("every entry: the archives too, each id once per date; twins of a union merge once; parsed once per change", async () => {
+	const twin = "Daily/2026-12-19.md";
+	const v = vault({
+		[twin]: ["%% hours desk %%", "- 09:00 – 10:00 **A** ^tx", "- 09:00 – 09:40 **A** ^tx", "%% /hours desk %%", ""].join("\n"),
+		"Daily/2025-03-01.md": ["%% hours desk %%", "- 10:00 – 10:30 **Phone** ^tsame", "%% /hours desk %%", ""].join("\n"),
+	});
+	const s = makeStore(v, new Clock("2026-12-19 14:10"));
+	await s.loadShared();
+	const all = await s.everyEntry();
+	const keys = all.map((e) => `${e.date}|${e.id}`).sort();
+	assert.deepEqual(keys, ["2025-03-01|ta1", "2025-03-01|tsame", "2025-03-02|ta2", "2025-03-02|tsame", "2026-12-19|tx"]);
+	assert.equal(all.find((e) => e.date === "2025-03-01" && e.id === "tsame")!.path, "Phone");
+	const stamp = s.logStamp();
+	const reads = v.reads.get(ARCHIVE) ?? 0;
+	await s.everyEntry();
+	assert.equal(v.reads.get(ARCHIVE) ?? 0, reads, "an unchanged file is not read again");
+	assert.equal(s.logStamp(), stamp);
+	v.put(twin, v.get(twin)!);
+	assert.notEqual(s.logStamp(), stamp, "a changed file changes the stamp");
+});

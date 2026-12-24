@@ -5,7 +5,7 @@ import { buildDays, type Day, type DayEntry } from "./core/day";
 import { cleanDevice, type DocEntry } from "./core/doc";
 import type { Edge } from "./core/drag";
 import { formatGoal, goalFor, goalWords, nextPing, parseGoal, pingText } from "./core/goals";
-import { findOverlaps, joinOf, keepTrims, samePath, type Overlap, type Trim } from "./core/overlaps";
+import { findOverlaps, joinOf, joinRefusal, keepTrims, samePath, type Joined, type Overlap, type Trim } from "./core/overlaps";
 import { shiftEdit, shiftWords } from "./core/bulk";
 import { dueSlot, learnUsual, lengthWords, longAfter, usualEnd, usualLength, usualWhy, WEEKS, type UsualLength } from "./core/usual";
 import type { Edit } from "./core/store";
@@ -15,13 +15,14 @@ import { blockSource, dayLines, keepFor, spanOf, summaryTitle, withDays, type In
 import { FindPicker, InsertPicker, putBlock } from "./insert";
 import { askAfter, SHARED_PATH } from "./core/shared";
 import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
+import { mayHaveConflict } from "./core/conflict";
 import { addTag, tagsOf } from "./core/tags";
-import { TimeStore, WAITING_PATH, type Started } from "./core/store";
+import { TimeStore, WAITING_PATH, type Started, type Was } from "./core/store";
 import { addDays, clock, DAY, duration, hhmm, minuteOf, ymd } from "./core/time";
 import { HoursApi } from "./api";
 import { HoursBlock } from "./block";
 import { EntryModal } from "./edit";
-import { momentFormatter, readDailyFiles, VaultIo } from "./io";
+import { LocalMemo, momentFormatter, readDailyFiles, VaultIo } from "./io";
 import { PathPicker } from "./picker";
 import { Reflection } from "./reflect";
 import { REVIEW_VIEW, ReviewView, TABS } from "./review";
@@ -33,6 +34,14 @@ import { TODAY_VIEW, TodayView } from "./today";
 import { refreshSwitcher } from "./winSwitcher";
 import { askText, confirm } from "./ui";
 import { rangeText } from "./render";
+
+/** A change to several entries under way, for its one Undo: each entry as it was, what it added, what it stopped. */
+interface Fix {
+	was: Was[];
+	added: DocEntry[];
+	/** "date|id" of running entries this change stopped: Undo may run those again, no others. */
+	closed: Set<string>;
+}
 
 export interface Prefs {
 	/** This device's region name. */
@@ -92,6 +101,10 @@ export default class HoursPlugin extends Plugin {
 	private settingTab!: HoursSettingTab;
 	private sync!: SyncKicker;
 	private io!: VaultIo;
+	/** Every day in the log as last built, with the stamp of the files it came from (see allDays). */
+	private allDaysCache: { key: string; days: Day[] } | null = null;
+	/** What each time file looked like before a pull, so a merge keeps the changed lines (see Before). */
+	private memo: LocalMemo | null = null;
 	/** Hours' own lines of each note as last seen, to tell a change to entries from a person typing. */
 	private seenLines = new Map<string, string>();
 	/** File events waiting out their quiet time, by path: a burst of saves is handled once. */
@@ -116,6 +129,7 @@ export default class HoursPlugin extends Plugin {
 	/** A store on this vault. Every write it makes asks for a sync (after the usual quiet wait). */
 	private makeStore(): TimeStore {
 		this.io = new VaultIo(this.app, () => this.sync?.kick());
+		this.memo ??= new LocalMemo(this.app);
 		return new TimeStore({
 			io: this.io,
 			fmt: momentFormatter,
@@ -124,6 +138,7 @@ export default class HoursPlugin extends Plugin {
 			templateFormats: () => this.formats,
 			zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			onConflictMerged: (path, n) => mergedNotice(path, n),
+			memo: this.memo,
 		});
 	}
 
@@ -173,6 +188,7 @@ export default class HoursPlugin extends Plugin {
 			window.clearTimeout(this.midnightTimer);
 			this.reflection.close();
 			this.sync.cancel();
+			this.memo?.save();
 		});
 
 		// Nothing heavy while Obsidian opens: after the layout, when the app is idle.
@@ -183,28 +199,40 @@ export default class HoursPlugin extends Plugin {
 		await this.reloadConfig();
 		await this.store.loadShared();
 		this.ready = true;
-		const handle = (path: string) => {
+		const handle = async (path: string) => {
 			this.pendingFiles.delete(path);
-			if (path === SHARED_PATH || this.store.isOurs(path)) void this.noteChanged(path);
-			if (path === SHARED_PATH)
+			if (path === SHARED_PATH) {
+				void this.noteChanged(path, null);
 				void this.store.loadShared().then(() => {
 					this.settingTab.update();
 					this.refreshSoon();
 					void refreshSwitcher(this);
 				});
-			else if (this.store.isOurs(path)) {
-				// A pull by git may leave a conflict in our lines: it is merged now (once; the merge's own write
-				// finds nothing left to do).
-				void this.store.resolveFile(path).catch(() => -1);
-				this.refreshSoon();
+				return;
 			}
+			if (!this.store.isOurs(path)) return;
+			const f = this.app.vault.getFileByPath(path);
+			const text = f ? await this.app.vault.cachedRead(f) : "";
+			const lines = hoursLines(text);
+			// A daily note saving itself while the person types: none of our lines changed and there is nothing to
+			// merge, so nothing is read again or drawn again.
+			if (this.seenLines.get(path) === lines && !mayHaveConflict(text)) return;
+			// A pull by git may leave a conflict in our lines: it is merged now (once; the merge's own write
+			// finds nothing left to do). Whose change it was is read first: the merge writes too.
+			const ours = this.io.wroteLately(path);
+			await this.store.resolveFile(path).catch(() => -1);
+			void this.noteChanged(path, lines, ours);
+			this.refreshSoon();
 		};
 		// The parse is forgotten at once (cheap); reading the file again waits until it is quiet for a moment.
 		const onFile = (path: string) => {
 			this.store.forget(path);
 			if (path !== SHARED_PATH && !this.store.isOurs(path)) return;
+			// Typed here by hand: a change on this device, not one from the other side (see Before).
+			const f = this.app.vault.getFileByPath(path);
+			if (f && path !== SHARED_PATH && this.typingIn(path) && !this.io.wroteLately(path)) void this.app.vault.cachedRead(f).then((t) => this.store.noteLocal(path, t));
 			window.clearTimeout(this.pendingFiles.get(path));
-			this.pendingFiles.set(path, window.setTimeout(() => handle(path), FILE_QUIET_MS));
+			this.pendingFiles.set(path, window.setTimeout(() => void handle(path), FILE_QUIET_MS));
 		};
 		this.registerEvent(this.app.vault.on("modify", (f) => f instanceof TFile && onFile(f.path)));
 		this.registerEvent(this.app.vault.on("delete", (f) => f instanceof TFile && onFile(f.path)));
@@ -236,14 +264,12 @@ export default class HoursPlugin extends Plugin {
 	 * A note Hours keeps entries in changed. A change to its entries that Hours did not make (the Windows
 	 * switcher, a pull) goes to the phone too, with the usual wait. A person typing in the note does not.
 	 */
-	private async noteChanged(path: string) {
-		const ours = this.io.wroteLately(path);
-		if (path === SHARED_PATH || path === WAITING_PATH) {
+	private async noteChanged(path: string, lines: string | null, ours = this.io.wroteLately(path)) {
+		if (path === SHARED_PATH || path === WAITING_PATH || lines === null) {
+			if (path === WAITING_PATH && lines !== null) this.seenLines.set(path, lines);
 			if (!ours) this.sync.kick();
 			return;
 		}
-		const f = this.app.vault.getFileByPath(path);
-		const lines = f ? hoursLines(await this.app.vault.cachedRead(f)) : "";
 		const was = this.seenLines.get(path);
 		this.seenLines.set(path, lines);
 		if (!ours && lines !== (was ?? "")) {
@@ -252,6 +278,12 @@ export default class HoursPlugin extends Plugin {
 			const date = this.store.dateOf(path);
 			if (date && this.store.isTotalsWriter()) void this.store.updateTotals([date]).catch(() => undefined);
 		}
+	}
+
+	/** The person is typing in this note now: it is the active editor's file and the editor has focus. */
+	private typingIn(path: string): boolean {
+		const ed = this.app.workspace.activeEditor;
+		return ed?.file?.path === path && !!activeDocument.activeElement?.closest(".cm-editor");
 	}
 
 	/** Notes the entry lines of the last few days, so the first outside change to them is seen as one. */
@@ -602,7 +634,7 @@ export default class HoursPlugin extends Plugin {
 	/**
 	 * "Switched to School/Math. Undo" for a few seconds. `more` adds a second button (like Edit) before Undo.
 	 */
-	undoNotice(text: string, undo: () => Promise<void>, more?: { label: string; go: () => void }) {
+	undoNotice(text: string, undo: () => Promise<unknown>, more?: { label: string; go: () => void }) {
 		const frag = createFragment();
 		frag.createSpan({ text });
 		const extra = more ? frag.createEl("button", { cls: "hours-notice-undo", text: more.label }) : null;
@@ -654,13 +686,14 @@ export default class HoursPlugin extends Plugin {
 		const ok = await confirm(this.app, { title: "Delete entry?", body: `${e.shown} · ${rangeText(e)} · ${duration(e.min)}`, ok: "Delete", warning: true });
 		if (ok !== "ok") return false;
 		try {
-			await this.store.remove(e.date, e.id);
+			const was = await this.store.remove(e.date, e.id);
+			this.changed();
+			// The exact line back, in the file it was in (an archive entry back in its "Imported from" file).
+			this.undoNotice(`Deleted ${e.shown}.`, () => (was ? this.store.undo(was) : this.store.restore(e)));
 		} catch (x) {
 			new Notice(`Could not delete: ${x instanceof Error ? x.message : String(x)}`);
 			return false;
 		}
-		this.changed();
-		this.undoNotice(`Deleted ${e.shown}.`, () => this.store.restore(e));
 		return true;
 	}
 
@@ -756,28 +789,59 @@ export default class HoursPlugin extends Plugin {
 		await this.startPath(last.shown, 0, { undo: true });
 	}
 
+	/** A fix under way: what its one Undo needs (see putBack). */
+	private fix(): Fix {
+		return { was: [], added: [], closed: new Set() };
+	}
+
+	/** An edit inside a fix, kept for its Undo. An end set on a running entry: this fix stopped it. */
+	private async fixEdit(f: Fix, date: string, id: string, change: Edit) {
+		const w = await this.store.edit(date, id, change);
+		const k = `${date}|${id}`;
+		if (!f.was.some((x) => `${x.date}|${x.id}` === k)) f.was.push(w);
+		if (w.entry.end === null && change.end !== undefined && change.end !== null) f.closed.add(k);
+	}
+
+	/** A removal inside a fix, kept for its Undo. */
+	private async fixRemove(f: Fix, date: string, id: string) {
+		const w = await this.store.remove(date, id);
+		const k = `${date}|${id}`;
+		if (w && !f.was.some((x) => `${x.date}|${x.id}` === k)) f.was.push(w);
+	}
+
 	/**
-	 * Puts entries back the way they were: each one there is changed back, each one gone comes back, and
-	 * entries a fix added go. The Undo of every fix that touches more than one entry.
+	 * Puts entries back the way they were before a fix: each one's own line, byte for byte, in the file it was
+	 * in; entries the fix added go. An entry that ran before the fix and has stopped since runs again only when
+	 * the fix itself stopped it (as the phone's revertMany with reopen): Undo never restarts a timer you stopped
+	 * after. The Undo of every change that touches more than one entry.
 	 */
-	private async putBack(before: DayEntry[], added: DocEntry[] = []) {
-		for (const a of added) await this.store.remove(a.date, a.id);
-		for (const e of before) {
-			const there = (await this.store.day(e.date)).entries.some((x) => x.id === e.id);
-			if (there) await this.store.edit(e.date, e.id, { start: e.start, end: e.end, path: e.path, rating: e.rating, note: e.note });
-			else await this.store.restore(e);
+	private async putBack(f: Fix) {
+		for (const a of f.added) await this.store.remove(a.date, a.id);
+		for (const w of f.was) {
+			const k = `${w.date}|${w.id}`;
+			let end: number | null | undefined;
+			if (w.entry.end === null && !f.closed.has(k)) {
+				const now = (await this.store.day(w.date)).entries.find((x) => x.id === w.id);
+				if (now && now.end !== null) end = now.end;
+			}
+			await this.store.undo(w, end !== undefined ? { end } : {});
 		}
 	}
 
-	private async applyTrim(t: Trim): Promise<DocEntry | null> {
+	/** The entry as it is in the vault now (a picked or shown copy may be old), or null when it is gone. */
+	private async fresh(e: DayEntry): Promise<DayEntry | null> {
+		return (await this.store.day(e.date)).entries.find((x) => x.id === e.id) ?? null;
+	}
+
+	private async applyTrim(f: Fix, t: Trim): Promise<void> {
 		const o = t.other;
 		switch (t.kind) {
-			case "end": await this.store.edit(o.date, o.id, { end: t.end }); return null;
-			case "start": await this.store.edit(o.date, o.id, { start: t.start }); return null;
-			case "remove": await this.store.remove(o.date, o.id); return null;
+			case "end": await this.fixEdit(f, o.date, o.id, { end: t.end }); return;
+			case "start": await this.fixEdit(f, o.date, o.id, { start: t.start }); return;
+			case "remove": await this.fixRemove(f, o.date, o.id); return;
 			case "cut":
-				await this.store.edit(o.date, o.id, { end: t.cutFrom });
-				return this.store.add(o.date, { start: t.cutTo, end: o.end ?? o.until, path: o.path, rating: o.rating, note: o.note });
+				await this.fixEdit(f, o.date, o.id, { end: t.cutFrom });
+				f.added.push(await this.store.add(o.date, { start: t.cutTo, end: o.end ?? o.until, path: o.path, rating: o.rating, note: o.note }));
 		}
 	}
 
@@ -785,41 +849,60 @@ export default class HoursPlugin extends Plugin {
 	async keepOverlap(keep: DayEntry, other: DayEntry) {
 		const trims = keepTrims(keep, other);
 		if (!trims.length) return;
-		const added: DocEntry[] = [];
+		const f = this.fix();
 		try {
-			for (const t of trims) {
-				const a = await this.applyTrim(t);
-				if (a) added.push(a);
-			}
+			for (const t of trims) await this.applyTrim(f, t);
 		} catch (e) {
 			new Notice(`Could not fix: ${e instanceof Error ? e.message : String(e)}`);
 		}
 		this.changed();
-		this.undoNotice(`Kept ${keep.shown} whole.`, () => this.putBack([other], added));
+		this.undoNotice(`Kept ${keep.shown} whole.`, () => this.putBack(f));
 	}
 
-	/** Two overlapping entries made one: the earlier keeps its id. With Undo. */
+	/** Joins two entries as joinOf says, inside a fix. False (and nothing changed) when it is refused. */
+	private async applyJoin(f: Fix, j: Joined): Promise<boolean> {
+		if (j.blocker) return false;
+		const change: Edit = { start: j.start, rating: j.rating, note: j.note };
+		// The running one stays running: no end is written on it.
+		if (j.end !== null) change.end = j.end;
+		await this.fixEdit(f, j.keep.date, j.keep.id, change);
+		await this.fixRemove(f, j.drop.date, j.drop.id);
+		return true;
+	}
+
+	/** Two overlapping entries made one (see joinOf): the running one stays, else the earlier. With Undo. */
 	async joinOverlap(a: DayEntry, b: DayEntry) {
-		const j = joinOf(a, b);
+		const [fa, fb] = [await this.fresh(a), await this.fresh(b)];
+		if (!fa || !fb) {
+			new Notice("Not joined: one of them is gone.");
+			return;
+		}
+		const j = joinOf(fa, fb, (await this.store.day(fa.date)).entries);
+		const no = joinRefusal(j);
+		if (no) {
+			new Notice(no);
+			return;
+		}
+		const f = this.fix();
 		try {
-			await this.store.edit(j.first.date, j.first.id, { start: j.start, end: j.end, rating: j.rating, note: j.note });
-			await this.store.remove(j.second.date, j.second.id);
+			await this.applyJoin(f, j);
 		} catch (e) {
 			new Notice(`Could not join: ${e instanceof Error ? e.message : String(e)}`);
 		}
 		this.changed();
-		this.undoNotice(`Joined into ${j.first.shown}.`, () => this.putBack([j.first, j.second]));
+		this.undoNotice(`Joined into ${j.keep.shown}.`, () => this.putBack(f));
 	}
 
 	/** An edge dragged on the day bar. A shared edge moves the neighbour too. With Undo. */
 	async dragEdge(e: DayEntry, edge: Edge, minute: number, partner: DayEntry | null) {
+		const f = this.fix();
 		try {
 			if (edge === "start") {
-				if (partner) await this.store.edit(partner.date, partner.id, { end: minute });
-				await this.store.edit(e.date, e.id, { start: minute });
+				if (partner) await this.fixEdit(f, partner.date, partner.id, { end: minute });
+				await this.fixEdit(f, e.date, e.id, { start: minute });
 			} else {
-				await this.store.edit(e.date, e.id, { end: minute });
-				if (partner) await this.store.edit(partner.date, partner.id, { start: minute });
+				await this.fixEdit(f, e.date, e.id, { end: minute });
+				if (partner) await this.fixEdit(f, partner.date, partner.id, { start: minute });
 			}
 		} catch (x) {
 			new Notice(`Could not change: ${x instanceof Error ? x.message : String(x)}`);
@@ -827,83 +910,81 @@ export default class HoursPlugin extends Plugin {
 		if (this.startedAt?.id === e.id && edge === "start") this.startedAt = null;
 		this.changed();
 		const s = edge === "start" ? minute : e.start, t = edge === "end" ? minute : e.until;
-		this.undoNotice(`${e.shown} ${hhmm(s)} – ${e.running && edge === "start" ? "now" : hhmm(t % DAY)}.`, () => this.putBack(partner ? [e, partner] : [e]));
+		this.undoNotice(`${e.shown} ${hhmm(s)} – ${e.running && edge === "start" ? "now" : hhmm(t % DAY)}.`, () => this.putBack(f));
 	}
 
 	/**
 	 * Moves many entries by the same minutes ("Move earlier or later"), as the phone's bulk shift: each keeps its
-	 * length, none leaves its day, none goes past now. One Undo puts them all back.
+	 * length, none leaves its day, none goes past now. Each entry is read fresh just before its move (a pick
+	 * may be old). One Undo puts them all back.
 	 */
 	async shiftMany(list: DayEntry[], by: number) {
 		const now = this.store.nowPoint();
-		const before: DayEntry[] = [];
+		const f = this.fix();
 		let skipped = 0;
 		try {
-			for (const e of list) {
-				const c = shiftEdit(e, by, now.date, now.minute);
-				if (!c) {
+			for (const picked of list) {
+				const e = await this.fresh(picked);
+				const c = e ? shiftEdit(e, by, now.date, now.minute) : null;
+				if (!e || !c) {
 					skipped++;
 					continue;
 				}
-				await this.store.edit(e.date, e.id, c);
-				before.push(e);
+				await this.fixEdit(f, e.date, e.id, c);
 				if (this.startedAt?.id === e.id) this.startedAt = null;
 			}
 		} catch (x) {
 			new Notice(`Could not move: ${x instanceof Error ? x.message : String(x)}`);
 		}
 		this.changed();
-		if (before.length) this.undoNotice(`${shiftWords(before.length, by, skipped)}.`, () => this.putBack(before));
+		if (f.was.length) this.undoNotice(`${shiftWords(f.was.length, by, skipped)}.`, () => this.putBack(f));
 		else new Notice(`${shiftWords(0, by, skipped)}: it would leave the day or pass now.`);
 	}
 
-	/** One change to many entries (path, rating, a tag), with one Undo. */
+	/** One change to many entries (path, rating, a tag), with one Undo. Each is read fresh before its change. */
 	async changeMany(list: DayEntry[], change: (e: DayEntry) => Edit, words: string) {
-		const done: DayEntry[] = [];
+		const f = this.fix();
 		try {
-			for (const e of list) {
-				await this.store.edit(e.date, e.id, change(e));
-				done.push(e);
+			for (const picked of list) {
+				const e = await this.fresh(picked);
+				if (e) await this.fixEdit(f, e.date, e.id, change(e));
 			}
 		} catch (x) {
 			new Notice(`Could not change: ${x instanceof Error ? x.message : String(x)}`);
 		}
 		this.changed();
-		if (done.length) this.undoNotice(words, () => this.putBack(done));
+		if (f.was.length) this.undoNotice(words, () => this.putBack(f));
 	}
 
 	/** Deletes many entries (asked once before), with one Undo that brings them all back. */
 	async deleteMany(list: DayEntry[]) {
-		const gone: DayEntry[] = [];
+		const f = this.fix();
 		try {
-			for (const e of list) {
-				await this.store.remove(e.date, e.id);
-				gone.push(e);
-			}
+			for (const e of list) await this.fixRemove(f, e.date, e.id);
 		} catch (x) {
 			new Notice(`Could not delete: ${x instanceof Error ? x.message : String(x)}`);
 		}
 		this.selection.clear();
 		this.changed();
-		if (gone.length)
-			this.undoNotice(gone.length === 1 ? `Deleted ${gone[0].shown}.` : `Deleted ${gone.length} entries.`, async () => {
-				for (const e of gone) await this.store.restore(e);
-			});
+		const n = f.was.length;
+		if (n) this.undoNotice(n === 1 ? `Deleted ${list.find((e) => e.id === f.was[0].id)?.shown ?? "1 entry"}.` : `Deleted ${n} entries.`, () => this.putBack(f));
 	}
 
 	/** Joins every pair of entries that is one stretch tracked twice, with one Undo. */
 	async joinAll(list: Overlap[]) {
-		const before: DayEntry[] = [];
+		const f = this.fix();
 		const seen = new Set<string>();
-		let n = 0;
+		let n = 0, refused = 0;
 		try {
 			for (const o of list.filter(samePath)) {
 				// An entry already joined into another this round is left for the next look.
 				if (seen.has(o.a.id) || seen.has(o.b.id)) continue;
-				const j = joinOf(o.a, o.b);
-				await this.store.edit(j.first.date, j.first.id, { start: j.start, end: j.end, rating: j.rating, note: j.note });
-				await this.store.remove(j.second.date, j.second.id);
-				before.push(j.first, j.second);
+				const [a, b] = [await this.fresh(o.a), await this.fresh(o.b)];
+				if (!a || !b) continue;
+				if (!(await this.applyJoin(f, joinOf(a, b, (await this.store.day(a.date)).entries)))) {
+					refused++;
+					continue;
+				}
 				seen.add(o.a.id);
 				seen.add(o.b.id);
 				n++;
@@ -912,7 +993,9 @@ export default class HoursPlugin extends Plugin {
 			new Notice(`Could not join: ${x instanceof Error ? x.message : String(x)}`);
 		}
 		this.changed();
-		if (n) this.undoNotice(n === 1 ? "Joined 1 pair tracked twice." : `Joined ${n} pairs tracked twice.`, () => this.putBack(before));
+		const left = refused ? ` ${refused} left: another entry starts inside.` : "";
+		if (n) this.undoNotice((n === 1 ? "Joined 1 pair tracked twice." : `Joined ${n} pairs tracked twice.`) + left, () => this.putBack(f));
+		else if (refused) new Notice(`Nothing joined: another entry starts inside${refused === 1 ? " that stretch" : " each stretch"}.`);
 	}
 
 	/** The Review in front, for its commands. */
@@ -985,11 +1068,16 @@ export default class HoursPlugin extends Plugin {
 	/** Every tracked day, for searches over all time. */
 	async allDays(): Promise<Day[]> {
 		const store = this.store;
-		const files = await store.allEntries(store.shared.storage);
-		const entries: DocEntry[] = files.flatMap((f) => f.entries);
-		entries.push(...(await store.waitingEntries()));
+		const now = store.nowPoint();
+		// Kept while no file changed and the minute is the same (what runs counts up to now).
+		const key = `${store.logStamp()}\n${now.date} ${now.minute}\n${store.rows.length}`;
+		if (this.allDaysCache?.key === key) return [...this.allDaysCache.days];
+		// Archives too, each entry once; every file parsed once while it stays the same (see everyEntry).
+		const entries = await store.everyEntry();
 		const dates = [...new Set(entries.map((e) => e.date))].sort();
-		return buildDays(dates, { entries, aliases: store.aliases, now: store.nowPoint() });
+		const days = buildDays(dates, { entries, aliases: store.aliases, now });
+		this.allDaysCache = { key, days };
+		return [...days];
 	}
 
 	/** Opens Review on one day. */

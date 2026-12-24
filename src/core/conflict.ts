@@ -10,8 +10,9 @@
  *   >>>>>>> origin/main
  *
  * A conflict whose every line is ours (entries, day headings, region markers, blank lines) is merged here with
- * no question: every entry from every side is kept, once. For an entry on both sides that differs, the fuller
- * line wins (see fuller). A conflict with any other text in it is the person's to settle and is never touched.
+ * no question: every entry from every side is kept, once. For an entry on both sides that differs, the line
+ * that changed wins (see settle and Before); the fuller line only when that cannot be told. A conflict with
+ * any other text in it is the person's to settle and is never touched.
  * Repeated bad merges leave nested and unclosed markers; those are read as one conflict from the first marker
  * to the last. (TimeConflict.kt)
  */
@@ -24,6 +25,60 @@ const MARK = /^(<{7}|\|{7}|={7}|>{7})(?:\s.*)?$/;
 const QUICK = /^(<{7}|\|{7}|>{7})/m;
 const EMPTY_BULLET = /^\s*[-*+]\s*$/;
 const BLOCK_ID = /\^([A-Za-z0-9-]+)[ \t]*$/gm;
+/** An entry line ("- 09:00 – 10:00 **School** ^tabc"), as sync.ts and TimeConflict.kt test it. */
+const TIME_LINE = /^\s*[-*+]\s+\d{1,2}:\d{2}\s*[\u2013\u2014-]/;
+
+/**
+ * The entry lines of a note, each trimmed, one per line, in file order. What a note's entries looked like at
+ * one moment, small enough to keep per file (see Before). The same on the phone (TimeConflict.timeLines).
+ */
+export function timeLines(text: string): string {
+	const out: string[] = [];
+	for (const t of text.split(/\r?\n/)) if (TIME_LINE.test(t)) out.push(t.trim());
+	return out.join("\n");
+}
+
+/**
+ * What this device knew of a file before git merged into it, as timeLines:
+ *   base: the entry lines when this device last took in a change from the other side (a pull), so the last
+ *         lines both devices are known to have had. git's merge base, as near as an app can know it.
+ *   mine: the entry lines as this device last saw or wrote them, just before the merge.
+ *
+ * Why base and not mine: git's union merge (see GIT_ATTRIBUTES) keeps BOTH sides of any hunk both devices
+ * touched, so an entry one side changed and the other left alone, next to a line the other side changed, ends
+ * up twice. The copy that equals the base is the one nobody changed: it is stale, whichever side it came from.
+ * mine alone cannot tell that (our copy is in mine whether we changed it or not).
+ *
+ *   base  - 09:00 – 10:00 **A** ^ta          (both had this)
+ *   desk  - 09:00 – 09:40 **A** ^ta          (end shortened here)
+ *   phone - 09:00 – 10:00 **A** ^ta  + a new line after it
+ *   union - 09:00 – 09:40 ^ta, 09:00 – 10:00 ^ta, the new line
+ *   kept  - 09:00 – 09:40 ^ta: the 10:00 copy is the base line. (The fuller rule kept 10:00: the edit undone.)
+ *
+ * The same goes for a start moved earlier, a tag or rating taken off, a path changed: the copy equal to the
+ * base goes. Both copies changed (neither is the base): the fuller line, as before. No base known: fuller.
+ *
+ * A delete: base has L, this device deleted it (L not in mine), the other side changed a line next to it, so
+ * the union put L back, unchanged. L is in base, not in mine, and in the merge as it was: it goes again. Had
+ * the other side changed L itself, the changed L is not in base and stays (a change beats a delete). Known
+ * gap: when the OTHER device deleted L and this one merges, nothing here can tell (L is in base and in mine);
+ * that device puts it right when it merges next, by the same rule.
+ */
+export interface Before {
+	base: string;
+	mine: string;
+}
+
+const lineSet = (t: string) => new Set(t ? t.split("\n") : []);
+
+/** Entry lines that are in base, not in mine, and in the text: deleted here, put back by a union merge. */
+function staleLines(text: string, before: Before | undefined): Set<string> {
+	const out = new Set<string>();
+	if (!before || before.base === before.mine) return out;
+	const base = lineSet(before.base), mine = lineSet(before.mine);
+	for (const t of timeLines(text).split("\n")) if (t && base.has(t) && !mine.has(t)) out.add(t);
+	return out;
+}
 
 /** True for a git conflict marker line: "<<<<<<< HEAD", "|||||||", "=======", ">>>>>>> origin/main". */
 export function isConflictMarker(t: string): boolean {
@@ -34,8 +89,8 @@ export function isConflictMarker(t: string): boolean {
  * True when the text may hold a git conflict (a cheap test before the full read): conflict markers, or one
  * entry id twice, which is what git's union merge leaves (see GIT_ATTRIBUTES).
  */
-export function mayHaveConflict(text: string): boolean {
-	return QUICK.test(text) || mayHaveTwins(text);
+export function mayHaveConflict(text: string, before?: Before): boolean {
+	return QUICK.test(text) || mayHaveTwins(text) || staleLines(text, before).size > 0;
 }
 
 /** True when some block id ("^th5fmwb") is on two lines. */
@@ -51,13 +106,35 @@ export function mayHaveTwins(text: string): boolean {
 /**
  * The .gitattributes ObsiTime and Hours put in their folder. When the phone and the computer change the same
  * time file before they sync, git keeps the lines of both sides instead of stopping with a merge question; the
- * apps then keep each entry once (the fuller line, see fuller). The settings file keeps git's usual merge.
+ * apps then keep each entry once (the changed line, see settle). Only the time files, anchored to the folder:
+ * Waiting, the imports ("Imported from X.md"; "?" stands for the spaces, which a pattern cannot hold), and the
+ * month and year files under their default names (YYYY-MM, YYYY). Any other note in the folder, at any depth,
+ * and the settings file keep git's usual merge. Byte for byte the same as TimeConflict.GIT_ATTRIBUTES.
  */
 export const GIT_ATTRIBUTES =
 	"# Made by ObsiTime and Hours. When two devices change the same time file before they sync,\n" +
 	"# git keeps the lines of both, and the apps keep each entry once. So git never stops to ask.\n" +
+	"# Only the time files: other notes here merge as usual.\n" +
+	"/Waiting.md merge=union\n" +
+	"/Imported?from?*.md merge=union\n" +
+	"/[0-9][0-9][0-9][0-9]-[0-9][0-9].md merge=union\n" +
+	"/[0-9][0-9][0-9][0-9].md merge=union\n";
+
+/** What older versions wrote: "*.md" took in every note under the folder. Replaced only when unchanged. */
+export const OLD_GIT_ATTRIBUTES =
+	"# Made by ObsiTime and Hours. When two devices change the same time file before they sync,\n" +
+	"# git keeps the lines of both, and the apps keep each entry once. So git never stops to ask.\n" +
 	"*.md merge=union\n" +
 	"ObsiTime.md !merge\n";
+
+/**
+ * The .gitattributes to write over `had`, or null to leave it: the old generated text, unchanged by the person
+ * (line endings aside), becomes the new one in the same line endings. Anything else is theirs.
+ */
+export function attributesUpdate(had: string): string | null {
+	if (had.replace(/\r\n/g, "\n") !== OLD_GIT_ATTRIBUTES) return null;
+	return had.includes("\r\n") ? GIT_ATTRIBUTES.replace(/\n/g, "\r\n") : GIT_ATTRIBUTES;
+}
 
 export interface Zone {
 	/** First and last marker line of the conflict. */
@@ -145,6 +222,19 @@ export function fuller(a: DocEntry, b: DocEntry): DocEntry {
 	return out;
 }
 
+/**
+ * Of two lines for one entry, the one to keep. The copy that equals a line of `base` is the stale one (nobody
+ * changed it since both devices had it), so the other wins whole: its shorter end, later start, missing tag or
+ * rating stay as they are. When both or neither are in base, the fuller line (see fuller). See Before.
+ */
+export function settle(a: DocEntry, b: DocEntry, rawA: string, rawB: string, base?: ReadonlySet<string>): DocEntry {
+	if (base) {
+		const oa = base.has(rawA.trim()), ob = base.has(rawB.trim());
+		if (oa !== ob) return oa ? b : a;
+	}
+	return fuller(a, b);
+}
+
 export interface Resolved {
 	/** The note with those conflicts merged. */
 	text: string;
@@ -161,41 +251,52 @@ interface Plan {
 
 /**
  * Merges the git conflicts of ours in a note. `date` is the day of a daily note, "" for a file with day
- * headings. Null when there is none to merge (conflicts with the person's text in them stay as they are).
+ * headings. `before`: what this device knew of the file before the merge, so the changed copy of an entry wins
+ * and a delete stays a delete (see Before). Null when there is none to merge (conflicts with the person's text
+ * in them stay as they are).
  */
-export function resolveConflicts(text: string, date: string): Resolved | null {
-	if (!mayHaveConflict(text)) return null;
+export function resolveConflicts(text: string, date: string, before?: Before): Resolved | null {
+	if (!mayHaveConflict(text, before)) return null;
 	const l = new Lines(text);
 	let ok = conflictZones(l).filter((z) => z.ours);
 	while (ok.length) {
-		const plan = tryPlan(l, ok, date);
+		const plan = tryPlan(l, ok, date, before);
 		if (plan.result) return plan.result;
 		ok = ok.filter((z) => !plan.failed.includes(z));
 	}
-	return resolveTwins(l, date);
+	return resolveTwins(l, date, before);
 }
 
 /**
- * One entry on two lines in a device's region, with no markers: git's union merge kept both sides. Each such
- * region is read as a conflict of its own and merged the same way. Resolved.entries counts the twins.
+ * One entry on two lines in a device's region, with no markers: git's union merge kept both sides. Or a line
+ * deleted here that the union put back (see Before). Each such region is read as a conflict of its own and
+ * merged the same way. Resolved.entries counts the twins and the lines taken out again.
  */
-function resolveTwins(l: Lines, date: string): Resolved | null {
-	if (!mayHaveTwins(l.toString())) return null;
+function resolveTwins(l: Lines, date: string, before?: Before): Resolved | null {
+	const text = l.toString();
+	const stale = staleLines(text, before);
+	if (!mayHaveTwins(text) && !stale.size) return null;
 	const p = parseDoc(l, date);
 	const count = new Map<string, number>();
+	const devices = new Set<string>();
+	let gone = 0;
 	for (const e of p.entries) {
 		const k = `${e.device}|${e.date}|${e.id}`;
 		count.set(k, (count.get(k) ?? 0) + 1);
+		if (stale.has(l.lines[e.line].trim())) {
+			devices.add(e.device);
+			gone++;
+		}
 	}
 	const twins = [...count].filter(([, n]) => n > 1).map(([k]) => k);
-	if (!twins.length) return null;
-	const devices = new Set(twins.map((k) => k.slice(0, k.indexOf("|"))));
+	if (!twins.length && !gone) return null;
+	for (const k of twins) devices.add(k.slice(0, k.indexOf("|")));
 	const zones: Zone[] = p.regions.filter((r) => devices.has(r.device)).map((r) => ({ from: r.open, to: lastOf(r), ours: true }));
-	const plan = tryPlan(l, zones, date);
-	return plan.result ? { ...plan.result, entries: twins.length } : null;
+	const plan = tryPlan(l, zones, date, before);
+	return plan.result ? { ...plan.result, entries: twins.length + gone } : null;
 }
 
-function tryPlan(l: Lines, zones: Zone[], date: string): Plan {
+function tryPlan(l: Lines, zones: Zone[], date: string, before?: Before): Plan {
 	// The note without the markers of these conflicts: every side's lines one after another.
 	const zoneOf = new Array<number>(l.length).fill(-1);
 	zones.forEach((z, k) => {
@@ -263,17 +364,26 @@ function tryPlan(l: Lines, zones: Zone[], date: string): Plan {
 	});
 	if (failed.size) return { failed: [...failed] };
 
-	// Each device's entries, every side, once.
+	// Each device's entries, every side, once: the changed copy (see settle). A line deleted here that the
+	// merge put back, unchanged and alone, goes again (see Before).
+	const base = before ? lineSet(before.base) : undefined;
+	const stale = staleLines(s.toString(), before);
 	const winners = new Map<string, DocEntry[]>();
 	for (const d of devices) {
-		const keyed = new Map<string, DocEntry>();
+		const keyed = new Map<string, { e: DocEntry; raw: string; n: number }>();
 		for (const e of p.entries) {
 			if (e.device !== d) continue;
 			const k = `${e.date}|${e.id}`;
+			const raw = s.lines[e.line].trim();
 			const had = keyed.get(k);
-			keyed.set(k, had ? fuller(had, e) : e);
+			if (!had) keyed.set(k, { e, raw, n: 1 });
+			else {
+				const w = settle(had.e, e, had.raw, raw, base);
+				keyed.set(k, { e: w, raw: w === had.e ? had.raw : w === e ? raw : "", n: had.n + 1 });
+			}
 		}
-		winners.set(d, [...keyed.values()].sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : x.start - y.start)));
+		const kept = [...keyed.values()].filter((x) => !(x.n === 1 && stale.has(x.raw))).map((x) => x.e);
+		winners.set(d, kept.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : x.start - y.start)));
 	}
 
 	// Each of those regions emptied (the first kept, any others gone), and the conflicts' blank lines too.

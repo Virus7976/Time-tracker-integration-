@@ -63,8 +63,10 @@ export class Selection {
 	wire(row: HTMLElement, e: DayEntry, root: () => HTMLElement | null): void {
 		row.setAttr(PICK_ATTR, keyOf(e));
 		this.known.set(row, e);
-		if (this.items.has(keyOf(e))) {
-			// A redraw: the row is the same entry, picked still. Take the newer copy of it.
+		const at = root();
+		if (this.items.has(keyOf(e)) && (at === null || at === this.root)) {
+			// A redraw of the pane the picks are in: the row is the same entry, picked still. Take the newer copy.
+			// (The same entry shown in another pane is not picked there.)
 			this.items.set(keyOf(e), e);
 			row.addClass("is-selected");
 			row.setAttr("aria-selected", "true");
@@ -109,6 +111,11 @@ export class Selection {
 			} else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "a") {
 				ev.preventDefault();
 				ev.stopPropagation();
+				// All of this pane: picks in another pane let go first.
+				if (this.root !== r) {
+					this.items.clear();
+					this.anchor = null;
+				}
 				this.root = r;
 				for (const x of this.rowsIn(r)) {
 					const xe = this.known.get(x);

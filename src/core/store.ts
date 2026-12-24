@@ -6,13 +6,13 @@
  * through Io.process, so nothing else in the note changes, ever. Each change is checked before it is written
  * (safety.ts): one that would drop or alter the person's text is refused, and nothing is written.
  */
-import { GIT_ATTRIBUTES, isConflictMarker, mayHaveConflict, resolveConflicts } from "./conflict";
+import { attributesUpdate, GIT_ATTRIBUTES, isConflictMarker, mayHaveConflict, resolveConflicts, timeLines, type Before } from "./conflict";
 import { type DateFormatter } from "./dateFormat";
 import { dailyPath, dateOfDaily, fillTemplate, templatePath, type DailyConfig } from "./daily";
 import { buildDays, keyValues, resolveEnds, staleKeys, type Day, type DayEntry, type Now } from "./day";
 import { cleanDevice, parseDoc, putEntry, removeEntry, removeRegion, replaceEntry, type DocEntry, type Place } from "./doc";
 import { fmRange, keysOf, readFrontmatter, removeKey, setKey, yamlText } from "./frontmatter";
-import { type Entry, newId } from "./line";
+import { type Entry, formatLine, newId } from "./line";
 import { Aliases, cleanPath, isUnder, keyOf, normColour, type PathRow } from "./paths";
 import { DEFAULT_SHARED, SHARED_PATH, emptyRow, newSharedFile, readRows, readShared, removeRow, setRow, setShared, totalsWriterOf, type Shared, type StorageMode } from "./shared";
 import { checkWrite, isRefusal } from "./safety";
@@ -38,6 +38,8 @@ export interface Io {
 	readHidden?(path: string): Promise<string | null>;
 	/** Makes such a file. Falls back to create. */
 	createHidden?(path: string, text: string): Promise<void>;
+	/** Writes over such a file. Falls back to process. */
+	writeHidden?(path: string, text: string): Promise<void>;
 }
 
 export interface StoreEnv {
@@ -53,6 +55,25 @@ export interface StoreEnv {
 	zone?: string;
 	/** A git conflict of ours was merged in this file (see conflict.ts); `entries` it held, each kept once. */
 	onConflictMerged?: (path: string, entries: number) => void;
+	/** Where the store keeps what it knew of each time file before a merge (see Before). In memory when not given. */
+	memo?: Memo;
+}
+
+/** What the store knew of each time file before a git merge, by path (see Before in conflict.ts). */
+export interface Memo {
+	get(path: string): Before | undefined;
+	set(path: string, b: Before): void;
+}
+
+/** A Memo kept in memory: forgotten when the app closes. */
+export class MapMemo implements Memo {
+	private map = new Map<string, Before>();
+	get(path: string): Before | undefined {
+		return this.map.get(path);
+	}
+	set(path: string, b: Before): void {
+		this.map.set(path, b);
+	}
 }
 
 export const WAITING_PATH = "Obsi/ObsiTime/Waiting.md";
@@ -90,12 +111,31 @@ export interface Started {
 	ended: DayEntry | null;
 }
 
+/**
+ * An entry as it was before a change: its exact line and the file it was in. Undo writes that line back, byte
+ * for byte, in that file (an archived entry back into its "Imported from" file). See TimeStore.undo.
+ */
+export interface Was {
+	date: string;
+	id: string;
+	device: string;
+	path: string;
+	dayHeadings: boolean;
+	/** The line as it was in the file. */
+	raw: string;
+	entry: DocEntry;
+}
+
 export interface Edit {
 	path?: string;
 	start?: number;
 	end?: number | null;
 	rating?: number | null;
 	note?: string;
+}
+
+function wasOf(loc: { src: Source; entry: DocEntry; raw: string }, date: string): Was {
+	return { date, id: loc.entry.id, device: loc.entry.device, path: loc.src.path, dayHeadings: loc.src.dayHeadings, raw: loc.raw, entry: { ...loc.entry } };
 }
 
 export class TimeStore {
@@ -117,14 +157,21 @@ export class TimeStore {
 	 * its encoding is checked). Front matter keys count as ours only with our prefix. A refused write is logged
 	 * (no Notice: the caller decides what the person sees) and throws, with the file as it was.
 	 */
-	private io: Required<Omit<Io, "readHidden" | "createHidden">>;
+	private io: Required<Omit<Io, "readHidden" | "createHidden" | "writeHidden">>;
+	private memo: Memo;
 
 	constructor(private env: StoreEnv) {
 		const io = env.io, files = this.files;
+		this.memo = env.memo ?? new MapMemo();
 		this.io = {
-			read: (path) => io.read(path),
+			read: async (path) => {
+				const t = await io.read(path);
+				if (t !== null) this.noteRead(path, t);
+				return t;
+			},
 			process: async (path, fn) => {
 				let merged = -1;
+				let memo: Before | null = null;
 				try {
 					await io.process(path, (t) => {
 						// A git conflict of ours is merged first, so no write keeps or copies its markers.
@@ -133,8 +180,16 @@ export class TimeStore {
 						this.lastMerge = merged;
 						const next = fn(r ? r.text : t);
 						checkWrite(path, t, next, path === SHARED_PATH ? null : (k) => this.ownKey(k));
+						if (this.tracked(path)) {
+							// A change from outside since the last look (a pull) is now taken in: the merged lines are
+							// what both devices share. Our own change moves only `mine`.
+							const m = this.memo.get(path);
+							const outside = !m || timeLines(t) !== m.mine;
+							memo = { base: outside || !m ? timeLines(r ? r.text : t) : m.base, mine: timeLines(next) };
+						}
 						return next;
 					});
+					if (memo) this.memo.set(path, memo);
 					if (merged >= 0) this.env.onConflictMerged?.(path, merged);
 				} catch (e) {
 					if (isRefusal(e)) console.warn("[hours]", e instanceof Error ? e.message : String(e));
@@ -206,14 +261,21 @@ export class TimeStore {
 
 	/**
 	 * Puts GIT_ATTRIBUTES in the folder when no .gitattributes is there, so git merges two devices' changes to a
-	 * time file by itself. One that is there already is left as it is. True when made.
+	 * time file by itself. The one older versions made ("*.md", every note in the folder) is brought up to date
+	 * when it is exactly as they made it; any other is left as it is. True when written.
 	 */
 	async ensureGitAttributes(): Promise<boolean> {
 		const path = this.shared.folder.replace(/\/+$/, "") + "/.gitattributes";
 		try {
 			const io = this.env.io;
 			const had = io.readHidden ? await io.readHidden(path) : await io.read(path);
-			if (had !== null) return false;
+			if (had !== null) {
+				const next = attributesUpdate(had);
+				if (next === null) return false;
+				if (io.writeHidden) await io.writeHidden(path, next);
+				else await io.process(path, (t) => (t === had ? next : t));
+				return true;
+			}
 			await (io.createHidden ? io.createHidden(path, GIT_ATTRIBUTES) : io.create(path, GIT_ATTRIBUTES));
 			return true;
 		} catch {
@@ -392,8 +454,39 @@ export class TimeStore {
 	 * files; never the settings file.
 	 */
 	private resolved(path: string, text: string): { text: string; entries: number; zones: [number, number][] } | null {
-		if (path === SHARED_PATH || !mayHaveConflict(text) || !this.isOurs(path)) return null;
-		return resolveConflicts(text, this.dateOf(path) ?? "");
+		if (path === SHARED_PATH || !this.isOurs(path)) return null;
+		const before = this.memo.get(path);
+		if (!mayHaveConflict(text, before)) return null;
+		return resolveConflicts(text, this.dateOf(path) ?? "", before);
+	}
+
+	/** A time file whose entry lines are kept in the memo (see Before). */
+	private tracked(path: string): boolean {
+		return path !== SHARED_PATH && this.isOurs(path);
+	}
+
+	/**
+	 * A read of one of our files. The first look keeps its entry lines as both base and mine. A change from
+	 * outside with nothing to merge is taken in at once; one with something to merge keeps the old memo until
+	 * the merge is written (process), so the merge is settled against what was there before it.
+	 */
+	private noteRead(path: string, text: string): void {
+		if (!this.tracked(path)) return;
+		const lines = timeLines(text);
+		const m = this.memo.get(path);
+		if (!m) this.memo.set(path, { base: lines, mine: lines });
+		else if (lines !== m.mine && !mayHaveConflict(text, m)) this.memo.set(path, { base: lines, mine: lines });
+	}
+
+	/**
+	 * The person changed entry lines in this note by hand (typing in it here). That is a change on this device,
+	 * not one from the other side, so only `mine` moves (see Before).
+	 */
+	noteLocal(path: string, text: string): void {
+		if (!this.tracked(path)) return;
+		const lines = timeLines(text);
+		const m = this.memo.get(path);
+		this.memo.set(path, { base: m ? m.base : lines, mine: lines });
 	}
 
 	/** The text to read entries from: with git conflicts of ours merged, as they will be once written. */
@@ -710,15 +803,16 @@ export class TimeStore {
 	}
 
 	/** Finds an entry by id on a date: the file it is in and its line data. The date's own files come first. */
-	private async locate(date: string, id: string): Promise<{ src: Source; entry: DocEntry } | null> {
+	private async locate(date: string, id: string): Promise<{ src: Source; entry: DocEntry; raw: string } | null> {
 		const srcs: Source[] = [this.sourceFor(date)];
 		if (this.shared.storage === "daily-note") srcs.push({ path: WAITING_PATH, dayHeadings: true });
 		for (const a of await this.archives()) if (a.byDate.get(date)?.some((e) => e.id === id)) srcs.push({ path: a.path, dayHeadings: true });
 		for (const src of srcs) {
 			const text = await this.io.read(src.path);
 			if (text === null) continue;
-			const e = parseDoc(text, src.dayHeadings ? "" : date).entries.find((x) => x.id === id && x.date === date);
-			if (e) return { src, entry: e };
+			const l = new Lines(text);
+			const e = parseDoc(l, src.dayHeadings ? "" : date).entries.find((x) => x.id === id && x.date === date);
+			if (e) return { src, entry: e, raw: l.lines[e.line] };
 		}
 		return null;
 	}
@@ -833,11 +927,12 @@ export class TimeStore {
 		if (ended) await this.edit(ended.date, ended.id, { end: null });
 	}
 
-	/** Changes an entry (any device's: an edit the person asked for). */
-	edit(date: string, id: string, change: Edit): Promise<void> {
+	/** Changes an entry (any device's: an edit the person asked for). Returns it as it was, for an Undo. */
+	edit(date: string, id: string, change: Edit): Promise<Was> {
 		return this.serial(async () => {
 			const loc = await this.locate(date, id);
 			if (!loc) throw new Error("Entry not found");
+			const was = wasOf(loc, date);
 			const e = loc.entry;
 			const next: Entry = {
 				id: e.id,
@@ -863,19 +958,56 @@ export class TimeStore {
 			});
 			// An archive stays apart from the daily notes: its edits write no totals into them.
 			if (!archived) await this.totalsFor([date]);
+			return was;
 		});
 	}
 
-	remove(date: string, id: string): Promise<void> {
+	/** Removes an entry. Returns it as it was (with the file it was in), for an Undo; null when it was not there. */
+	remove(date: string, id: string): Promise<Was | null> {
 		return this.serial(async () => {
 			const loc = await this.locate(date, id);
-			if (!loc) return;
+			if (!loc) return null;
 			await this.io.process(loc.src.path, (t) => {
 				const l = new Lines(t);
 				removeEntry(l, id, loc.entry.device, loc.src.dayHeadings ? date : undefined);
 				return l.toString();
 			});
 			if (!this.isArchive(loc.src.path)) await this.totalsFor([date]);
+			return wasOf(loc, date);
+		});
+	}
+
+	/**
+	 * Undo: puts an entry back exactly as it was before a change (see Was). Its own line, byte for byte, in the
+	 * file it was in: in place when it is there, else back in its region in time order. When the entry has moved
+	 * to another file since (Waiting into a daily note), it is put back there instead. `end`: an end to keep
+	 * instead of the old one (an entry stopped since must not run again); that line is written anew.
+	 */
+	undo(w: Was, o: { end?: number | null } = {}): Promise<void> {
+		return this.serial(async () => {
+			const entry: Entry = { ...w.entry };
+			let raw = w.raw;
+			if (o.end !== undefined && o.end !== w.entry.end) {
+				entry.end = o.end;
+				raw = formatLine(entry);
+			}
+			const now = await this.locate(w.date, w.id);
+			let src: Source = now ? now.src : { path: w.path, dayHeadings: w.dayHeadings };
+			if (!now && (await this.io.read(src.path)) === null) src = await this.writeTarget(w.date);
+			await this.io.process(src.path, (t) => {
+				const l = new Lines(t);
+				const day = src.dayHeadings ? "" : w.date;
+				let at = parseDoc(l, day).entries.find((x) => x.id === w.id && x.date === w.date);
+				// Not there, or with another start: put back in time order (a new start moved its line).
+				if (!at || at.start !== entry.start) {
+					if (at) removeEntry(l, w.id, at.device, src.dayHeadings ? w.date : undefined);
+					putEntry(l, at?.device ?? (cleanDevice(w.device) || this.device), w.date, entry, this.place(src.dayHeadings));
+					at = parseDoc(l, day).entries.find((x) => x.id === w.id && x.date === w.date);
+				}
+				if (at) l.lines[at.line] = raw;
+				return l.toString();
+			});
+			if (!this.isArchive(src.path)) await this.totalsFor([w.date]);
 		});
 	}
 
@@ -891,8 +1023,9 @@ export class TimeStore {
 	}
 
 	/**
-	 * Puts a removed entry back as it was: same id, same device, same times. For "Undo" after a delete.
-	 * Nothing happens when an entry with that id is there already.
+	 * Puts a removed entry back as it was: same id, same device, same times, in the date's file. Nothing happens
+	 * when an entry with that id is there already. An Undo after a delete uses undo (the exact line, in the file
+	 * it was in, an archive included); this is for an entry known only by its fields.
 	 */
 	restore(e: DocEntry): Promise<void> {
 		return this.serial(async () => {
@@ -1006,15 +1139,24 @@ export class TimeStore {
 	/** Every entry stored under a mode, with the file it is in. */
 	async allEntries(mode: StorageMode): Promise<{ path: string; dayHeadings: boolean; entries: DocEntry[] }[]> {
 		const out: { path: string; dayHeadings: boolean; entries: DocEntry[] }[] = [];
+		for (const f of this.logFiles(mode)) {
+			const text = await this.io.read(f.path);
+			if (text === null) continue;
+			// Read through its merge, as every other read: twins of a union merge count once.
+			const p = parseDoc(this.view(f.path, text), f.date ?? "");
+			if (p.entries.length) out.push({ path: f.path, dayHeadings: f.date === undefined, entries: p.entries });
+		}
+		return out;
+	}
+
+	/** The files a storage mode keeps dates in: daily notes (with their date), or month or year files. */
+	private logFiles(mode: StorageMode): { path: string; date?: string }[] {
+		const out: { path: string; date?: string }[] = [];
 		if (mode === "daily-note") {
 			const c = this.dailyConfig();
 			for (const path of this.io.list(c.folder)) {
 				const date = dateOfDaily(path, c, this.env.fmt);
-				if (!date) continue;
-				const text = await this.io.read(path);
-				if (text === null) continue;
-				const p = parseDoc(text, date);
-				if (p.entries.length) out.push({ path, dayHeadings: false, entries: p.entries });
+				if (date) out.push({ path, date });
 			}
 			return out;
 		}
@@ -1024,11 +1166,42 @@ export class TimeStore {
 			if (!path.startsWith(pre) || path.slice(pre.length).includes("/")) continue;
 			const base = path.slice(pre.length, -3);
 			if (!this.env.fmt.parse(base, name) && !this.env.fmt.parse(base + (mode === "year" ? "-01-01" : "-01"), name + (mode === "year" ? "-MM-DD" : "-DD"))) continue;
-			const text = await this.io.read(path);
-			if (text === null) continue;
-			const p = parseDoc(text);
-			if (p.entries.length) out.push({ path, dayHeadings: true, entries: p.entries });
+			out.push({ path });
 		}
+		return out;
+	}
+
+	/**
+	 * Every entry in the log, for search and Review's all-time views: the date files of the storage in use,
+	 * Waiting, then the archives (an archived entry whose id is already on its date is left out, as readDate
+	 * does). Each file is read through its merge (twins once) and parsed once while its time and size stay the
+	 * same, so asking again after a change reads only the file that changed.
+	 */
+	/** A stamp of every file everyEntry reads (path, time, size): the same stamp, the same entries. */
+	logStamp(): string {
+		const paths = this.logFiles(this.shared.storage).map((f) => f.path);
+		if (this.shared.storage === "daily-note") paths.push(WAITING_PATH);
+		paths.push(...this.io.list(this.shared.folder.replace(/\/+$/, "")).filter((p) => this.isArchive(p)), SHARED_PATH);
+		return paths.map((p) => `${p}|${this.io.mtime(p)}|${this.io.size(p)}`).join("\n");
+	}
+
+	async everyEntry(): Promise<DocEntry[]> {
+		const out: DocEntry[] = [];
+		const ids = new Set<string>();
+		const add = (idx: FileIndex | null, dedupe: boolean) => {
+			if (!idx) return;
+			for (const list of idx.byDate.values())
+				for (const e of list) {
+					const k = `${e.date}|${e.id}`;
+					if (dedupe && ids.has(k)) continue;
+					ids.add(k);
+					out.push(e);
+				}
+		};
+		for (const f of this.logFiles(this.shared.storage)) add(await this.indexed(f.path, f.date).catch(() => null), false);
+		if (this.shared.storage === "daily-note") add(await this.indexed(WAITING_PATH).catch(() => null), false);
+		for (const a of await this.archives()) add(a, true);
+		for (const e of out) if (!this.seen.has(keyOf(e.path))) this.seen.set(keyOf(e.path), e.path);
 		return out;
 	}
 
@@ -1041,7 +1214,7 @@ export class TimeStore {
 	async waitingEntries(): Promise<DocEntry[]> {
 		if (this.shared.storage !== "daily-note") return [];
 		const t = await this.io.read(WAITING_PATH);
-		return t === null ? [] : parseDoc(t).entries;
+		return t === null ? [] : parseDoc(this.view(WAITING_PATH, t)).entries;
 	}
 
 	/** How many entries a move from one mode would carry. */
