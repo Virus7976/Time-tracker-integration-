@@ -1101,7 +1101,11 @@ export default class HoursPlugin extends Plugin {
 		const before = this.store.row(path);
 		await this.store.saveRow({ ...before, archived });
 		this.changed();
-		this.undoNotice(archived ? `Archived ${path}. It is out of the picker.` : `${path} is in the picker again.`, () => this.store.saveRow({ ...this.store.row(path), archived: before.archived }));
+		this.undoNotice(archived ? `Archived ${path}. It is out of the picker.` : `${path} is in the picker again.`, async () => {
+			await this.store.saveRow({ ...this.store.row(path), archived: before.archived });
+			// Settings' Paths list shows the archive state too: redraw it, or its button stays on the undone state.
+			this.settingTab.update();
+		});
 	}
 
 	/** Opens Review on one day. */

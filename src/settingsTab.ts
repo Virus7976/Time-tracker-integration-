@@ -30,6 +30,8 @@ export class HoursSettingTab extends PluginSettingTab {
 	/** Each path's time and last day, read once per visit to Settings (null until read). */
 	private stats: Map<string, PathStat> | null = null;
 	private statsLoading = false;
+	/** Bumped when Settings closes, so a read still running then does not fill the next visit with old numbers. */
+	private statsVisit = 0;
 
 	constructor(
 		app: App,
@@ -273,14 +275,20 @@ export class HoursSettingTab extends PluginSettingTab {
 	private loadStats() {
 		if (this.stats || this.statsLoading) return;
 		this.statsLoading = true;
+		const visit = this.statsVisit;
 		void this.plugin
 			.allDays()
 			.then((days) => {
+				if (visit !== this.statsVisit) return;
 				this.stats = pathStats(days);
 				this.update();
 			})
-			.catch(() => (this.stats = new Map()))
-			.finally(() => (this.statsLoading = false));
+			.catch(() => {
+				if (visit === this.statsVisit) this.stats = new Map();
+			})
+			.finally(() => {
+				if (visit === this.statsVisit) this.statsLoading = false;
+			});
 	}
 
 	private pathItems(): SettingDefinition[] {
@@ -390,6 +398,8 @@ export class HoursSettingTab extends PluginSettingTab {
 		const pending = [...this.timers.values()];
 		this.timers.clear();
 		this.stats = null;
+		this.statsVisit++;
+		this.statsLoading = false;
 		for (const t of pending) {
 			window.clearTimeout(t.id);
 			t.fn();
