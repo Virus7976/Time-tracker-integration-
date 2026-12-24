@@ -254,7 +254,7 @@ export class ReviewView extends ItemView {
 		});
 
 		// What a Bases table view renders under its toolbar: the scrolling .bases-view.
-		this.scroller = root.createDiv({ cls: "bases-view hours-review-body", attr: { "data-view-type": "table" } });
+		this.scroller = root.createDiv({ cls: "bases-view hours-review-body", attr: { "data-view-type": "table", "data-sidebar-jump-scroll": "" } });
 		this.body = this.scroller.createDiv({ cls: "hours-review-inner" });
 		this.scroller.addEventListener("keydown", (ev) => rowKeys(this.scroller, ev));
 		// "/" searches, "[" and "]" go earlier and later, whenever the keyboard is in Review and not in a box.
@@ -490,8 +490,8 @@ export class ReviewView extends ItemView {
 	 */
 	private group(container: HTMLElement, key: string, value: string, count: string, date?: string): HTMLElement {
 		const shut = this.collapsed.has(key);
-		const item = container.createDiv({ cls: "bases-table tree-item hours-section" + (shut ? " is-collapsed" : "") });
-		const head = item.createDiv({ cls: "bases-group-heading mod-collapsible tree-item-self hours-section-title", attr: { role: "button", tabindex: "0", "aria-expanded": String(!shut), "data-hours-focus": `section-${key}` } });
+		const item = container.createDiv({ cls: "bases-table tree-item hours-section" + (shut ? " is-collapsed" : ""), attr: { "data-sidebar-jump-group-box": "" } });
+		const head = item.createDiv({ cls: "bases-group-heading mod-collapsible tree-item-self hours-section-title", attr: { role: "button", tabindex: "0", "aria-expanded": String(!shut), "data-hours-focus": `section-${key}`, "data-sidebar-jump-group": "", "data-sidebar-jump-row": "", "data-sidebar-jump-label": value } });
 		head.createDiv({ cls: "bases-group-value", text: value });
 		if (count) head.createDiv({ cls: "bases-group-property hours-group-count", text: count });
 		const arrow = head.createDiv({ cls: "collapse-indicator collapse-icon" + (shut ? " is-collapsed" : "") });

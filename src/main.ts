@@ -1331,7 +1331,7 @@ export default class HoursPlugin extends Plugin {
 		} });
 		this.addCommand({
 			id: "day-off",
-			name: "Day off today: no phone reminders",
+			name: "Toggle phone reminders for today",
 			checkCallback: (checking) => {
 				if (!this.ready || !this.canDayOff()) return false;
 				if (!checking) void this.toggleDayOff();
@@ -1392,13 +1392,13 @@ export default class HoursPlugin extends Plugin {
 			if (!checking) go(v);
 			return true;
 		};
-		this.addCommand({ id: "review-earlier", name: "Review: earlier", checkCallback: inReview((v) => v.move(-1)) });
-		this.addCommand({ id: "review-later", name: "Review: later", checkCallback: inReview((v) => v.move(1)) });
-		this.addCommand({ id: "review-today", name: "Review: go to today", checkCallback: inReview((v) => v.goToday()) });
-		this.addCommand({ id: "review-search", name: "Review: search", checkCallback: inReview((v) => v.focusSearch()) });
-		for (const r of ["day", "week", "month"] as const) this.addCommand({ id: `review-${r}`, name: `Review: ${r}`, checkCallback: inReview((v) => v.setRange(r)) });
+		this.addCommand({ id: "review-earlier", name: "Show earlier dates in review", checkCallback: inReview((v) => v.move(-1)) });
+		this.addCommand({ id: "review-later", name: "Show later dates in review", checkCallback: inReview((v) => v.move(1)) });
+		this.addCommand({ id: "review-today", name: "Go to today in review", checkCallback: inReview((v) => v.goToday()) });
+		this.addCommand({ id: "review-search", name: "Search in review", checkCallback: inReview((v) => v.focusSearch()) });
+		for (const r of ["day", "week", "month"] as const) this.addCommand({ id: `review-${r}`, name: `Show a ${r} in review`, checkCallback: inReview((v) => v.setRange(r)) });
 		for (const [t, label] of TABS)
-			this.addCommand({ id: `review-${t}`, name: `Review: ${label.toLowerCase()}`, checkCallback: (checking) => {
+			this.addCommand({ id: `review-${t}`, name: `Show ${label.toLowerCase()} in review`, checkCallback: (checking) => {
 				if (t === "goals" && !this.store.rows.some((x) => !x.archived && parseGoal(x.goal))) return false;
 				if (checking) return this.ready;
 				void this.openReview().then(() => {

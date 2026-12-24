@@ -4,6 +4,7 @@
  * "math 13:00-14:10" adds that block. While something runs, an empty box offers Stop first.
  */
 import { AbstractInputSuggest, SuggestModal, type App } from "obsidian";
+import { pickerKeys } from "./core/keys";
 import { cleanPath, keyOf, rankPaths, type PathChoice, type PathPool } from "./core/paths";
 import { splitAgo, splitRange } from "./core/query";
 import { duration, hhmm } from "./core/time";
@@ -95,17 +96,17 @@ export class PathPicker extends SuggestModal<Item> {
 		this.newWord = opts.newWord ?? "Start ";
 		this.exact = opts.exact ?? false;
 		this.setPlaceholder(opts.placeholder ?? "Start what? Type a path, like School/Math");
-		this.setInstructions([
-			{ command: "↑↓", purpose: "move" },
-			{ command: "↵", purpose: opts.verb ?? "start" },
-			...(this.allowAgo
-				? [
-						{ command: "-15", purpose: "at the end: start 15m ago" },
-						{ command: "13:00-14:10", purpose: "add a block" },
-					]
-				: []),
-			{ command: "esc", purpose: "close" },
-		]);
+		this.setInstructions(
+			pickerKeys(
+				opts.verb ?? "start",
+				this.allowAgo
+					? [
+							{ command: "path -15", purpose: "start 15m ago" },
+							{ command: "13:00-14:10", purpose: "add a block" },
+						]
+					: [],
+			),
+		);
 		this.modalEl.addClass("hours-picker");
 		this.limit = 50;
 		this.emptyStateText = "Type what you are doing, like School/Math.";

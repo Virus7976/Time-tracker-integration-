@@ -109,7 +109,7 @@ export class TodayView extends ItemView {
 			note: nav("pencil", "Add note", () => this.openNote()),
 		};
 		nav("calendar-range", "Review", () => void this.plugin.openReview());
-		this.body = this.contentEl.createDiv({ cls: "hours-today-body" });
+		this.body = this.contentEl.createDiv({ cls: "hours-today-body", attr: { "data-sidebar-jump-scroll": "" } });
 		this.nowEl = this.body.createDiv({ cls: "hours-now-slot" });
 		this.askSlot = this.body.createDiv({ cls: "hours-ask-slot" });
 		this.restEl = this.body.createDiv({ cls: "hours-today-rest" });
@@ -314,7 +314,7 @@ export class TodayView extends ItemView {
 	/** "Only #physics · 1h 10m · Clear" above the list while a tag filter is on. */
 	private filterRow(parent: HTMLElement, tag: string, shown: DayEntry[]) {
 		const min = shown.reduce((n, e) => n + e.min, 0);
-		const row = parent.createDiv({ cls: "tree-item-self is-clickable hours-filter-row", attr: { tabindex: "0", role: "button", "aria-label": `Showing only #${tag}. Enter shows all.`, "data-hours-focus": "filter", "data-hours-tag": tag } });
+		const row = parent.createDiv({ cls: "tree-item-self is-clickable hours-filter-row", attr: { tabindex: "0", role: "button", "aria-label": `Showing only #${tag}. Enter shows all.`, "data-hours-focus": "filter", "data-sidebar-jump-row": "", "data-sidebar-jump-open": "", "data-hours-tag": tag } });
 		const inner = row.createDiv({ cls: "tree-item-inner" });
 		setIcon(inner.createSpan({ cls: "hours-filter-icon" }), "filter");
 		inner.createSpan({ text: "Only" });
@@ -350,7 +350,7 @@ export class TodayView extends ItemView {
 		const box = this.section(parent, "tags", "Tags", String(list.length));
 		for (const c of list) {
 			const on = this.filter?.toLowerCase() === c.tag.toLowerCase();
-			const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-tag-row" + (on ? " is-active" : ""), attr: { tabindex: "0", role: "button", "aria-pressed": String(on), "aria-label": on ? `Show all, not only #${c.tag}` : `Show only #${c.tag}`, "data-hours-focus": `tagrow-${c.tag.toLowerCase()}`, "data-hours-tag": c.tag, "data-sidebar-jump-label": c.tag } });
+			const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-tag-row" + (on ? " is-active" : ""), attr: { tabindex: "0", role: "button", "aria-pressed": String(on), "aria-label": on ? `Show all, not only #${c.tag}` : `Show only #${c.tag}`, "data-hours-focus": `tagrow-${c.tag.toLowerCase()}`, "data-hours-tag": c.tag, "data-sidebar-jump-label": c.tag, "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" } });
 			const inner = row.createDiv({ cls: "tree-item-inner" });
 			colourDot(inner, tagColour(this.plugin, c.tag));
 			inner.createSpan({ cls: "hours-tag-name", text: `#${c.tag}` });
@@ -376,14 +376,18 @@ export class TodayView extends ItemView {
 		if (!list.length) return;
 		const box = this.section(parent, "overlaps", "Overlaps", String(list.length));
 		for (const o of list) {
-			const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-overlap-row", attr: { tabindex: "0", role: "button", "aria-label": `${overlapWords(o)}. Enter for fixes.`, "data-hours-focus": `overlap-${o.a.id}-${o.b.id}`, "data-sidebar-jump-label": overlapWords(o) } });
+			const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-overlap-row", attr: { tabindex: "0", role: "button", "aria-label": `${overlapWords(o)}. Enter for fixes.`, "data-hours-focus": `overlap-${o.a.id}-${o.b.id}`, "data-sidebar-jump-label": overlapWords(o), "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" } });
 			const inner = row.createDiv({ cls: "tree-item-inner" });
 			setIcon(inner.createSpan({ cls: "hours-overlap-icon" }), "alert-triangle");
 			inner.createSpan({ text: overlapWords(o) });
 			const dev = overlapDevices(o);
 			row.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: dev ? `${duration(o.to - o.from)} · ${dev}` : duration(o.to - o.from) });
 			const open = (at: { x: number; y: number }) => overlapMenu(this.plugin, o, at);
-			row.addEventListener("click", (ev) => open({ x: ev.clientX, y: ev.clientY }));
+			// A click from the keyboard (Sidebar Jump's Enter) has no mouse spot: the menu opens under the row.
+			row.addEventListener("click", (ev) => {
+				const r = row.getBoundingClientRect();
+				open(ev.detail ? { x: ev.clientX, y: ev.clientY } : { x: r.left + 40, y: r.bottom });
+			});
 			row.addEventListener("keydown", (ev) => {
 				if (ev.key !== "Enter" && ev.key !== " ") return;
 				ev.preventDefault();
@@ -409,7 +413,7 @@ export class TodayView extends ItemView {
 		for (const g of list) {
 			const state = g.over ? " is-over" : g.reached ? " is-reached" : "";
 			const label = `${g.path}: ${duration(g.done)} of ${goalWords(g.goal)}`;
-			const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-goal-row" + state, attr: { tabindex: "0", role: "button", "aria-label": `${label}. Enter starts it.`, "data-hours-focus": `goal-${keyOf(g.path)}`, "data-sidebar-jump-label": g.path } });
+			const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-goal-row" + state, attr: { tabindex: "0", role: "button", "aria-label": `${label}. Enter starts it.`, "data-hours-focus": `goal-${keyOf(g.path)}`, "data-sidebar-jump-label": g.path, "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" } });
 			const inner = row.createDiv({ cls: "tree-item-inner hours-goal-inner" });
 			const top = inner.createDiv({ cls: "hours-goal-line" });
 			dot(top, g.path, rows);
@@ -546,7 +550,7 @@ export class TodayView extends ItemView {
 			// One row, like a file in the File explorer: dot, name, and the clock where a count would be.
 			const other = run.device !== store.device;
 			const since = `since ${hhmm(run.start)}${other ? ` on ${run.device}` : ""}`;
-			const top = now.createDiv({ cls: "tree-item-self hours-now-top is-clickable", attr: { role: "button", tabindex: "0", "aria-label": `${run.shown}, ${since}. Click to edit.`, "data-hours-focus": "now-top", "data-sidebar-jump-label": run.shown } });
+			const top = now.createDiv({ cls: "tree-item-self hours-now-top is-clickable", attr: { role: "button", tabindex: "0", "aria-label": `${run.shown}, ${since}. Click to edit.`, "data-hours-focus": "now-top", "data-sidebar-jump-label": run.shown, "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" } });
 			const inner = top.createDiv({ cls: "tree-item-inner" });
 			dot(inner, run.shown, rows);
 			pathText(inner, run.shown, "hours-now-path");
@@ -604,7 +608,7 @@ export class TodayView extends ItemView {
 				});
 				note.addEventListener("blur", () => window.setTimeout(() => note.isConnected && finish(true, false), 0));
 			} else if (words) {
-				const line = now.createDiv({ cls: "tree-item-self is-clickable hours-now-words", attr: { tabindex: "0", role: "button", "aria-label": `Note: ${words}. Enter to change.`, "data-hours-focus": "now-words" } });
+				const line = now.createDiv({ cls: "tree-item-self is-clickable hours-now-words", attr: { tabindex: "0", role: "button", "aria-label": `Note: ${words}. Enter to change.`, "data-hours-focus": "now-words", "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" } });
 				line.setText(words);
 				const open = () => this.openNote();
 				line.addEventListener("click", open);
@@ -618,7 +622,7 @@ export class TodayView extends ItemView {
 		} else {
 			this.tagOpen = false;
 			this.noteOpen = false;
-			const idle = now.createDiv({ cls: "tree-item-self is-clickable hours-now-top hours-now-idle", attr: { role: "button", tabindex: "0", "aria-label": "Start…", "data-hours-focus": "now-start", "data-sidebar-jump-label": "Start" } });
+			const idle = now.createDiv({ cls: "tree-item-self is-clickable hours-now-top hours-now-idle", attr: { role: "button", tabindex: "0", "aria-label": "Start…", "data-hours-focus": "now-start", "data-sidebar-jump-label": "Start", "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" } });
 			const inner = idle.createDiv({ cls: "tree-item-inner" });
 			inner.createSpan({ text: "Nothing running" });
 			idle.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: "Start…" });
@@ -638,7 +642,7 @@ export class TodayView extends ItemView {
 		if (list.length) {
 			const box = this.section(b, "recent", "Recent");
 			for (const p of list) {
-				const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-recent", attr: { tabindex: "0", role: "button", "aria-label": `Start ${p}`, "data-hours-focus": `recent-${keyOf(p)}`, "data-sidebar-jump-row": "", "data-sidebar-jump-label": p } });
+				const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-recent", attr: { tabindex: "0", role: "button", "aria-label": `Start ${p}`, "data-hours-focus": `recent-${keyOf(p)}`, "data-sidebar-jump-row": "", "data-sidebar-jump-open": "", "data-sidebar-jump-label": p } });
 				const inner = row.createDiv({ cls: "tree-item-inner" });
 				dot(inner, p, rows);
 				pathText(inner, p);

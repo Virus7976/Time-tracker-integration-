@@ -108,7 +108,7 @@ How it avoids merge conflicts: [obsi-core/docs/gitsync.md](https://github.com/Vi
 | **Open review** | Opens Review in a tab. |
 | **Add entry…** | Adds a block you forgot. It starts as the last half hour. |
 | **Open today's note** | Opens the note today's entries are in. |
-| **Day off today: no phone reminders** | Only with the ObsiTime phone app: it sends no reminders today. Run it again to undo. |
+| **Toggle phone reminders for today** | Only with the ObsiTime phone app: it sends no reminders today. Run it again to undo. |
 | **Insert day summary** | Writes "Tracked today" into the note at the cursor, as plain text: the total, Good time, each top path with its biggest parts, and tags. In a daily note it is that day. **Insert week summary** and **Insert month summary** do the same for the week or month, with each goal and the days it was hit. |
 | **Insert live block** | Puts an empty `hours` block at the cursor: it shows the note's day, kept up to date. Type options inside it. |
 | **Insert tracked time…** | One list of what to put in the note: today, yesterday, this or last week or month (that day, week or month in a daily note), any path, any tag, a date you type like `2026-12-01` or `2026-12`, or a search for anything you type. Enter writes it as plain text; Shift+Enter puts in a live `hours` block that keeps up as you track. A path, a tag or a search covers the last 30 days and its text lists the days, each a link to its daily note. A search's text covers all time; its block, the last year. |
@@ -118,7 +118,7 @@ How it avoids merge conflicts: [obsi-core/docs/gitsync.md](https://github.com/Vi
 | **Stop at its usual end** | Stops what runs at the time it would have ended had it run its usual length. Only offered once that time has passed. |
 | **Join entries tracked twice today** | Joins every pair of entries that is one stretch tracked on two devices. Only offered when there are some. |
 | **Move selected entries earlier or later…**, **Change path of selected entries…**, **Tag selected entries…**, **Delete selected entries**, **Clear selection** | Act on the entries you selected. Only offered while some are selected. |
-| **Review: earlier / later / go to today / search / day / week / month**, **Review: diary / worth it / where it went / gaps / goals / year** | Move around Review from the keyboard. |
+| **Show earlier dates / later dates in review**, **Go to today in review**, **Search in review**, **Show a day / week / month in review**, **Show diary / worth it / where it went / gaps / goals / year in review** | Move around Review from the keyboard. |
 
 Every start, stop, delete and added block shows a notice with **Undo** for a few seconds.
 
@@ -271,7 +271,7 @@ Give each device its own name in **Settings → Hours → Device name**. Each de
 
 ## ObsiTime on your phone (optional)
 
-Hours needs nothing else. If you also use the ObsiTime app on your Android phone, it writes the same lines in the same vault and reads the same settings file. Then you can track on the phone and read it back here. The phone also sends reminders; the **Day off today: no phone reminders** command quiets them for a day. The plugin itself sends no reminders.
+Hours needs nothing else. If you also use the ObsiTime app on your Android phone, it writes the same lines in the same vault and reads the same settings file. Then you can track on the phone and read it back here. The phone also sends reminders; the **Toggle phone reminders for today** command quiets them for a day. The plugin itself sends no reminders.
 
 ## Paths
 

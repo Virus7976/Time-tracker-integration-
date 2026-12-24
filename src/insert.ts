@@ -3,6 +3,7 @@
  * and "Find when…" (the entries a search finds; open the day in Review or link its daily note).
  */
 import { Platform, SuggestModal, type App, type Editor, type MarkdownFileInfo, type MarkdownView } from "obsidian";
+import { pickerKeys } from "./core/keys";
 import type { Day } from "./core/day";
 import { findEntries, insertChoices, placeBlock, placeInline, type Found, type InsertPick } from "./core/insert";
 import { duration } from "./core/time";
@@ -46,11 +47,7 @@ export class InsertPicker extends SuggestModal<InsertPick> {
 	) {
 		super(app);
 		this.setPlaceholder("Day, week, month, path, #tag, or search…");
-		this.setInstructions([
-			{ command: "↵", purpose: "insert as text" },
-			{ command: "shift ↵", purpose: "insert live block" },
-			{ command: "esc", purpose: "close" },
-		]);
+		this.setInstructions(pickerKeys("insert as text", [{ command: "shift ↵", purpose: "insert a live block" }]));
 		this.limit = 60;
 		shiftEnter(this);
 	}
@@ -100,13 +97,9 @@ export class FindPicker extends SuggestModal<Found> {
 	) {
 		super(app);
 		this.setPlaceholder("Find entries: words, #tag, path:, after:7d…");
-		const ins = [
-			{ command: "↵", purpose: "open day in Review" },
-			{ command: Platform.isMacOS ? "cmd ↵" : "ctrl ↵", purpose: "open daily note" },
-		];
-		if (this.target?.editor) ins.push({ command: "shift ↵", purpose: "link day here" });
-		ins.push({ command: "esc", purpose: "close" });
-		this.setInstructions(ins);
+		const extra = [{ command: Platform.isMacOS ? "cmd ↵" : "ctrl ↵", purpose: "open the daily note" }];
+		if (this.target?.editor) extra.push({ command: "shift ↵", purpose: "link the day here" });
+		this.setInstructions(pickerKeys("open the day in Review", extra));
 		this.limit = 100;
 		this.emptyStateText = "Reading…";
 		shiftEnter(this);

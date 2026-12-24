@@ -1,5 +1,5 @@
 /** An entry row and a gap row (Obsidian tree items), the same in the panel, the code block and Review. */
-import { MarkdownRenderer, Menu, Notice, setIcon, type Component } from "obsidian";
+import { Keymap, MarkdownRenderer, Menu, Notice, setIcon, type Component } from "obsidian";
 import type { DayEntry, Gap } from "./core/day";
 import { formatLine } from "./core/line";
 import { joinOf, keepTrims, samePath, trimWords, type Overlap } from "./core/overlaps";
@@ -226,7 +226,8 @@ export async function openAtLine(plugin: HoursPlugin, path: string, line: number
 
 export function clickable(el: HTMLElement, label: string, go: () => void): void {
 	el.addClass("is-clickable");
-	el.setAttrs({ tabindex: "0", role: "button", "aria-label": label });
+	// A click opens it: Sidebar Jump stops on it as one row and Enter clicks it, not the first link inside.
+	el.setAttrs({ tabindex: "0", role: "button", "aria-label": label, "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" });
 	el.addEventListener("click", go);
 	el.addEventListener("keydown", (ev) => {
 		if ((ev.key === "Enter" || ev.key === " ") && ev.target === el) {
@@ -236,12 +237,15 @@ export function clickable(el: HTMLElement, label: string, go: () => void): void 
 	});
 }
 
+/** The running entry is the row Sidebar Jump starts on. */
+const currentAttr = (e: DayEntry): Record<string, string> => (e.running ? { "data-sidebar-jump-current": "" } : {});
+
 export function entryRow(parent: HTMLElement, e: DayEntry, plugin: HoursPlugin, o: RowOptions = {}): HTMLElement {
 	const store = plugin.store;
 	const scale = store.shared.rating;
 	const item = parent.createDiv({ cls: "tree-item hours-entry" + (e.running ? " is-running" : "") });
 	// The key lets a panel that redraws put the keyboard back on this row; Sidebar Jump finds it by its path.
-	const self = item.createDiv({ cls: "tree-item-self hours-entry-self", attr: { "data-hours-focus": `entry-${e.date}-${e.id}`, "data-sidebar-jump-row": "", "data-sidebar-jump-label": e.shown } });
+	const self = item.createDiv({ cls: "tree-item-self hours-entry-self", attr: { "data-hours-focus": `entry-${e.date}-${e.id}`, "data-sidebar-jump-row": "", "data-sidebar-jump-label": e.shown, ...currentAttr(e) } });
 	const inner = self.createDiv({ cls: "tree-item-inner hours-entry-inner" });
 	const line = inner.createDiv({ cls: "hours-entry-line" });
 	line.createSpan({ cls: "hours-entry-time", text: rangeText(e) });
@@ -371,11 +375,27 @@ function noteInto(plugin: HoursPlugin, n: HTMLElement, note: string, o: RowOptio
 			if (p && n.childElementCount === 1) p.replaceWith(...Array.from(p.childNodes));
 			if (o.mark?.length) markWords(n, o.mark);
 			wireTags(plugin.app, n);
+			wireLinks(plugin, n, o.markdown?.sourcePath ?? "");
 			paintTags(plugin, n);
 			// Clicking a link opens it, not the edit box.
 			n.querySelectorAll("a").forEach((a) => a.addEventListener("click", (ev) => ev.stopPropagation()));
 		});
 	} else plainNote(plugin, n, note);
+}
+
+/**
+ * Makes [[links]] in a rendered note open their note the way a note's own links do (Ctrl or Cmd: a new
+ * tab), so Backlinks, Recent files and Last Edited see it. Outside a note Obsidian leaves them dead.
+ */
+function wireLinks(plugin: HoursPlugin, el: HTMLElement, sourcePath: string): void {
+	el.querySelectorAll<HTMLAnchorElement>("a.internal-link").forEach((a) => {
+		a.addEventListener("click", (ev) => {
+			ev.preventDefault();
+			ev.stopPropagation();
+			const to = a.getAttr("data-href") ?? a.getAttr("href") ?? a.getText();
+			if (to) void plugin.app.workspace.openLinkText(to, sourcePath, Keymap.isModEvent(ev));
+		});
+	});
 }
 
 /** A cell of a Bases-style table row (.bases-td > .bases-table-cell). */
@@ -389,7 +409,7 @@ export function tableCell(tr: HTMLElement, key: string): HTMLElement {
  */
 export function entryTableRow(parent: HTMLElement, e: DayEntry, plugin: HoursPlugin, o: RowOptions = {}): HTMLElement {
 	const store = plugin.store;
-	const tr = parent.createDiv({ cls: "bases-tr tree-item-self hours-tr hours-entry" + (e.running ? " is-running" : ""), attr: { "data-hours-focus": `entry-${e.date}-${e.id}` } });
+	const tr = parent.createDiv({ cls: "bases-tr tree-item-self hours-tr hours-entry" + (e.running ? " is-running" : ""), attr: { "data-hours-focus": `entry-${e.date}-${e.id}`, "data-sidebar-jump-label": e.shown, ...currentAttr(e) } });
 	tableCell(tr, "time").setText(rangeText(e));
 	const path = tableCell(tr, "path");
 	dot(path, e.shown, store.rowMap());
@@ -494,8 +514,8 @@ export interface SectionOptions {
  */
 export function section(parent: HTMLElement, key: string, title: string, collapsed: Set<string>, o: SectionOptions = {}): HTMLElement {
 	const shut = collapsed.has(key);
-	const item = parent.createDiv({ cls: `tree-item hours-section${o.itemCls ? " " + o.itemCls : ""}${shut ? " is-collapsed" : ""}` });
-	const self = item.createDiv({ cls: `tree-item-self is-clickable mod-collapsible hours-section-title${o.selfCls ? " " + o.selfCls : ""}`, attr: { role: "button", tabindex: "0", "aria-expanded": String(!shut), "data-hours-focus": `section-${key}`, "data-sidebar-jump-group": "" } });
+	const item = parent.createDiv({ cls: `tree-item hours-section${o.itemCls ? " " + o.itemCls : ""}${shut ? " is-collapsed" : ""}`, attr: { "data-sidebar-jump-group-box": "" } });
+	const self = item.createDiv({ cls: `tree-item-self is-clickable mod-collapsible hours-section-title${o.selfCls ? " " + o.selfCls : ""}`, attr: { role: "button", tabindex: "0", "aria-expanded": String(!shut), "data-hours-focus": `section-${key}`, "data-sidebar-jump-group": "", "data-sidebar-jump-row": "", "data-sidebar-jump-label": title } });
 	const arrow = self.createDiv({ cls: "tree-item-icon collapse-icon" + (shut ? " is-collapsed" : "") });
 	setIcon(arrow, "right-triangle");
 	self.createDiv({ cls: "tree-item-inner", text: title });

@@ -4,6 +4,7 @@
  * Tags are written into the entry's note as #tags (see core/tags.ts).
  */
 import { AbstractInputSuggest, Menu, Modal, prepareFuzzySearch, renderMatches, setIcon, SuggestModal, type App, type SearchResult } from "obsidian";
+import { pickerKeys } from "./core/keys";
 import { paintTags, tagColourMenu } from "./colours";
 import { onMenu } from "./rows";
 import type { DayEntry } from "./core/day";
@@ -139,11 +140,7 @@ export class TagPicker extends SuggestModal<TagItem> {
 	) {
 		super(app);
 		this.setPlaceholder("Add tag");
-		this.setInstructions([
-			{ command: "↑↓", purpose: "move" },
-			{ command: "↵", purpose: "add" },
-			{ command: "esc", purpose: "close" },
-		]);
+		this.setInstructions(pickerKeys("add"));
 		this.limit = 50;
 		this.emptyStateText = "Type a tag.";
 	}

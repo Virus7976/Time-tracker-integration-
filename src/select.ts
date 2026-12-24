@@ -8,6 +8,7 @@
  * already has ("12 entries", the Today total) says how many are picked.
  */
 import { Menu, Notice, SuggestModal, type App } from "obsidian";
+import { pickerKeys } from "./core/keys";
 import type { DayEntry } from "./core/day";
 import { formatLine } from "./core/line";
 import { parseShift, shiftEdit, shiftLabel, STEPS } from "./core/bulk";
@@ -278,12 +279,7 @@ class ShiftPicker extends SuggestModal<number> {
 	) {
 		super(app);
 		this.setPlaceholder(`Move ${list.length} entries by… (-15, 1h later)`);
-		this.setInstructions([
-			{ command: "↑↓", purpose: "move" },
-			{ command: "↵", purpose: "move them" },
-			{ command: "-20", purpose: "or 1h 30m later" },
-			{ command: "esc", purpose: "close" },
-		]);
+		this.setInstructions(pickerKeys("move them", [{ command: "-20, 1h later", purpose: "move by what you type" }]));
 	}
 
 	getSuggestions(q: string): number[] {

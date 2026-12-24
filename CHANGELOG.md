@@ -1,5 +1,13 @@
 # What's new
 
+## Not released yet
+
+- Sidebar Jump drives every row in Today and Review: Enter opens the row itself, `{` and `}` jump between days and sections, `h` and `l` fold them, and it starts on what runs now.
+- A [[link]] in an entry's note opens that note, like a link in a note does. Ctrl+click (Cmd+click) opens it in a new tab.
+- An overlap in Today opened from Sidebar Jump shows its fixes under the row, not in the corner of the window.
+- Every picker's key line reads like the quick switcher: "↑↓ to navigate", "↵ to start", "esc to dismiss".
+- Commands start with what they do: "Show earlier dates in review", "Search in review", "Show gaps in review", "Toggle phone reminders for today". Hotkeys you set keep working.
+
 ## 0.5.0
 
 **Everything the phone does with your time, at the desk too.**
