@@ -54,6 +54,13 @@
 - Insert report block is now Insert live block, the words the Insert tracked time… picker uses.
 - Weeks start on, Folder and Round to say what they change.
 
+**Remembers, and keeps things in one place.**
+
+- A new Review opens on the view and range you picked last: Where it went by month stays Where it went by month.
+- Every path menu has the same items in the same order: Start, Show in Review, Colour, Goal, Rename, Archive. Review's path rows have the full menu now, not only Show in diary.
+- Archive from any path menu, with Undo.
+- Settings → Paths says how much time each path holds and when you last tracked it: "41h 20m on 23 days · last yesterday".
+
 **From the last round, not released before.**
 
 - Overlaps in Today: when two entries claim the same minutes, keep either one whole or join them, with Undo.

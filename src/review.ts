@@ -17,10 +17,11 @@ import { keyOf, segments } from "./core/paths";
 import { addDays, duration, hhmm, isYmd, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
 import { FILTER_HINTS, isEmptySearch, matchesSearch, parseSearch, pathQuery, searchesAllTime, STATES } from "./core/query";
 import { pathYear } from "./core/year";
+import { openingReview, type ReviewRange, type ReviewTab } from "./core/remember";
 import { heatmap } from "./heat";
 import { PathPicker } from "./picker";
 import { dot, paintPath, pathText, ratingMark, totalsTree, worthLine } from "./render";
-import { clickable, dayMenu, entryTableRow, gapTableRow, onMenu, overlapMenu, rowKeys, tableCell } from "./rows";
+import { addPathItems, clickable, dayMenu, entryTableRow, gapTableRow, onMenu, overlapMenu, rowKeys, tableCell } from "./rows";
 import { recentTags } from "./tags";
 import { tagsOf } from "./core/tags";
 import { colourDot, tagColour } from "./colours";
@@ -30,8 +31,8 @@ type HoursPluginType = HoursPlugin;
 
 export const REVIEW_VIEW = "hours-review";
 
-type Range = "day" | "week" | "month";
-export type Tab = "diary" | "worth" | "where" | "gaps" | "goals" | "year";
+type Range = ReviewRange;
+export type Tab = ReviewTab;
 
 export const TABS: [Tab, string, string][] = [
 	["diary", "Diary", "notebook-text"],
@@ -138,6 +139,19 @@ export class ReviewView extends ItemView {
 		private plugin: HoursPlugin,
 	) {
 		super(leaf);
+		// A new Review opens on the view and range picked last; a restored tab's own state wins (setState).
+		const p = openingReview(plugin.prefs, plugin.store.rows.some((r) => !r.archived && parseGoal(r.goal)));
+		this.tab = p.reviewTab;
+		this.range = p.reviewRange;
+	}
+
+	/** Keeps the view and range just picked for the next Review. */
+	private remember() {
+		const p = this.plugin.prefs;
+		if (p.reviewTab === this.tab && p.reviewRange === this.range) return;
+		p.reviewTab = this.tab;
+		p.reviewRange = this.range;
+		void this.plugin.savePrefs();
 	}
 
 	getViewType() {
@@ -181,10 +195,7 @@ export class ReviewView extends ItemView {
 						.setTitle(label)
 						.setIcon(ic)
 						.setChecked(t === this.tab)
-						.onClick(() => {
-							this.tab = t;
-							void this.draw();
-						}),
+						.onClick(() => this.setTab(t)),
 				);
 			menuUnder(el, m);
 		});
@@ -288,6 +299,7 @@ export class ReviewView extends ItemView {
 	setTab(t: Tab) {
 		this.dropPicks();
 		this.tab = t;
+		this.remember();
 		void this.draw();
 	}
 
@@ -295,6 +307,7 @@ export class ReviewView extends ItemView {
 		this.dropPicks();
 		if (this.tab === "year") this.tab = "diary";
 		this.range = r;
+		this.remember();
 		void this.draw();
 	}
 
@@ -365,17 +378,17 @@ export class ReviewView extends ItemView {
 	}
 
 	/** Shows one path's entries in the diary, for the range on screen. */
-	private showPath(path: string) {
+	showPath(path: string) {
 		this.tab = "diary";
 		const q = pathQuery(path);
 		this.searchInput.value = q;
 		this.setQuery(q);
 	}
 
-	/** "Show in diary" for a path, on right-click. */
+	/** A path's menu on right-click: the same items in the same order as in Today, with Show in diary. */
 	private pathMenu(path: string, at: { x: number; y: number }) {
 		const m = new Menu();
-		m.addItem((i) => i.setTitle("Show in diary").setIcon("notebook-text").onClick(() => this.showPath(path)));
+		addPathItems(m, this.plugin, path, at, { start: () => void this.plugin.startPath(path, 0, { undo: true }), show: () => this.showPath(path) });
 		m.showAtPosition(at);
 		return m;
 	}

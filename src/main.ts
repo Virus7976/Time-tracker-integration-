@@ -19,6 +19,7 @@ import { mayHaveConflict } from "./core/conflict";
 import { addTag, tagsOf } from "./core/tags";
 import { TimeStore, WAITING_PATH, type Started, type Was } from "./core/store";
 import { addDays, clock, DAY, dayName, duration, hhmm, minuteOf, ymd } from "./core/time";
+import { DEFAULT_REVIEW, fitReview, type ReviewRange, type ReviewTab } from "./core/remember";
 import { HoursApi } from "./api";
 import { HoursBlock } from "./block";
 import { EntryModal } from "./edit";
@@ -55,9 +56,12 @@ export interface Prefs {
 	syncAfterTimer: boolean;
 	/** Where the Windows task switcher was last saved, so it can be kept up to date ("" = never saved). */
 	switcherPath: string;
+	/** The Review view and range last picked: a new Review opens on them. */
+	reviewTab: ReviewTab;
+	reviewRange: ReviewRange;
 }
 
-export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, weekStart: 1, syncAfterTimer: true, switcherPath: "" };
+export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, weekStart: 1, syncAfterTimer: true, switcherPath: "", ...DEFAULT_REVIEW };
 
 function fitPrefs(raw: unknown): Prefs {
 	const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -68,6 +72,7 @@ function fitPrefs(raw: unknown): Prefs {
 		weekStart: o["weekStart"] === 0 ? 0 : 1,
 		syncAfterTimer: typeof o["syncAfterTimer"] === "boolean" ? o["syncAfterTimer"] : DEFAULT_PREFS.syncAfterTimer,
 		switcherPath: typeof o["switcherPath"] === "string" ? o["switcherPath"] : DEFAULT_PREFS.switcherPath,
+		...fitReview(o),
 	};
 }
 
@@ -1082,6 +1087,21 @@ export default class HoursPlugin extends Plugin {
 		const days = buildDays(dates, { entries, aliases: store.aliases, now });
 		this.allDaysCache = { key, days };
 		return [...days];
+	}
+
+	/** Opens Review on one path's entries, for the range it shows. */
+	async reviewPath(path: string) {
+		await this.openReview();
+		const v = this.app.workspace.getLeavesOfType(REVIEW_VIEW)[0]?.view;
+		if (v instanceof ReviewView) v.showPath(path);
+	}
+
+	/** Archive hides a path from the picker and keeps its history; Undo puts it back. */
+	async archivePath(path: string, archived: boolean) {
+		const before = this.store.row(path);
+		await this.store.saveRow({ ...before, archived });
+		this.changed();
+		this.undoNotice(archived ? `Archived ${path}. It is out of the picker.` : `${path} is in the picker again.`, () => this.store.saveRow({ ...this.store.row(path), archived: before.archived }));
 	}
 
 	/** Opens Review on one day. */

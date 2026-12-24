@@ -4,6 +4,7 @@ import type { KeyName } from "./core/day";
 import { cleanDevice } from "./core/doc";
 import { templatePath } from "./core/daily";
 import { keyOf } from "./core/paths";
+import { pathStats, statLine, type PathStat } from "./core/pathStats";
 import { SHARED_PATH, type Shared, type StorageMode } from "./core/shared";
 import { WAITING_PATH } from "./core/store";
 import { shownHex } from "./render";
@@ -26,6 +27,9 @@ const TYPED: (keyof Shared)[] = ["dailyFolder", "dailyFormat", "dailyTemplate", 
 
 export class HoursSettingTab extends PluginSettingTab {
 	private timers = new Map<string, { id: number; fn: () => void }>();
+	/** Each path's time and last day, read once per visit to Settings (null until read). */
+	private stats: Map<string, PathStat> | null = null;
+	private statsLoading = false;
 
 	constructor(
 		app: App,
@@ -265,7 +269,23 @@ export class HoursSettingTab extends PluginSettingTab {
 		return out;
 	}
 
+	/** Reads every path's history once, then redraws the list with it. */
+	private loadStats() {
+		if (this.stats || this.statsLoading) return;
+		this.statsLoading = true;
+		void this.plugin
+			.allDays()
+			.then((days) => {
+				this.stats = pathStats(days);
+				this.update();
+			})
+			.catch(() => (this.stats = new Map()))
+			.finally(() => (this.statsLoading = false));
+	}
+
 	private pathItems(): SettingDefinition[] {
+		this.loadStats();
+		const today = this.store.nowPoint().date;
 		const all = new Map<string, string>();
 		for (const r of this.store.rows) all.set(keyOf(r.path), r.path);
 		for (const p of this.store.knownPaths()) if (!all.has(keyOf(p))) all.set(keyOf(p), p);
@@ -274,7 +294,8 @@ export class HoursSettingTab extends PluginSettingTab {
 			.map((path): SettingDefinition => {
 				const row = this.store.row(path);
 				const goal = parseGoal(row.goal);
-				const desc = [goal ? `Goal: ${goalWords(goal)}` : "", row.archived ? "Archived" : "", row.aliases.length ? `Was: ${row.aliases.join(", ")}` : ""].filter(Boolean).join(" · ");
+				const stat = this.stats ? statLine(this.stats.get(keyOf(path)), today) : "";
+				const desc = [stat, goal ? `Goal: ${goalWords(goal)}` : "", row.archived ? "Archived" : "", row.aliases.length ? `Was: ${row.aliases.join(", ")}` : ""].filter(Boolean).join(" · ");
 				return {
 					name: path,
 					id: `path:${keyOf(path)}`,
@@ -312,11 +333,7 @@ export class HoursSettingTab extends PluginSettingTab {
 							b
 								.setIcon(row.archived ? "archive-restore" : "archive")
 								.setTooltip(row.archived ? "Show in the picker again" : "Archive: hide from the picker, keep its history")
-								.onClick(async () => {
-									await this.store.saveRow({ ...this.store.row(path), archived: !row.archived });
-									this.plugin.changed();
-									this.update();
-								}),
+								.onClick(() => void this.plugin.archivePath(path, !row.archived).then(() => this.update())),
 						);
 					},
 				};
@@ -372,6 +389,7 @@ export class HoursSettingTab extends PluginSettingTab {
 	hide(): void {
 		const pending = [...this.timers.values()];
 		this.timers.clear();
+		this.stats = null;
 		for (const t of pending) {
 			window.clearTimeout(t.id);
 			t.fn();

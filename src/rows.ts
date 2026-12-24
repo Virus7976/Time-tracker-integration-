@@ -4,6 +4,7 @@ import type { DayEntry, Gap } from "./core/day";
 import { formatLine } from "./core/line";
 import { joinOf, keepTrims, samePath, trimWords, type Overlap } from "./core/overlaps";
 import { isUnder, keyOf } from "./core/paths";
+import { pathMenuItems, type PathAction } from "./core/pathMenu";
 import { tagsOf } from "./core/tags";
 import { addDays, duration, hhmm } from "./core/time";
 import { EntryModal } from "./edit";
@@ -129,21 +130,40 @@ export function dayMenu(plugin: HoursPlugin, date: string, at: { x: number; y: n
 	return m;
 }
 
-/** A path's menu (a Recent row): start it, or rename it. `onStart` runs just before it starts. */
+/**
+ * The path part of a menu, the same order everywhere (see pathMenuItems): Start, Show, Colour, Goal, Rename,
+ * Archive. `show` replaces Show in Review (Review passes its own "Show in diary").
+ */
+export function addPathItems(
+	m: Menu,
+	plugin: HoursPlugin,
+	path: string,
+	at: { x: number; y: number },
+	o: { start?: () => void; show?: () => void; back?: HTMLElement | null } = {},
+): void {
+	const row = plugin.store.row(path);
+	const go: Record<PathAction, () => void> = {
+		start: () => o.start?.(),
+		show: () => (o.show ? o.show() : void plugin.reviewPath(path)),
+		colour: () => pathColourMenu(plugin, path, at, o.back),
+		goal: () => void plugin.setGoal(path),
+		rename: () => renamePath(plugin, path),
+		archive: () => void plugin.archivePath(path, !row.archived),
+	};
+	for (const it of pathMenuItems({ start: !!o.start, inReview: !!o.show, hasGoal: !!row.goal, archived: row.archived }))
+		m.addItem((i) => i.setTitle(it.title).setIcon(it.icon).onClick(go[it.id]));
+}
+
+/** A path's menu (a Recent row): start it, see it, change it. `onStart` runs just before it starts. */
 export function pathMenu(plugin: HoursPlugin, path: string, at: { x: number; y: number }, back?: HTMLElement | null, onStart?: () => void): Menu {
 	const m = new Menu();
-	m.addItem((i) =>
-		i
-			.setTitle("Start")
-			.setIcon("play")
-			.onClick(() => {
-				onStart?.();
-				void plugin.startPath(path, 0, { undo: true });
-			}),
-	);
-	m.addItem((i) => i.setTitle("Colour…").setIcon("palette").onClick(() => pathColourMenu(plugin, path, at, back)));
-	m.addItem((i) => i.setTitle(plugin.store.row(path).goal ? "Change goal…" : "Set goal…").setIcon("target").onClick(() => void plugin.setGoal(path)));
-	m.addItem((i) => i.setTitle("Rename path everywhere…").setIcon("pencil-line").onClick(() => renamePath(plugin, path)));
+	addPathItems(m, plugin, path, at, {
+		back,
+		start: () => {
+			onStart?.();
+			void plugin.startPath(path, 0, { undo: true });
+		},
+	});
 	m.showAtPosition(at);
 	return m;
 }
@@ -307,9 +327,7 @@ export function entryMenu(plugin: HoursPlugin, e: DayEntry, at: { x: number; y: 
 	m.addItem((i) => i.setTitle("Open note").setIcon("file-text").onClick(() => void openEntry(plugin, e)));
 	m.addSeparator();
 	m.addItem((i) => i.setTitle("Change path…").setIcon("folder-input").onClick(() => changePath(plugin, e)));
-	m.addItem((i) => i.setTitle("Rename path everywhere…").setIcon("pencil-line").onClick(() => renamePath(plugin, e.shown)));
-	m.addItem((i) => i.setTitle("Colour…").setIcon("palette").onClick(() => pathColourMenu(plugin, e.shown, at)));
-	m.addItem((i) => i.setTitle(plugin.store.row(e.shown).goal ? "Change goal…" : "Set goal…").setIcon("target").onClick(() => void plugin.setGoal(e.shown)));
+	addPathItems(m, plugin, e.shown, at);
 	if (scale !== "off") {
 		m.addSeparator();
 		const now = choiceFor(e.rating, scale);
