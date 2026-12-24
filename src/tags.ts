@@ -140,9 +140,9 @@ export class TagPicker extends SuggestModal<TagItem> {
 		super(app);
 		this.setPlaceholder("Add tag");
 		this.setInstructions([
-			{ command: "↑↓", purpose: "to move" },
-			{ command: "↵", purpose: "to add" },
-			{ command: "esc", purpose: "to close" },
+			{ command: "↑↓", purpose: "move" },
+			{ command: "↵", purpose: "add" },
+			{ command: "esc", purpose: "close" },
 		]);
 		this.limit = 50;
 		this.emptyStateText = "Type a tag.";

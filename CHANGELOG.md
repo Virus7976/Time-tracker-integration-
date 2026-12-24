@@ -44,6 +44,16 @@
 - Review commands: earlier, later, go to today, search, day, week, month, and each view by name.
 - In Review, `/` searches, and `[` and `]` go earlier and later.
 
+**Says which day, and what to do next.**
+
+- Editing or adding an entry that is not today says its day in the title: "Edit entry · yesterday", "Edit entry · Tue 22 Dec".
+- Delete entry? says the day too when it is not today, and the Undo notice says which one went: "Deleted Math 13:00 – 14:10 yesterday."
+- An empty Review offers the one next step: Go to today when the dates on screen are over, Start… when they hold today, Clear search when the search finds nothing.
+- Ratings off: Worth it has a Turn on ratings button. Nothing rated yet: it says how to rate.
+- The key hints in the path, tag and move pickers read like the other Obsi plugins: "↵ start", "esc close".
+- Insert report block is now Insert live block, the words the Insert tracked time… picker uses.
+- Weeks start on, Folder and Round to say what they change.
+
 **From the last round, not released before.**
 
 - Overlaps in Today: when two entries claim the same minutes, keep either one whole or join them, with Undo.

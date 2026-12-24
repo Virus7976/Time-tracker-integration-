@@ -18,7 +18,7 @@ import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
 import { mayHaveConflict } from "./core/conflict";
 import { addTag, tagsOf } from "./core/tags";
 import { TimeStore, WAITING_PATH, type Started, type Was } from "./core/store";
-import { addDays, clock, DAY, duration, hhmm, minuteOf, ymd } from "./core/time";
+import { addDays, clock, DAY, dayName, duration, hhmm, minuteOf, ymd } from "./core/time";
 import { HoursApi } from "./api";
 import { HoursBlock } from "./block";
 import { EntryModal } from "./edit";
@@ -683,13 +683,17 @@ export default class HoursPlugin extends Plugin {
 
 	/** Deletes an entry after one question, then offers Undo. The same from every menu and the edit box. */
 	async deleteEntry(e: DayEntry): Promise<boolean> {
-		const ok = await confirm(this.app, { title: "Delete entry?", body: `${e.shown} · ${rangeText(e)} · ${duration(e.min)}`, ok: "Delete", warning: true });
+		// Which day it is on, unless today: from Review or a block it could be any day.
+		const today = this.store.nowPoint().date;
+		const on = e.date === today ? "" : ` · ${dayName(e.date, today)}`;
+		const ok = await confirm(this.app, { title: "Delete entry?", body: `${e.shown} · ${rangeText(e)} · ${duration(e.min)}${on}`, ok: "Delete", warning: true });
 		if (ok !== "ok") return false;
 		try {
 			const was = await this.store.remove(e.date, e.id);
 			this.changed();
 			// The exact line back, in the file it was in (an archive entry back in its "Imported from" file).
-			this.undoNotice(`Deleted ${e.shown}.`, () => (was ? this.store.undo(was) : this.store.restore(e)));
+			const day = dayName(e.date, today);
+			this.undoNotice(`Deleted ${e.shown} ${rangeText(e)}${!on ? "" : day === "yesterday" ? " yesterday" : ` on ${day}`}.`, () => (was ? this.store.undo(was) : this.store.restore(e)));
 		} catch (x) {
 			new Notice(`Could not delete: ${x instanceof Error ? x.message : String(x)}`);
 			return false;
@@ -1317,7 +1321,7 @@ export default class HoursPlugin extends Plugin {
 				if (!checking) void this.insertSummary(editor, ctx, span);
 				return true;
 			} });
-		this.addCommand({ id: "insert-block", name: "Insert report block", editorCallback: (editor) => putBlock(editor, "```hours\n\n```", "```hours\n".length) });
+		this.addCommand({ id: "insert-block", name: "Insert live block", editorCallback: (editor) => putBlock(editor, "```hours\n\n```", "```hours\n".length) });
 		// One picker for all of the above and more: a day, week, month, path, tag or search, as text or live.
 		this.addCommand({ id: "insert", name: "Insert tracked time…", editorCheckCallback: (checking, editor, ctx) => {
 			if (!this.ready) return false;

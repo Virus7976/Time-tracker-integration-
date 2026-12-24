@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseTimeText } from "../src/core/time";
+import { dayName, parseTimeText } from "../src/core/time";
 import { Aliases, pathStatus, rankPaths, type PathPool, type PathRow } from "../src/core/paths";
 
 test("times as people type them", () => {
@@ -71,4 +71,15 @@ test("ranking: recents first with no query, best match then recent when typing, 
 
 	const arch = rankPaths("old", p);
 	assert.deepEqual(arch.map((c) => [c.path, c.isNew, c.archived]), [["old", false, true]], "an archived path typed in full can still be picked");
+});
+
+test("dayName: today, yesterday and tomorrow in words, other days with their weekday, the year only when it differs", () => {
+	assert.equal(dayName("2026-12-23", "2026-12-23"), "today");
+	assert.equal(dayName("2026-12-22", "2026-12-23"), "yesterday");
+	assert.equal(dayName("2027-01-01", "2026-12-31"), "tomorrow");
+	assert.equal(dayName("2026-12-31", "2027-01-01"), "yesterday", "across a new year");
+	const far = dayName("2026-12-01", "2026-12-23");
+	assert.ok(far.includes("1") && !far.includes("2026"), far);
+	assert.ok(dayName("2025-12-01", "2026-12-23").includes("2025"), "another year says its year");
+	assert.equal(dayName("not a date", "2026-12-23"), "not a date");
 });

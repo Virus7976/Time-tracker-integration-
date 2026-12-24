@@ -96,15 +96,15 @@ export class PathPicker extends SuggestModal<Item> {
 		this.exact = opts.exact ?? false;
 		this.setPlaceholder(opts.placeholder ?? "Start what? Type a path, like School/Math");
 		this.setInstructions([
-			{ command: "↑↓", purpose: "to move" },
-			{ command: "↵", purpose: opts.verb ?? "to start" },
+			{ command: "↑↓", purpose: "move" },
+			{ command: "↵", purpose: opts.verb ?? "start" },
 			...(this.allowAgo
 				? [
-						{ command: "-15", purpose: "at the end: 15 min ago" },
-						{ command: "13:00-14:10", purpose: "to add a block" },
+						{ command: "-15", purpose: "at the end: start 15m ago" },
+						{ command: "13:00-14:10", purpose: "add a block" },
 					]
 				: []),
-			{ command: "esc", purpose: "to close" },
+			{ command: "esc", purpose: "close" },
 		]);
 		this.modalEl.addClass("hours-picker");
 		this.limit = 50;

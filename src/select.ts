@@ -247,7 +247,7 @@ export function pathPicked(plugin: HoursPlugin): void {
 	new PathPicker(plugin.app, plugin, (r) => r.path && void plugin.changeMany(list, () => ({ path: r.path }), `Moved ${list.length} entries to ${r.path}.`), {
 		allowAgo: false,
 		placeholder: `Change ${list.length} entries to…`,
-		verb: "to change",
+		verb: "change",
 		newWord: "New: ",
 	}).open();
 }
@@ -279,10 +279,10 @@ class ShiftPicker extends SuggestModal<number> {
 		super(app);
 		this.setPlaceholder(`Move ${list.length} entries by… (-15, 1h later)`);
 		this.setInstructions([
-			{ command: "↑↓", purpose: "to move" },
-			{ command: "↵", purpose: "to move them" },
+			{ command: "↑↓", purpose: "move" },
+			{ command: "↵", purpose: "move them" },
 			{ command: "-20", purpose: "or 1h 30m later" },
-			{ command: "esc", purpose: "to close" },
+			{ command: "esc", purpose: "close" },
 		]);
 	}
 

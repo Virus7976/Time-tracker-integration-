@@ -7,7 +7,7 @@ import { ButtonComponent, Modal, Scope, Setting, type App } from "obsidian";
 import type { DayEntry } from "./core/day";
 import { cleanPath, pathStatus } from "./core/paths";
 import { joinNote, tagsOf, withoutTags } from "./core/tags";
-import { DAY, duration, hhmm, parseTimeText } from "./core/time";
+import { DAY, dayName, duration, hhmm, parseTimeText } from "./core/time";
 import { PathSuggest } from "./picker";
 import { choiceFor, ratingChoices } from "./render";
 import { tagChips } from "./tags";
@@ -78,7 +78,10 @@ export class EntryModal extends Modal {
 	onOpen(): void {
 		const { contentEl } = this;
 		this.modalEl.addClass("hours-edit");
-		this.setTitle(this.entry ? "Edit entry" : "Add entry");
+		// The day is in the title whenever it is not today: from Review or a block it could be any day.
+		const today = this.plugin.store.nowPoint().date;
+		const verb = this.entry ? "Edit entry" : "Add entry";
+		this.setTitle(this.d.date === today ? verb : `${verb} · ${dayName(this.d.date, today)}`);
 		const scale = this.plugin.store.shared.rating;
 
 		// ---- Path: suggests the paths you have as you type, and says when a typed one is new.

@@ -30,6 +30,21 @@ export function addDays(date: string, n: number): string {
 	return ymd(d);
 }
 
+/**
+ * A day the way you would say it: "today", "yesterday", "tomorrow", else "Tue 22 Dec" (with the year when it
+ * is not this year's). For a row or a question that would otherwise not say which day.
+ */
+export function dayName(date: string, today: string): string {
+	if (date === today) return "today";
+	if (date === addDays(today, -1)) return "yesterday";
+	if (date === addDays(today, 1)) return "tomorrow";
+	const d = parseYmd(date);
+	if (!d) return date;
+	const o: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" };
+	if (date.slice(0, 4) !== today.slice(0, 4)) o.year = "numeric";
+	return d.toLocaleDateString(undefined, o);
+}
+
 /** Whole days from a to b (b - a). */
 export function daysBetween(a: string, b: string): number {
 	const x = parseYmd(a), y = parseYmd(b);

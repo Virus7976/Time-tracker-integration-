@@ -31,7 +31,7 @@ export function editEntry(plugin: HoursPlugin, e: DayEntry): void {
 export function fillGap(plugin: HoursPlugin, date: string, g: Gap): void {
 	new PathPicker(plugin.app, plugin, (r) => void plugin.addBlock(r.path, g.start, g.end, date), {
 		allowAgo: false,
-		verb: "to fill",
+		verb: "fill",
 		newWord: "New: ",
 		placeholder: `What were you doing ${hhmm(g.start)} – ${hhmm(g.end)}?`,
 	}).open();
@@ -53,7 +53,7 @@ export function changePath(plugin: HoursPlugin, e: DayEntry): void {
 				})
 				.catch((x) => new Notice(`Could not change: ${x instanceof Error ? x.message : String(x)}`));
 		},
-		{ allowAgo: false, placeholder: `Change ${e.shown} ${rangeText(e)} to…`, verb: "to change", newWord: "New: " },
+		{ allowAgo: false, placeholder: `Change ${e.shown} ${rangeText(e)} to…`, verb: "change", newWord: "New: " },
 	).open();
 }
 
@@ -67,7 +67,7 @@ export function renamePath(plugin: HoursPlugin, from: string, after?: () => void
 		plugin.app,
 		plugin,
 		(r) => void renameTo(plugin, from, r.path).then((done) => done && after?.()),
-		{ allowAgo: false, placeholder: `Rename ${from} to…`, verb: "to rename", newWord: "Rename to ", exact: true },
+		{ allowAgo: false, placeholder: `Rename ${from} to…`, verb: "rename", newWord: "Rename to ", exact: true },
 	).open();
 }
 

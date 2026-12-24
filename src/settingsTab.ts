@@ -158,7 +158,7 @@ export class HoursSettingTab extends PluginSettingTab {
 					{ name: "Device name", desc: "This device's entries are kept under this name. If you track on more than one device, give each its own name.", control: { type: "text", key: "device", placeholder: "desk" } },
 					{ name: "Timer in the status bar", desc: "Shows what runs and for how long. Click it to switch.", control: { type: "toggle", key: "statusBar" } },
 					{ name: "Sync after changes", desc: "Pushes your vault with Obsidian Git once you are done: 20 seconds after your last change to an entry, a path or a setting, here or from the Windows switcher. Your phone then has it when you open ObsiTime.", visible: () => this.plugin.hasGit(), control: { type: "toggle", key: "syncAfterTimer" } },
-					{ name: "Weeks start on", control: { type: "dropdown", key: "weekStart", options: { "1": "Monday", "0": "Sunday" } } },
+					{ name: "Weeks start on", desc: "For Review's week view, week summaries, week goals and the hours block.", control: { type: "dropdown", key: "weekStart", options: { "1": "Monday", "0": "Sunday" } } },
 					{
 						name: "Windows task switcher",
 						desc: "A small always-on-top window to start, switch and stop timers from any app. Needs AutoHotkey v2. Hours keeps the saved file up to date.",
@@ -202,7 +202,7 @@ export class HoursSettingTab extends PluginSettingTab {
 							);
 						},
 					},
-					{ name: "Folder", visible: () => !daily(), control: { type: "text", key: "folder", placeholder: "Obsi/ObsiTime" } },
+					{ name: "Folder", desc: "Where the month or year files go. Made when missing.", visible: () => !daily(), control: { type: "text", key: "folder", placeholder: "Obsi/ObsiTime" } },
 					{ name: "File name", desc: "A date format. 2026-12 for YYYY-MM.", visible: () => s().storage === "month", control: { type: "text", key: "monthName", placeholder: "YYYY-MM" } },
 					{ name: "File name", id: "yearName", desc: "A date format. 2026 for YYYY.", visible: () => s().storage === "year", control: { type: "text", key: "yearName", placeholder: "YYYY" } },
 					{ name: "Show entries in the note", desc: "Off: entries are kept in a hidden comment, so the note shows only the totals and the hours block.", control: { type: "toggle", key: "listEntries" } },
@@ -222,7 +222,7 @@ export class HoursSettingTab extends PluginSettingTab {
 					{ name: "Key prefix", desc: "time-total, time-school and so on.", visible: () => daily() && s().totals, control: { type: "text", key: "keyPrefix", placeholder: "time-" } },
 					...KEYS.map(([k, name, desc]): SettingDefinition => ({ name, desc, visible: () => daily() && s().totals, control: { type: "toggle", key: `key.${k}` } })),
 					{ name: "Path depth", desc: "1: time-school. 2: also time-school-math.", visible: () => daily() && s().totals, control: { type: "dropdown", key: "keyDepth", options: { "1": "1", "2": "2", "3": "3", "4": "4" } } },
-					{ name: "Round to", visible: () => daily() && s().totals, control: { type: "dropdown", key: "rounding", options: { "1": "1 minute", "5": "5 minutes", "15": "15 minutes" } } },
+					{ name: "Round to", desc: "Only the totals written here. Entries keep the exact minute.", visible: () => daily() && s().totals, control: { type: "dropdown", key: "rounding", options: { "1": "1 minute", "5": "5 minutes", "15": "15 minutes" } } },
 				],
 			},
 			{

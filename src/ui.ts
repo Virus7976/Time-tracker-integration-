@@ -38,7 +38,7 @@ export function askText(app: App, o: { title: string; value?: string; placeholde
 			m.close();
 		};
 		m.setTitle(o.title);
-		const input = m.contentEl.createEl("input", { cls: "hours-text-input", attr: { type: "text", placeholder: o.placeholder ?? "" } });
+		const input = m.contentEl.createEl("input", { cls: "hours-text-input", attr: { type: "text", placeholder: o.placeholder ?? "", enterkeyhint: "done" } });
 		input.value = o.value ?? "";
 		input.addEventListener("keydown", (ev) => {
 			if (ev.key === "Enter" && !ev.isComposing) {

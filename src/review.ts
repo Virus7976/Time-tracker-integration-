@@ -7,7 +7,7 @@
  * file groups (folding tree rows, a flair at the end); the list keeps to the note width when "Readable
  * line length" is on.
  */
-import { AbstractInputSuggest, Component, ItemView, Menu, prepareFuzzySearch, setIcon, setTooltip, type App, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { AbstractInputSuggest, Component, ItemView, Menu, Notice, prepareFuzzySearch, setIcon, setTooltip, type App, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { filterDay } from "./core/blockOptions";
 import { compareRanges, compareWords, priorName, priorOf, signed, type Range as Span } from "./core/compare";
 import { newestFirst, sumDays, type Day, type DayEntry } from "./core/day";
@@ -423,15 +423,40 @@ export class ReviewView extends ItemView {
 		this.showCount("");
 		this.searchCount.setText("");
 		if (tab === "diary") this.diary(days, words, filtering);
-		else if (tab === "worth") this.worth(days);
+		else if (tab === "worth") this.worth(days, filtering);
 		else if (tab === "where") this.where(days, from, to, filtering, gen);
-		else if (tab === "gaps") this.gaps(days);
+		else if (tab === "gaps") this.gaps(days, filtering);
 		else if (tab === "year") this.year(days, from);
 		else await this.goals(days, gen);
 	}
 
-	private empty(text: string) {
-		this.body.createDiv({ cls: "search-empty-state hours-empty", text });
+	/** An empty view: what is missing, and the one step that fills it when there is one. */
+	private empty(text: string, action?: { label: string; go: () => void }) {
+		const el = this.body.createDiv({ cls: "search-empty-state hours-empty" });
+		el.createDiv({ text });
+		if (action) el.createEl("button", { cls: "hours-empty-action", text: action.label }).addEventListener("click", action.go);
+	}
+
+	/**
+	 * Nothing to show: with a search on, a way to clear it; in dates that are over or yet to come, a way back to
+	 * today; in dates that hold today, Start….
+	 */
+	private nothing(filtering: boolean) {
+		if (filtering) {
+			this.empty("No entries match the search.", {
+				label: "Clear search",
+				go: () => {
+					this.searchInput.value = "";
+					this.setQuery("");
+				},
+			});
+			return;
+		}
+		const [from, to] = this.span();
+		const today = this.plugin.store.nowPoint().date;
+		const text = this.range === "day" ? "Nothing tracked this day." : "Nothing tracked in these dates.";
+		if (today < from || today > to) this.empty(text, { label: "Go to today", go: () => this.goToday() });
+		else this.empty(text, { label: "Start…", go: () => this.plugin.pick() });
 	}
 
 	/** A Bases table header row: the column names with their icons. Sticks to the top as it scrolls. */
@@ -494,7 +519,7 @@ export class ReviewView extends ItemView {
 		this.showCount(filtering ? `${n} ${n === 1 ? "entry" : "entries"} on ${shown.length} ${shown.length === 1 ? "day" : "days"}` : n ? `${n} ${n === 1 ? "entry" : "entries"} · ${duration(total)}` : "");
 		if (filtering) this.searchCount.setText(n ? `${n} ${n === 1 ? "result" : "results"}` : "No results");
 		if (!shown.length) {
-			this.empty(filtering ? "No entries match." : "Nothing tracked in this time.");
+			this.nothing(filtering);
 			return;
 		}
 		const key = `${this.query}|${this.range}|${this.anchor}`;
@@ -527,20 +552,27 @@ export class ReviewView extends ItemView {
 		}
 	}
 
-	private worth(days: Day[]) {
+	private worth(days: Day[], filtering: boolean) {
 		const s = sumDays(days);
 		const scale = this.plugin.store.shared.rating;
 		if (scale === "off") {
-			this.empty("Ratings are off in Settings → Hours.");
+			this.empty("Ratings are off.", {
+				label: "Turn on ratings",
+				go: () =>
+					void this.plugin.store.setSetting("rating", "faces").then(
+						() => this.plugin.changed(),
+						(e: unknown) => new Notice(`Could not turn on ratings: ${e instanceof Error ? e.message : String(e)}`),
+					),
+			});
 			return;
 		}
 		if (!s.total) {
-			this.empty("Nothing tracked in this time.");
+			this.nothing(filtering);
 			return;
 		}
 		if (!s.rated) {
 			this.showCount(`${duration(s.total)} tracked`);
-			this.empty("Rate entries to see this.");
+			this.empty("Nothing rated in these dates yet. Right-click an entry to rate it, or answer \"How was it?\" after a stop.");
 			return;
 		}
 		this.showCount(`${duration(s.rated)} of ${duration(s.total)} rated`);
@@ -597,7 +629,7 @@ export class ReviewView extends ItemView {
 	private where(days: Day[], from: string, to: string, filtering: boolean, gen: number) {
 		const s = sumDays(days);
 		if (!s.total) {
-			this.empty("Nothing tracked in this time.");
+			this.nothing(filtering);
 			return;
 		}
 		this.showCount(`${duration(s.total)} tracked`);
@@ -659,7 +691,7 @@ export class ReviewView extends ItemView {
 		}
 	}
 
-	private gaps(days: Day[]) {
+	private gaps(days: Day[], filtering: boolean) {
 		const s = sumDays(days);
 		this.showCount(`${duration(s.untracked)} not tracked`);
 		this.overlaps(days);
@@ -667,7 +699,8 @@ export class ReviewView extends ItemView {
 		if (!shown.length) {
 			if (this.body.querySelector(".hours-overlaps")) return;
 			const tracked = days.some((d) => d.entries.length);
-			this.empty(tracked ? "No gaps." : this.range === "day" ? "Nothing tracked this day." : "Nothing tracked in this time.");
+			if (tracked) this.empty("No gaps.");
+			else this.nothing(filtering);
 			return;
 		}
 		const table = this.table("gaps", [
@@ -820,7 +853,7 @@ export class ReviewView extends ItemView {
 			new PathPicker(this.app, this.plugin, (r) => {
 				this.yearPath = r.path;
 				void this.draw();
-			}, { allowAgo: false, placeholder: "Show which path?", verb: "to show", newWord: "", noNew: true }).open(),
+			}, { allowAgo: false, placeholder: "Show which path?", verb: "show", newWord: "", noNew: true }).open(),
 		);
 		if (this.yearPath) onMenu(pick, (at) => {
 			const m = new Menu();

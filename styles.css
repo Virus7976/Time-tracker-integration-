@@ -26,6 +26,11 @@
 	font-size: var(--font-ui-small);
 	padding: var(--size-4-2) 0;
 }
+/* The one next step under an empty view: Go to today, Clear search, Start…. */
+.hours-empty-action {
+	margin-top: var(--size-4-2);
+	min-height: var(--hours-tap);
+}
 .hours-bad {
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);

@@ -110,7 +110,7 @@ How it avoids merge conflicts: [obsi-core/docs/gitsync.md](https://github.com/Vi
 | **Open today's note** | Opens the note today's entries are in. |
 | **Day off today: no phone reminders** | Only with the ObsiTime phone app: it sends no reminders today. Run it again to undo. |
 | **Insert day summary** | Writes "Tracked today" into the note at the cursor, as plain text: the total, Good time, each top path with its biggest parts, and tags. In a daily note it is that day. **Insert week summary** and **Insert month summary** do the same for the week or month, with each goal and the days it was hit. |
-| **Insert report block** | Puts an empty `hours` block at the cursor. |
+| **Insert live block** | Puts an empty `hours` block at the cursor: it shows the note's day, kept up to date. Type options inside it. |
 | **Insert tracked time…** | One list of what to put in the note: today, yesterday, this or last week or month (that day, week or month in a daily note), any path, any tag, a date you type like `2026-12-01` or `2026-12`, or a search for anything you type. Enter writes it as plain text; Shift+Enter puts in a live `hours` block that keeps up as you track. A path, a tag or a search covers the last 30 days and its text lists the days, each a link to its daily note. A search's text covers all time; its block, the last year. |
 | **Find when…** | Search every entry ever, the same search as Review: words, `#tags`, `path:`, `after:` and the rest. Newest first. Enter opens that day in Review, Ctrl+Enter (Cmd+Enter) its daily note, and Shift+Enter puts a link to that daily note at the cursor. |
 | **Merge entries from conflict copies** | Brings entries back from sync conflict copies, then moves the copies to the trash. Only offered when there are copies. |
