@@ -1,6 +1,6 @@
 # What's new
 
-## Not released yet
+## 0.5.0
 
 **Everything the phone does with your time, at the desk too.**
 
