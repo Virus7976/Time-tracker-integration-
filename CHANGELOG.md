@@ -1,6 +1,6 @@
 # What's new
 
-## Not released yet
+## 0.6.0 (24 Dec 2026)
 
 - Sidebar Jump drives every row in Today and Review: Enter opens the row itself, `{` and `}` jump between days and sections, `h` and `l` fold them, and it starts on what runs now.
 - A [[link]] in an entry's note opens that note, like a link in a note does. Ctrl+click (Cmd+click) opens it in a new tab.
