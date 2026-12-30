@@ -1,6 +1,6 @@
 # What's new
 
-## Not released yet
+## 0.6.1 (30 Dec 2026)
 
 - Edit entry fixes a run left on overnight: type the real end time and, when it is after the start, the entry ends the same day. "End the same day" beside the length does it in one tap.
 
