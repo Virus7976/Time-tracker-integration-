@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dayName, parseTimeText } from "../src/core/time";
+import { dayName, endAt, parseTimeText } from "../src/core/time";
 import { Aliases, pathStatus, rankPaths, type PathPool, type PathRow } from "../src/core/paths";
 
 test("times as people type them", () => {
@@ -82,4 +82,17 @@ test("dayName: today, yesterday and tomorrow in words, other days with their wee
 	assert.ok(far.includes("1") && !far.includes("2026"), far);
 	assert.ok(dayName("2025-12-01", "2026-12-23").includes("2025"), "another year says its year");
 	assert.equal(dayName("not a date", "2026-12-23"), "not a date");
+});
+
+// A run left on overnight (18:56 to 21:11 the next day, 26h 15m): typing the real end fixes it.
+test("a typed end after the start is the same day, even when the entry ended the next day", () => {
+	const start = 18 * 60 + 56, end = 21 * 60 + 11;
+	assert.equal(endAt(start, end, end + 1440, true), end);
+	// Left alone, the end keeps its day.
+	assert.equal(endAt(start, end, end + 1440, false), end + 1440);
+	// At or before the start is the next day: 23:30 to 0:15.
+	assert.equal(endAt(23 * 60 + 30, 15, null, true), 15 + 1440);
+	// Picked by hand.
+	assert.equal(endAt(start, end, end + 1440, false, 0), end);
+	assert.equal(endAt(start, end, null, true, 1), end + 1440);
 });

@@ -665,6 +665,9 @@ body:not(.is-grabbing) .hours-review .bases-tbody .bases-tr.is-clickable:hover {
 	text-align: end;
 }
 .hours-edit-error.is-error { color: var(--text-error); }
+/* The length line, with "End the same day" after it when a run went past midnight. */
+.hours-edit-status { display: flex; justify-content: flex-end; align-items: center; gap: var(--size-4-2); flex-wrap: wrap; }
+.hours-edit-day { font-size: var(--font-ui-small); padding: 0 var(--size-4-2); height: auto; min-height: 1.6em; }
 .hours-text-input { width: 100%; }
 .hours-num { width: 5em; }
 .hours-settings-note { margin-bottom: var(--size-4-2); }

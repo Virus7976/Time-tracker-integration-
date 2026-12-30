@@ -7,7 +7,7 @@ import { ButtonComponent, Modal, Scope, Setting, type App } from "obsidian";
 import type { DayEntry } from "./core/day";
 import { cleanPath, pathStatus } from "./core/paths";
 import { joinNote, tagsOf, withoutTags } from "./core/tags";
-import { DAY, dayName, duration, hhmm, parseTimeText } from "./core/time";
+import { DAY, dayName, duration, endAt, hhmm, parseTimeText } from "./core/time";
 import { PathSuggest } from "./picker";
 import { choiceFor, ratingChoices } from "./render";
 import { tagChips } from "./tags";
@@ -30,6 +30,12 @@ function isTextBox(el: Element | null): el is HTMLInputElement | HTMLTextAreaEle
 export class EntryModal extends Modal {
 	private d: Draft;
 	private error!: HTMLElement;
+	/** "End the same day" / "End the next day", beside the length. */
+	private dayButton!: HTMLButtonElement;
+	/** The end time was typed here: its day follows the time, not the old entry. */
+	private endTyped = false;
+	/** The end's day picked with [dayButton]: 0 the same day, 1 the next. Null: from the time. */
+	private endDay: 0 | 1 | null = null;
 	/** Time boxes holding text that is not a time: name → message. */
 	private bad = new Map<string, string>();
 
@@ -139,7 +145,7 @@ export class EntryModal extends Modal {
 			});
 		time("Start", this.d.start, (v) => (this.d.start = v ?? this.d.start), false);
 		const running = this.entry?.running ?? false;
-		const endSetting = time("End", this.d.end === null ? null : this.d.end % DAY, (v) => (this.d.end = v), running);
+		const endSetting = time("End", this.d.end === null ? null : this.d.end % DAY, (v) => { this.d.end = v; this.endTyped = true; this.endDay = null; }, running);
 		if (running) endSetting.setDesc("Empty while it runs.");
 
 		// ---- Rating: one button per choice; the picked one is marked, a second press clears it.
@@ -195,7 +201,16 @@ export class EntryModal extends Modal {
 		});
 		noteSetting.settingEl.addClass("hours-edit-note-row");
 
-		this.error = contentEl.createDiv({ cls: "hours-edit-error", attr: { "aria-live": "polite" } });
+		const status = contentEl.createDiv({ cls: "hours-edit-status" });
+		this.error = status.createDiv({ cls: "hours-edit-error", attr: { "aria-live": "polite" } });
+		// A run left on overnight: one tap puts its end on the same day as its start.
+		this.dayButton = status.createEl("button", { cls: "hours-edit-day" });
+		this.dayButton.addEventListener("click", () => {
+			const end = this.end();
+			if (end === null) return;
+			this.endDay = end >= DAY ? 0 : 1;
+			this.check();
+		});
 
 		// ---- Footer, as in Obsidian's own pop-ups: Delete on the left, Cancel and Save on the right.
 		const bar = contentEl.createDiv({ cls: "modal-button-container hours-edit-buttons" });
@@ -235,20 +250,21 @@ export class EntryModal extends Modal {
 	/** The end as stored: after the start, on the next day when the time is earlier. */
 	private end(): number | null {
 		if (this.d.end === null) return null;
-		let e = this.d.end % DAY;
-		const orig = this.entry?.end ?? null;
-		// Keep the original day offset when the time did not move past the start.
-		if (orig !== null && orig >= DAY && e + Math.floor(orig / DAY) * DAY > this.d.start) e += Math.floor(orig / DAY) * DAY;
-		else if (e <= this.d.start) e += DAY;
-		return e;
+		return endAt(this.d.start, this.d.end, this.entry?.end ?? null, this.endTyped, this.endDay);
 	}
 
 	private check(): boolean {
 		const end = this.end();
 		let msg = [...this.bad.values()][0] ?? "";
 		if (!msg && end !== null && end - this.d.start > 2 * DAY) msg = "That is more than two days.";
+		if (!msg && end !== null && end <= this.d.start) msg = "It ends before it starts.";
 		this.error.setText(msg || (end !== null ? duration(end - this.d.start) + (end >= DAY ? " · ends the next day" : "") : ""));
 		this.error.toggleClass("is-error", !!msg);
+		// Offer the other day only when it makes a real entry: the same day needs the end after the start.
+		const t = end === null ? 0 : end % DAY;
+		const other = end === null || !!msg ? null : end >= DAY ? (t > this.d.start ? "End the same day" : null) : end - this.d.start < DAY ? "End the next day" : null;
+		this.dayButton.setText(other ?? "");
+		this.dayButton.toggle(other !== null && (end! >= DAY || this.endDay === 0));
 		return !msg;
 	}
 

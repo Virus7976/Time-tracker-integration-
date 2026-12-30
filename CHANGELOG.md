@@ -1,5 +1,9 @@
 # What's new
 
+## Not released yet
+
+- Edit entry fixes a run left on overnight: type the real end time and, when it is after the start, the entry ends the same day. "End the same day" beside the length does it in one tap.
+
 ## 0.6.0 (24 Dec 2026)
 
 - Sidebar Jump drives every row in Today and Review: Enter opens the row itself, `{` and `}` jump between days and sections, `h` and `l` fold them, and it starts on what runs now.

@@ -90,6 +90,21 @@ export function hhmm(min: number): string {
 }
 
 /** 425 for "07:05" or "7:05". Null when not a time. */
+/**
+ * Where an edited end lands, in minutes from the start of the entry's day. A typed end after the start is the same
+ * day, one at or before it the next day, so a run left on overnight is fixed by typing the real end. An end left
+ * alone keeps its day ([orig]). [day] 0 or 1 forces it.
+ */
+export function endAt(start: number, endTime: number, orig: number | null, typed: boolean, day: 0 | 1 | null = null): number {
+	const t = ((endTime % DAY) + DAY) % DAY;
+	if (day !== null) return t + day * DAY;
+	if (!typed && orig !== null && orig >= DAY) {
+		const kept = t + Math.floor(orig / DAY) * DAY;
+		if (kept > start) return kept;
+	}
+	return t <= start ? t + DAY : t;
+}
+
 export function parseHhmm(s: string): number | null {
 	const m = /^(\d{1,2}):(\d{2})$/.exec(s.trim());
 	if (!m) return null;
