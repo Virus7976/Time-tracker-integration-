@@ -35,6 +35,8 @@ import { TODAY_VIEW, TodayView } from "./today";
 import { refreshSwitcher } from "./winSwitcher";
 import { askText, confirm } from "./ui";
 import { rangeText } from "./render";
+import { countKey, countTarget, onlyPlanChanged, parseCount, parsePlan, planAt, writePlan, type PlanItem } from "./core/plan";
+import { CountPicker, PlanModal } from "./planModal";
 
 /** A change to several entries under way, for its one Undo: each entry as it was, what it added, what it stopped. */
 interface Fix {
@@ -489,11 +491,89 @@ export default class HoursPlugin extends Plugin {
 	/** What you usually start around now, learned as the phone learns it; the older one-hour habit when that finds none. */
 	async usualNow(): Promise<{ path: string; why: string } | null> {
 		const now = this.store.nowPoint();
+		// Today's plan comes first: the block that holds now, or one starting in the next 15 minutes.
+		const planned = planAt(await this.readPlan(now.date).catch(() => [] as PlanItem[]), now.minute);
+		if (planned && !planned.item.done && (planned.now || planned.item.start - now.minute <= 15) && planned.item.path.toLowerCase() !== this.running?.shown.toLowerCase())
+			return { path: planned.item.path, why: `Planned ${hhmm(planned.item.start)}${planned.item.critical ? ", critical" : ""}` };
 		const [past, today] = await Promise.all([this.pastDays(), this.store.day(now.date)]);
 		const slot = dueSlot(learnUsual(past, now.date, this.store.rowMap()), now.minute, today, this.running?.shown ?? null);
 		if (slot) return { path: slot.path, why: usualWhy(slot, now.date) };
 		const old = await this.store.usualNow();
 		return old ? { path: old, why: "" } : null;
+	}
+
+	// ------------------------------------------------------------ The plan
+
+	/** Today's plan (or another date's) from its daily note. Empty when there is no note or no plan. */
+	async readPlan(date: string): Promise<PlanItem[]> {
+		const text = await this.io.read(this.store.dailyPathFor(date));
+		return text ? parsePlan(text) : [];
+	}
+
+	/** Writes a date's plan into its daily note (made from the template when missing). Only plan lines change. */
+	async savePlan(date: string, plan: PlanItem[]): Promise<void> {
+		try {
+			let path = this.store.dailyPathFor(date);
+			let f = this.app.vault.getFileByPath(path);
+			if (!f) {
+				if (!plan.length) return;
+				path = (await this.store.ensureDaily(date)) ?? path;
+				f = this.app.vault.getFileByPath(path);
+				if (!f) {
+					await this.io.create(path, writePlan("", plan));
+					this.events.trigger("change");
+					return;
+				}
+			}
+			await this.app.vault.process(f, (t) => {
+				const next = writePlan(t, plan);
+				if (!onlyPlanChanged(t, next)) throw new Error("The plan would have changed other lines.");
+				return next;
+			});
+			this.events.trigger("change");
+		} catch (e) {
+			new Notice(`Plan not saved: ${e instanceof Error ? e.message : String(e)}`);
+		}
+	}
+
+	openPlan() {
+		new PlanModal(this).open();
+	}
+
+	async pickCount() {
+		new CountPicker(this, await this.counts()).open();
+	}
+
+	/** Count goals ("5 times a day +1 a week") with today's count from the daily note's front matter. */
+	async counts(date = this.store.nowPoint().date): Promise<{ path: string; key: string; done: number; target: number }[]> {
+		const out: { path: string; key: string; done: number; target: number }[] = [];
+		const f = this.app.vault.getFileByPath(this.store.dailyPathFor(date));
+		const fm = f ? (this.app.metadataCache.getFileCache(f)?.frontmatter ?? {}) : {};
+		for (const row of this.store.rowMap().values()) {
+			if (row.archived) continue;
+			const g = parseCount(row.goal);
+			if (!g) continue;
+			const key = countKey(row.path);
+			const v = Number((fm as Record<string, unknown>)[key]);
+			out.push({ path: row.path, key, done: Number.isFinite(v) ? v : 0, target: countTarget(g, date) });
+		}
+		return out;
+	}
+
+	/** Adds `by` (1 or -1) to a count in today's daily note. */
+	async addCount(key: string, by: number): Promise<void> {
+		const date = this.store.nowPoint().date;
+		const path = (await this.store.ensureDaily(date)) ?? this.store.dailyPathFor(date);
+		const f = this.app.vault.getFileByPath(path);
+		if (!f) {
+			new Notice("Turn on Make the daily note in settings, or make today's note first.");
+			return;
+		}
+		await this.app.fileManager.processFrontMatter(f, (fm: Record<string, unknown>) => {
+			const v = Number(fm[key]);
+			fm[key] = Math.max(0, (Number.isFinite(v) ? v : 0) + by);
+		});
+		window.setTimeout(() => this.events.trigger("change"), 150);
 	}
 
 	/** Starts what you usually start around now, with Undo. */
@@ -1318,6 +1398,8 @@ export default class HoursPlugin extends Plugin {
 			return true;
 		} });
 		this.addCommand({ id: "open-today", name: "Open today", callback: () => void this.openToday() });
+		this.addCommand({ id: "plan-today", name: "Plan today…", callback: () => this.openPlan() });
+		this.addCommand({ id: "add-count", name: "Add one to a count…", callback: () => void this.pickCount() });
 		this.addCommand({ id: "open-review", name: "Open review", callback: () => void this.openReview() });
 		this.addCommand({ id: "add-entry", name: "Add entry…", checkCallback: (checking) => {
 			if (!this.ready) return false;

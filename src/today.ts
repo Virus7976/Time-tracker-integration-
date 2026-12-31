@@ -7,7 +7,7 @@
  * it?" for what just ended, then the rest (recents, today's bar and entries, tags). A redraw rebuilds the
  * first and last; the question keeps its own box, so what is typed there and its time-out live through it.
  */
-import { Component, ItemView, setIcon, type WorkspaceLeaf } from "obsidian";
+import { Component, ItemView, Menu, setIcon, type WorkspaceLeaf } from "obsidian";
 import { Ask, type AskEnd } from "./ask";
 import { newestFirst, type Day, type DayEntry } from "./core/day";
 import { keyOf } from "./core/paths";
@@ -21,6 +21,8 @@ import { colourDot, paintTags, tagColour } from "./colours";
 import { badLinesRow, dayMenu, editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, overlapMenu, pathMenu, rowKeys, section } from "./rows";
 import { tagChips, tagMenu } from "./tags";
 import type HoursPlugin from "./main";
+import { doneMinutes, planAt, planScore, type PlanItem } from "./core/plan";
+import { DAY } from "./core/time";
 
 export const TODAY_VIEW = "hours-today";
 
@@ -71,6 +73,9 @@ export class TodayView extends ItemView {
 	/** Each goal's run in a row and this month's hits, as of the last draw or minute. */
 	private runs = new Map<string, { run: string | null; hits: string }>();
 	private barEl: HTMLElement | null = null;
+	/** Today's plan and counts, read with each draw. */
+	private plan: PlanItem[] = [];
+	private counts: { path: string; key: string; done: number; target: number }[] = [];
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -227,6 +232,7 @@ export class TodayView extends ItemView {
 				pers.has("month") ? store.days(mo, today) : Promise.resolve([]),
 			]);
 			this.goalSpans = { week, month };
+			[this.plan, this.counts] = await Promise.all([this.plugin.readPlan(today).catch(() => []), this.plugin.counts(today).catch(() => [])]);
 			this.render(days[0], recents);
 		} finally {
 			this.drawing = false;
@@ -407,9 +413,11 @@ export class TodayView extends ItemView {
 		const rows = this.plugin.store.rowMap();
 		this.goalEls.clear();
 		const list = goalsProgress(rows, day, this.goalSpans.week.length ? this.goalSpans.week : [day], this.goalSpans.month.length ? this.goalSpans.month : [day]);
-		if (!list.length) return;
-		const aims = list.filter((g) => g.goal.atLeast).length;
-		const box = this.section(parent, "goals", "Goals", aims ? `${list.filter((g) => g.reached).length}/${aims}` : "");
+		if (!list.length && !this.counts.length) return;
+		const aims = list.filter((g) => g.goal.atLeast).length + this.counts.length;
+		const hit = list.filter((g) => g.reached).length + this.counts.filter((c) => c.done >= c.target).length;
+		const box = this.section(parent, "goals", "Goals", aims ? `${hit}/${aims}` : "");
+		this.countRows(box, rows);
 		for (const g of list) {
 			const state = g.over ? " is-over" : g.reached ? " is-reached" : "";
 			const label = `${g.path}: ${duration(g.done)} of ${goalWords(g.goal)}`;
@@ -437,6 +445,105 @@ export class TodayView extends ItemView {
 				}
 			});
 			onMenu(row, (at) => pathMenu(this.plugin, g.path, at, row, () => (this.homeNext = true)));
+		}
+	}
+
+	/** Count goals: "Outreach 3/5". A click adds one; the menu takes one away. */
+	private countRows(box: HTMLElement, rows: Map<string, PathRow>) {
+		for (const c of this.counts) {
+			const reached = c.done >= c.target;
+			const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-goal-row" + (reached ? " is-reached" : ""), attr: { tabindex: "0", role: "button", "aria-label": `${c.path}: ${c.done} of ${c.target} today. Enter adds one.`, "data-hours-focus": `count-${c.key}`, "data-sidebar-jump-label": c.path, "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" } });
+			const inner = row.createDiv({ cls: "tree-item-inner hours-goal-inner" });
+			const top = inner.createDiv({ cls: "hours-goal-line" });
+			dot(top, c.path, rows);
+			pathText(top, c.path);
+			const meter = inner.createDiv({ cls: "hours-goal-meter" }).createDiv({ cls: "hours-goal-fill" });
+			meter.setCssStyles({ width: `${Math.round(Math.min(1, c.done / Math.max(1, c.target)) * 100)}%` });
+			paintPathFill(meter, c.path, rows);
+			row.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: reached ? `${c.done}/${c.target} · Done` : `${c.done}/${c.target} · Add one` });
+			const add = (by: number) => {
+				this.focusNext = `count-${c.key}`;
+				void this.plugin.addCount(c.key, by);
+			};
+			row.addEventListener("click", () => add(1));
+			row.addEventListener("keydown", (ev) => {
+				if (ev.key === "Enter" || ev.key === " ") {
+					ev.preventDefault();
+					add(1);
+				}
+			});
+			onMenu(row, (at) => {
+				const m = new Menu();
+				m.addItem((i) => i.setTitle("Add one").setIcon("plus").onClick(() => add(1)));
+				m.addItem((i) => i.setTitle("Take one away").setIcon("minus").setDisabled(c.done <= 0).onClick(() => add(-1)));
+				m.addItem((i) => i.setTitle(`Start ${c.path}`).setIcon("play").onClick(() => void this.plugin.startPath(c.path, 0, { undo: true })));
+				m.showAtPosition(at);
+				return m;
+			});
+		}
+	}
+
+	/** Today's plan: each block with what was kept of it, the one for now marked. Empty: one row to make one. */
+	private planSection(parent: HTMLElement, day: Day, rows: Map<string, PathRow>) {
+		const plan = this.plan;
+		const isToday = day.date === this.plugin.store.nowPoint().date;
+		if (!isToday) return;
+		const s = planScore(plan, day);
+		const flair = !plan.length ? " " : s.critical ? `${duration(s.criticalDone)} of ${duration(s.critical)} critical` : `${duration(s.done)} of ${duration(s.planned)}`;
+		const box = this.section(parent, "plan", "Plan", flair, (at) => {
+			const m = new Menu();
+			m.addItem((i) => i.setTitle(plan.length ? "Change the plan…" : "Plan today…").setIcon("calendar-clock").onClick(() => this.plugin.openPlan()));
+			if (plan.length) m.addItem((i) => i.setTitle("Clear the plan").setIcon("trash-2").onClick(() => void this.plugin.savePlan(day.date, [])));
+			m.showAtPosition(at);
+			return m;
+		});
+		const open = () => this.plugin.openPlan();
+		if (!plan.length) {
+			const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-plan-empty", attr: { tabindex: "0", role: "button", "data-hours-focus": "plan-new", "data-sidebar-jump-row": "", "data-sidebar-jump-open": "", "data-sidebar-jump-label": "Plan today" } });
+			row.createDiv({ cls: "tree-item-inner", text: "Plan today…" });
+			row.addEventListener("click", open);
+			row.addEventListener("keydown", (ev) => {
+				if (ev.key === "Enter" || ev.key === " ") {
+					ev.preventDefault();
+					open();
+				}
+			});
+			return;
+		}
+		const nowMin = this.plugin.store.nowPoint().minute;
+		const cur = planAt(plan, nowMin);
+		for (const p of plan) {
+			const len = p.end - p.start;
+			const kept = Math.min(len, doneMinutes(p, day));
+			const past = p.end <= nowMin;
+			const isNow = cur?.now && cur.item === p;
+			const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-plan-row" + (isNow ? " is-active" : "") + (past ? " is-past" : "") + (p.critical ? " is-critical" : ""), attr: { tabindex: "0", role: "button", "aria-label": `${hhmm(p.start)} ${p.path}${p.critical ? ", critical" : ""}. ${duration(kept)} of ${duration(len)} kept. Enter starts it.`, "data-hours-focus": `plan-${p.start}`, "data-sidebar-jump-label": p.path, "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" } });
+			const inner = row.createDiv({ cls: "tree-item-inner" });
+			inner.createSpan({ cls: "hours-plan-at", text: hhmm(p.start) });
+			dot(inner, p.path, rows);
+			pathText(inner, p.path);
+			const word = past || kept ? `${duration(kept)} of ${duration(len)}` : duration(len);
+			row.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: p.critical ? `${word} · critical` : word });
+			const go = () => {
+				this.homeNext = true;
+				void this.plugin.startPath(p.path, 0, { undo: true });
+			};
+			row.addEventListener("click", go);
+			row.addEventListener("keydown", (ev) => {
+				if (ev.key === "Enter" || ev.key === " ") {
+					ev.preventDefault();
+					go();
+				}
+			});
+			onMenu(row, (at) => {
+				const m = new Menu();
+				m.addItem((i) => i.setTitle(`Start ${p.path}`).setIcon("play").onClick(go));
+				m.addItem((i) => i.setTitle(p.critical ? "Not critical" : "Mark critical").setIcon("flag").onClick(() => void this.plugin.savePlan(day.date, plan.map((x) => (x === p ? { ...x, critical: !x.critical } : x)))));
+				m.addItem((i) => i.setTitle("Remove from plan").setIcon("x").onClick(() => void this.plugin.savePlan(day.date, plan.filter((x) => x !== p))));
+				m.addItem((i) => i.setTitle("Change the plan…").setIcon("calendar-clock").onClick(open));
+				m.showAtPosition(at);
+				return m;
+			});
 		}
 	}
 
@@ -507,6 +614,18 @@ export class TodayView extends ItemView {
 			nowMin: now.date === day.date ? now.minute : undefined,
 		});
 		moodBar(bar, day, { scale: this.plugin.store.shared.rating, onEntry: (e) => editEntry(this.plugin, e), dim, legend: false });
+		// The plan as a thin line under the bar: where the day was meant to go, critical blocks marked.
+		if (this.plan.length && day.date === now.date) {
+			const strip = createDiv({ cls: "hours-plan-strip", attr: { "aria-hidden": "true" } });
+			const line = bar.querySelector(".hours-bar");
+			if (line) line.after(strip);
+			else bar.appendChild(strip);
+			for (const p of this.plan) {
+				const b = strip.createDiv({ cls: "hours-plan-strip-block" + (p.critical ? " is-critical" : "") });
+				b.setCssStyles({ left: `${(p.start / DAY) * 100}%`, width: `${((Math.min(DAY, p.end) - p.start) / DAY) * 100}%` });
+				paintPathFill(b, p.path, rows);
+			}
+		}
 		return bar;
 	}
 
@@ -624,9 +743,22 @@ export class TodayView extends ItemView {
 			this.noteOpen = false;
 			const idle = now.createDiv({ cls: "tree-item-self is-clickable hours-now-top hours-now-idle", attr: { role: "button", tabindex: "0", "aria-label": "Start…", "data-hours-focus": "now-start", "data-sidebar-jump-label": "Start", "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" } });
 			const inner = idle.createDiv({ cls: "tree-item-inner" });
-			inner.createSpan({ text: "Nothing running" });
-			idle.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: "Start…" });
-			const go = () => this.plugin.pick(() => (this.homeNext = true));
+			// With a plan, the idle row is the planned block: one tap starts it.
+			const due = planAt(this.plan, store.nowPoint().minute);
+			const planned = due && !due.item.done && (due.now || due.item.start - store.nowPoint().minute <= 30) ? due.item : null;
+			if (planned) {
+				dot(inner, planned.path, rows);
+				pathText(inner, planned.path);
+				idle.setAttr("aria-label", `Start ${planned.path}, planned at ${hhmm(planned.start)}`);
+				idle.setAttr("data-sidebar-jump-label", planned.path);
+			} else inner.createSpan({ text: "Nothing running" });
+			idle.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: planned ? `Planned ${hhmm(planned.start)} · Start` : "Start…" });
+			const go = planned
+				? () => {
+						this.homeNext = true;
+						void this.plugin.startPath(planned.path, 0, { undo: true });
+					}
+				: () => this.plugin.pick(() => (this.homeNext = true));
 			idle.addEventListener("click", go);
 			idle.addEventListener("keydown", (ev) => {
 				if (ev.key === "Enter" || ev.key === " ") {
@@ -638,6 +770,7 @@ export class TodayView extends ItemView {
 
 		// Slot 3. Recents: one tap switches (with Undo in a notice).
 		const b = this.restEl;
+		this.planSection(b, day, rows);
 		const list = recents.filter((p) => !run || keyOf(p) !== keyOf(run.shown)).slice(0, 5);
 		if (list.length) {
 			const box = this.section(b, "recent", "Recent");
