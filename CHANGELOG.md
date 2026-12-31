@@ -1,5 +1,19 @@
 # What's new
 
+## 0.7.2 (31 Dec 2026)
+
+**Plan, track and rate in one flow.**
+
+- Type your plan in the daily note by hand. Under "## Plan", lines like "- [ ] 9-10:30 School #critical" or "- [ ] 2pm gym" are your plan. A line with no end runs to the next block.
+- Plan today has new rows at the top: **Fill with my usual day** (from the days you tracked), **Same as yesterday**, and **Rate yesterday** when you did not rate it yet.
+- Ctrl+Z (Cmd+Z) undoes the last change in Plan today.
+- The day shows a line at the time now, and a thin bar for the time you really tracked.
+- **Plan tomorrow…**: a new command. Rate the day and a note offers "Plan tomorrow" at once.
+- **Rate the day…**: plan kept (%), hours, focus (critical time kept), your counts and each block. Press 1, 2 or 3 (or 1 to 5 for stars). Up to three lines for "How could I improve?". All of it goes in the daily note's properties: day-rating, plan-kept, critical-minutes, improve.
+- When a planned block starts, a note says "Planned now: School" with Start. When a block ends and you tracked half of it or more, it is ticked in the note. After the last block, a note asks you to rate the day.
+- Today ends with "Rate the day…", or the rating once you gave it. "Change the plan…" on a plan row opens Plan today on that block.
+- Count goals show in the picker: "Outreach 3/5 today".
+
 ## 0.7.1 (31 Dec 2026)
 
 - Plan today works with the mouse. Drag the bottom edge of a block to make it longer or shorter. Drag a block to move it. Drag over free time, or click it, to plan the path picked on the left there.

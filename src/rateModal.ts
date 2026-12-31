@@ -1,0 +1,142 @@
+/**
+ * Rate the day: how it went against the plan, then one tap (or one key, 1 to 5) for how the day felt. Saved in
+ * the daily note's properties, so a Base or a search can list your days: day-rating, plan-kept (percent of the
+ * plan kept), critical-minutes (critical time kept) and, when you write them, improve (up to three lines).
+ */
+import { Modal, Notice, setIcon } from "obsidian";
+import { doneMinutes, planScore, type PlanItem } from "./core/plan";
+import { addDays, duration, hhmm, parseYmd } from "./core/time";
+import { dot, ratingChoices, ratingLabel } from "./render";
+import type HoursPlugin from "./main";
+import type { Day } from "./core/day";
+
+export interface DayRating {
+	rating: number | null;
+	/** "How could I improve?": up to three lines. */
+	improve: string[];
+}
+
+export class RateModal extends Modal {
+	private lines: HTMLInputElement[] = [];
+
+	constructor(
+		private plugin: HoursPlugin,
+		private date: string,
+	) {
+		super(plugin.app);
+	}
+
+	async onOpen() {
+		const store = this.plugin.store;
+		const [plan, day, counts, was] = await Promise.all([
+			this.plugin.readPlan(this.date).catch(() => [] as PlanItem[]),
+			store.day(this.date).catch(() => null as Day | null),
+			this.plugin.counts(this.date).catch(() => []),
+			this.plugin.dayRating(this.date).catch(() => null),
+		]);
+		const today = store.nowPoint().date;
+		const name = this.date === today ? "today" : (parseYmd(this.date)?.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" }) ?? this.date);
+		this.modalEl.addClass("hours-rate");
+		this.setTitle(`Rate ${name}`);
+		const el = this.contentEl;
+		el.empty();
+
+		// How it went: plan kept, critical kept, tracked, counts. One line each, like a settings list.
+		const s = planScore(plan, day);
+		const pct = s.planned ? Math.round((s.done / s.planned) * 100) : null;
+		const facts = el.createDiv({ cls: "hours-rate-facts" });
+		const fact = (label: string, value: string) => {
+			const row = facts.createDiv({ cls: "hours-rate-fact" });
+			row.createSpan({ cls: "hours-rate-label", text: label });
+			row.createSpan({ cls: "hours-rate-value", text: value });
+		};
+		if (s.planned) fact("Plan kept", `${pct}% · ${duration(s.done)} of ${duration(s.planned)}`);
+		else fact("Plan", "No plan for this day");
+		fact("Hours", day ? duration(day.total) : "Nothing tracked");
+		if (s.critical) fact("Focus", `${duration(s.criticalDone)} of ${duration(s.critical)} critical`);
+		// Output: what you count (outreach, calls booked, distractions).
+		for (const c of counts) fact(c.path, `${c.done} of ${c.target}`);
+
+		if (plan.length) {
+			const list = el.createDiv({ cls: "hours-rate-blocks" });
+			for (const p of plan) {
+				const len = p.end - p.start;
+				const kept = Math.min(len, doneMinutes(p, day));
+				const row = list.createDiv({ cls: "hours-rate-block" + (kept * 2 >= len ? " is-kept" : "") + (p.critical ? " is-critical" : "") });
+				setIcon(row.createSpan({ cls: "hours-rate-mark" }), kept * 2 >= len ? "check" : "minus");
+				row.createSpan({ cls: "hours-rate-at", text: hhmm(p.start) });
+				dot(row, p.path, store.rowMap());
+				row.createSpan({ cls: "hours-rate-path", text: p.path });
+				row.createSpan({ cls: "hours-rate-kept", text: `${duration(kept)} of ${duration(len)}${p.critical ? " · critical" : ""}` });
+			}
+		}
+
+		// How could I improve? Up to three lines; the next one shows once you write in the last.
+		el.createDiv({ cls: "hours-rate-heading", text: "How could I improve?" });
+		const box = el.createDiv({ cls: "hours-rate-improve" });
+		const addLine = (value: string) => {
+			const i = this.lines.length;
+			const input = box.createEl("input", { cls: "hours-rate-review", attr: { type: "text", placeholder: i === 0 ? "Optional" : "", "aria-label": `Improve ${i + 1}` } });
+			input.value = value;
+			this.lines.push(input);
+			input.addEventListener("input", () => {
+				if (input === this.lines[this.lines.length - 1] && input.value.trim() && this.lines.length < 3) addLine("");
+			});
+			input.addEventListener("keydown", (e) => {
+				if (e.key !== "Enter") return;
+				e.preventDefault();
+				const next = this.lines[this.lines.indexOf(input) + 1];
+				if (next && input.value.trim()) next.focus();
+				else input.blur();
+			});
+		};
+		const old = was?.improve ?? [];
+		old.slice(0, 3).forEach(addLine);
+		if (old.length < 3) addLine("");
+
+		const scale = store.shared.rating === "faces" ? "faces" : "stars";
+		const choices = ratingChoices(scale);
+		const row = el.createDiv({ cls: "hours-rate-choices" });
+		choices.forEach(([value, label, icon], i) => {
+			const b = row.createEl("button", { cls: "hours-rate-choice" + (was?.rating === value ? " mod-cta" : ""), attr: { "aria-label": scale === "stars" ? `${value} of 5` : label } });
+			setIcon(b.createSpan(), icon);
+			b.createSpan({ text: scale === "stars" ? String(value) : label });
+			b.createSpan({ cls: "hours-rate-key", text: String(i + 1) });
+			b.addEventListener("click", () => void this.save(value, pct, s.criticalDone, s.critical > 0));
+		});
+
+		// 1 to 5 (or 1 to 3 for faces) rate at once, unless you are typing a line. Enter leaves the last line.
+		choices.forEach(([value], i) =>
+			this.scope.register([], String(i + 1), () => {
+				if (this.lines.includes(activeDocument.activeElement as HTMLInputElement)) return true;
+				void this.save(value, pct, s.criticalDone, s.critical > 0);
+				return false;
+			}),
+		);
+	}
+
+	private async save(rating: number, pct: number | null, critical: number, hasCritical: boolean) {
+		const improve = this.lines.map((l) => l.value.trim()).filter(Boolean);
+		this.close();
+		const ok = await this.plugin.saveDayRating(this.date, { rating, improve }, { planKept: pct, critical: hasCritical ? critical : null });
+		if (!ok) return;
+		const scale = this.plugin.store.shared.rating === "faces" ? "faces" : "stars";
+		const frag = createFragment();
+		frag.createSpan({ text: `Rated ${ratingLabel(rating, scale)}${pct !== null ? ` · ${pct}% of the plan kept` : ""}.` });
+		// The end of the day is when tomorrow gets planned.
+		const tomorrow = addDays(this.date, 1);
+		if (this.date === this.plugin.store.nowPoint().date) {
+			const b = frag.createEl("button", { cls: "hours-notice-undo", text: "Plan tomorrow" });
+			const n = new Notice(frag, 12000);
+			b.addEventListener("click", (ev) => {
+				ev.stopPropagation();
+				n.hide();
+				this.plugin.openPlan(null, tomorrow);
+			});
+		} else new Notice(frag, 6000);
+	}
+
+	onClose() {
+		this.contentEl.empty();
+	}
+}

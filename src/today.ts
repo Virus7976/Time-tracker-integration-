@@ -16,7 +16,7 @@ import { addDays, clock, duration, hhmm, monthStartOf, weekStartOf } from "./cor
 import { goalHits, goalsProgress, goalStreak, goalWords, hitsWords, parseGoal, streakWords, type GoalProgress } from "./core/goals";
 import { findOverlaps, overlapDevices, overlapWords } from "./core/overlaps";
 import type { PathRow } from "./core/paths";
-import { dayBar, dot, icon, moodBar, paintPath as paintPathFill, pathText } from "./render";
+import { dayBar, dot, icon, moodBar, paintPath as paintPathFill, pathText, ratingLabel } from "./render";
 import { colourDot, paintTags, tagColour } from "./colours";
 import { badLinesRow, dayMenu, editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, overlapMenu, pathMenu, rowKeys, section } from "./rows";
 import { tagChips, tagMenu } from "./tags";
@@ -76,6 +76,7 @@ export class TodayView extends ItemView {
 	/** Today's plan and counts, read with each draw. */
 	private plan: PlanItem[] = [];
 	private counts: { path: string; key: string; done: number; target: number }[] = [];
+	private rating: number | null = null;
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -232,7 +233,9 @@ export class TodayView extends ItemView {
 				pers.has("month") ? store.days(mo, today) : Promise.resolve([]),
 			]);
 			this.goalSpans = { week, month };
-			[this.plan, this.counts] = await Promise.all([this.plugin.readPlan(today).catch(() => []), this.plugin.counts(today).catch(() => [])]);
+			let r: { rating: number | null } | null;
+			[this.plan, this.counts, r] = await Promise.all([this.plugin.readPlan(today).catch(() => []), this.plugin.counts(today).catch(() => []), this.plugin.dayRating(today).catch(() => null)]);
+			this.rating = r?.rating ?? null;
 			this.render(days[0], recents);
 		} finally {
 			this.drawing = false;
@@ -493,6 +496,7 @@ export class TodayView extends ItemView {
 		const box = this.section(parent, "plan", "Plan", flair, (at) => {
 			const m = new Menu();
 			m.addItem((i) => i.setTitle(plan.length ? "Change the plan…" : "Plan today…").setIcon("calendar-clock").onClick(() => this.plugin.openPlan()));
+			m.addItem((i) => i.setTitle("Rate the day…").setIcon("star").onClick(() => this.plugin.openRate(day.date)));
 			if (plan.length) m.addItem((i) => i.setTitle("Clear the plan").setIcon("trash-2").onClick(() => void this.plugin.savePlan(day.date, [])));
 			m.showAtPosition(at);
 			return m;
@@ -540,11 +544,23 @@ export class TodayView extends ItemView {
 				m.addItem((i) => i.setTitle(`Start ${p.path}`).setIcon("play").onClick(go));
 				m.addItem((i) => i.setTitle(p.critical ? "Not critical" : "Mark critical").setIcon("flag").onClick(() => void this.plugin.savePlan(day.date, plan.map((x) => (x === p ? { ...x, critical: !x.critical } : x)))));
 				m.addItem((i) => i.setTitle("Remove from plan").setIcon("x").onClick(() => void this.plugin.savePlan(day.date, plan.filter((x) => x !== p))));
-				m.addItem((i) => i.setTitle("Change the plan…").setIcon("calendar-clock").onClick(open));
+				m.addItem((i) => i.setTitle("Change the plan…").setIcon("calendar-clock").onClick(() => this.plugin.openPlan(p.start)));
 				m.showAtPosition(at);
 				return m;
 			});
 		}
+		// Last: rate the day. It says the rating once there is one.
+		const rate = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-plan-rate", attr: { tabindex: "0", role: "button", "data-hours-focus": "plan-rate", "data-sidebar-jump-row": "", "data-sidebar-jump-open": "", "data-sidebar-jump-label": "Rate the day" } });
+		rate.createDiv({ cls: "tree-item-inner", text: this.rating === null ? "Rate the day…" : "Day rated" });
+		if (this.rating !== null) rate.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: ratingLabel(this.rating, this.plugin.store.shared.rating === "faces" ? "faces" : "stars") });
+		const doRate = () => this.plugin.openRate(day.date);
+		rate.addEventListener("click", doRate);
+		rate.addEventListener("keydown", (ev) => {
+			if (ev.key === "Enter" || ev.key === " ") {
+				ev.preventDefault();
+				doRate();
+			}
+		});
 	}
 
 	/** "1h 20m to go", with the run going now once there is one: "Done · 6 days in a row". */

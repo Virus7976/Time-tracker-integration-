@@ -1027,3 +1027,35 @@ a.tag.hours-tag-coloured,
 .hours-plan:not(.is-in-day) .hours-plan-day .hours-plan-slot.is-selected .hours-plan-cell { outline-color: var(--background-modifier-border-hover); }
 .hours-plan.is-in-day .hours-plan-day { box-shadow: inset 2px 0 0 var(--interactive-accent); }
 .hours-plan.is-in-day .hours-plan-rows { opacity: 0.6; }
+
+/* Plan today: fill rows, what you really did, now. */
+.hours-plan-action-icon { display: inline-flex; color: var(--text-muted); margin-right: 8px; vertical-align: -2px; }
+.hours-plan-action-icon svg { width: var(--icon-s); height: var(--icon-s); }
+.hours-plan-action .suggestion-title { color: var(--text-normal); }
+.hours-plan-did { flex: none; width: 4px; margin-right: 6px; border-radius: 2px; }
+.hours-plan-did.is-done { background: var(--hours-plan-colour, var(--text-faint)); opacity: 0.85; }
+.hours-plan-slot { position: relative; }
+.hours-plan-slot.is-now::after { content: ""; position: absolute; left: 40px; right: 0; top: var(--hours-plan-now, 0); height: 0; border-top: 2px solid var(--color-red); pointer-events: none; z-index: 2; }
+.hours-plan-slot.is-now::before { content: ""; position: absolute; left: 36px; top: calc(var(--hours-plan-now, 0) - 3px); width: 8px; height: 8px; border-radius: 50%; background: var(--color-red); pointer-events: none; z-index: 2; }
+
+/* Rate the day. */
+.hours-rate .hours-rate-facts { display: flex; flex-direction: column; border-top: 1px solid var(--background-modifier-border); }
+.hours-rate .hours-rate-fact { display: flex; gap: var(--size-4-2); padding: var(--size-4-2) 0; border-bottom: 1px solid var(--background-modifier-border); }
+.hours-rate .hours-rate-label { color: var(--text-muted); }
+.hours-rate .hours-rate-value { margin-left: auto; font-variant-numeric: tabular-nums; }
+.hours-rate .hours-rate-blocks { margin: var(--size-4-3) 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--font-ui-small); }
+.hours-rate .hours-rate-block { display: flex; align-items: center; gap: 6px; color: var(--text-muted); }
+.hours-rate .hours-rate-block.is-kept { color: var(--text-normal); }
+.hours-rate .hours-rate-block.is-critical .hours-rate-path { font-weight: var(--font-semibold); }
+.hours-rate .hours-rate-mark { display: inline-flex; color: var(--text-faint); }
+.hours-rate .hours-rate-block.is-kept .hours-rate-mark { color: var(--color-green); }
+.hours-rate .hours-rate-mark svg { width: var(--icon-xs); height: var(--icon-xs); }
+.hours-rate .hours-rate-at { width: 42px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.hours-rate .hours-rate-kept { margin-left: auto; font-variant-numeric: tabular-nums; }
+.hours-rate .hours-rate-review { width: 100%; margin: var(--size-4-2) 0 var(--size-4-3); }
+.hours-rate .hours-rate-choices { display: flex; gap: var(--size-4-2); }
+.hours-rate .hours-rate-choice { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.hours-rate .hours-rate-choice svg { width: var(--icon-s); height: var(--icon-s); }
+.hours-rate .hours-rate-key { color: var(--text-faint); font-size: var(--font-ui-smaller); margin-left: 2px; }
+.is-mobile .hours-rate .hours-rate-key { display: none; }
+.hours-plan-rate .tree-item-inner { color: var(--text-muted); }

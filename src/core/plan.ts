@@ -42,30 +42,91 @@ export function planRegion(l: Lines): { open: number; close: number } | null {
 	return null;
 }
 
-/** One plan line, or null. */
-export function parsePlanLine(t: string): PlanItem | null {
-	const m = ITEM.exec(t.replace(/\r$/, ""));
-	if (!m) return null;
-	const start = parseHhmm(m[2]);
-	let end = parseHhmm(m[3]);
+/**
+ * A plan typed by hand: the lines under a "## Plan" heading, up to the next heading, when the note has no
+ * markers yet. Only task lines count there ("- [ ] 14:00 gym"), so nothing else under the heading is taken.
+ */
+export function headingPlan(l: Lines): { heading: number; lines: number[] } | null {
+	if (planRegion(l)) return null;
+	const h = l.lines.findIndex((t) => PLAN_HEADING.test(t.trim()));
+	if (h < 0) return null;
+	const lines: number[] = [];
+	for (let i = h + 1; i < l.length && !/^#{1,6}\s/.test(l.lines[i]); i++) if (parsePlanLine(l.lines[i], true)) lines.push(i);
+	return { heading: h, lines };
+}
+
+/** "9:30", "9:30pm", "21:30", "9pm". Null for a bare "9": that could be a count, not a time. */
+function clock(s: string, bareOk: boolean): number | null {
+	const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(s.trim());
+	if (!m || (!m[2] && !m[3] && !bareOk)) return null;
+	let h = +m[1];
+	const mi = m[2] ? +m[2] : 0;
+	if (m[3]) {
+		if (h < 1 || h > 12) return null;
+		h = (h % 12) + (m[3].toLowerCase() === "pm" ? 12 : 0);
+	}
+	return h > 23 || mi > 59 ? null : h * 60 + mi;
+}
+
+const LOOSE = /^\s*(?:[-*+]\s+)?(?:\[([ xX])\]\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)(?:\s*(?:[–—-]|to)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?\s+(.+?)\s*$/i;
+
+/**
+ * One plan line, or null. The plugin writes "- [ ] 09:00 – 09:30 **School/Math** #critical"; typed by hand
+ * these work too: "- [ ] 9-10:30 School", "- [ ] 2pm gym #critical", "14:00 outreach". With no end, the
+ * block runs to the next one (see parsePlan); `end` is -1 until then. `needBox`: only task lines.
+ */
+export function parsePlanLine(t: string, needBox = false): PlanItem | null {
+	const line = t.replace(/\r$/, "");
+	const m = ITEM.exec(line);
+	if (m) {
+		const start = parseHhmm(m[2]);
+		let end = parseHhmm(m[3]);
+		if (start === null || end === null) return null;
+		if (end <= start) end += DAY;
+		const path = cleanPath(m[4]);
+		if (!path) return null;
+		return { start, end, path, critical: /(^|\s)#critical(?=\s|$)/i.test(m[5]), done: m[1] !== " " };
+	}
+	const n = LOOSE.exec(line);
+	if (!n || (needBox && n[1] === undefined)) return null;
+	const start = clock(n[2], !!n[3]);
+	let end = n[3] ? clock(n[3], true) : -1;
 	if (start === null || end === null) return null;
-	if (end <= start) end += DAY;
-	const path = cleanPath(m[4]);
+	if (end >= 0 && end <= start) end += DAY;
+	const rest = n[4];
+	const critical = /(^|\s)#critical(?=\s|$)/i.test(rest);
+	const path = cleanPath(rest.replace(/\*\*/g, "").replace(/(^|\s)#[\w/-]+/g, " ").replace(/\s+/g, " ").trim());
 	if (!path) return null;
-	return { start, end, path, critical: /(^|\s)#critical(?=\s|$)/i.test(m[5]), done: m[1] !== " " };
+	return { start, end, path, critical, done: (n[1] ?? " ") !== " " };
+}
+
+/** A block with no end runs to the next block, or 30 minutes when nothing follows soon. */
+function fillEnds(items: PlanItem[]): PlanItem[] {
+	const out = [...items].sort((a, b) => a.start - b.start);
+	out.forEach((p, i) => {
+		if (p.end >= 0) return;
+		const next = out.slice(i + 1).find((q) => q.start > p.start);
+		p.end = next && next.start - p.start <= 4 * 60 ? next.start : p.start + 30;
+	});
+	return out;
 }
 
 /** The plan in a note's text, in time order. Empty when there is none. */
 export function parsePlan(text: string): PlanItem[] {
 	const l = new Lines(text);
 	const r = planRegion(l);
-	if (!r) return [];
 	const out: PlanItem[] = [];
-	for (let i = r.open + 1; i < r.close; i++) {
-		const p = parsePlanLine(l.lines[i]);
-		if (p) out.push(p);
+	if (r) {
+		for (let i = r.open + 1; i < r.close; i++) {
+			const p = parsePlanLine(l.lines[i]);
+			if (p) out.push(p);
+		}
+	} else {
+		const h = headingPlan(l);
+		if (!h) return [];
+		for (const i of h.lines) out.push(parsePlanLine(l.lines[i], true) as PlanItem);
 	}
-	return out.sort((a, b) => a.start - b.start);
+	return fillEnds(out);
 }
 
 export function formatPlanLine(p: PlanItem): string {
@@ -94,6 +155,14 @@ export function writePlan(text: string, items: PlanItem[]): string {
 		l.insert(r.open + 1, ...body, ...kept);
 		return l.toString();
 	}
+	const typed = headingPlan(l);
+	if (typed && typed.lines.length) {
+		// A plan typed by hand under the heading: those lines become the plan block, in their place.
+		const first = typed.lines[0];
+		for (const i of [...typed.lines].reverse()) l.remove(i, 1);
+		if (sorted.length) l.insert(first, "%% hours-plan %%", ...body, "%% /hours-plan %%");
+		return l.toString();
+	}
 	if (!sorted.length) return text;
 	const block = ["%% hours-plan %%", ...body, "%% /hours-plan %%"];
 	const h = l.lines.findIndex((t) => PLAN_HEADING.test(t.trim()));
@@ -116,7 +185,8 @@ export function onlyPlanChanged(old: string, next: string): boolean {
 	const strip = (t: string) => {
 		const l = new Lines(t);
 		const r = planRegion(l);
-		const out = l.lines.filter((_, i) => !r || i < r.open || i > r.close);
+		const typed = r ? null : new Set(headingPlan(l)?.lines ?? []);
+		const out = l.lines.filter((_, i) => (!r || i < r.open || i > r.close) && !typed?.has(i));
 		return out.filter((x) => x.trim() !== "").map((x) => x.replace(/\r$/, ""));
 	};
 	const a = strip(old), b = strip(next);
@@ -243,4 +313,31 @@ export function formatCount(g: CountGoal): string {
 export function countKey(path: string): string {
 	const leaf = cleanPath(path).split("/").pop() ?? path;
 	return leaf.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "count";
+}
+
+/**
+ * Puts blocks into the free time of a plan, from `from` on: a block that starts in time already planned is
+ * left out, one that runs into a planned block stops there. Nothing already planned changes.
+ */
+export function placeFree(plan: PlanItem[], blocks: PlanItem[], from: number): PlanItem[] {
+	const out = plan.map((p) => ({ ...p }));
+	for (const b of [...blocks].sort((x, y) => x.start - y.start)) {
+		const start = Math.max(b.start, from);
+		if (start >= b.end || start >= DAY) continue;
+		if (out.some((p) => p.start <= start && start < p.end)) continue;
+		const next = out.filter((p) => p.start > start).reduce((m, p) => Math.min(m, p.start), DAY);
+		const end = Math.min(b.end, next);
+		if (end - start < 15) continue;
+		out.push({ ...b, start, end, done: false });
+	}
+	return joinPlan(out);
+}
+
+/** Your usual day as blocks: each usual start on its half hour, for its usual length (30 minutes to 3 hours). */
+export function usualBlocks(usual: { path: string; minute: number }[], lengthOf: (path: string) => number, step = 30): PlanItem[] {
+	return usual.map((u) => {
+		const start = Math.round(u.minute / step) * step;
+		const len = Math.max(step, Math.min(180, Math.round(lengthOf(u.path) / step) * step));
+		return { start, end: Math.min(DAY, start + len), path: u.path, critical: false, done: false };
+	});
 }

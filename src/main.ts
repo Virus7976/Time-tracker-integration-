@@ -35,7 +35,8 @@ import { TODAY_VIEW, TodayView } from "./today";
 import { refreshSwitcher } from "./winSwitcher";
 import { askText, confirm } from "./ui";
 import { rangeText } from "./render";
-import { countKey, countTarget, onlyPlanChanged, parseCount, parsePlan, planAt, writePlan, type PlanItem } from "./core/plan";
+import { countKey, countTarget, doneMinutes, onlyPlanChanged, parseCount, parsePlan, planAt, planScore, writePlan, type PlanItem } from "./core/plan";
+import { RateModal, type DayRating } from "./rateModal";
 import { CountPicker, PlanModal } from "./planModal";
 
 /** A change to several entries under way, for its one Undo: each entry as it was, what it added, what it stopped. */
@@ -186,6 +187,9 @@ export default class HoursPlugin extends Plugin {
 
 		this.addRibbonIcon("timer", "Open today", () => void this.openToday());
 		this.addCommands();
+		// Today's plan: a note when a block starts, kept blocks ticked in the note, and "Rate the day" at its end.
+		this.registerInterval(window.setInterval(() => void this.watchPlan(), 30000));
+		this.app.workspace.onLayoutReady(() => window.setTimeout(() => void this.watchPlan(), 5000));
 		this.settingTab = new HoursSettingTab(this.app, this);
 		this.addSettingTab(this.settingTab);
 		this.register(() => {
@@ -536,8 +540,115 @@ export default class HoursPlugin extends Plugin {
 		}
 	}
 
-	openPlan() {
-		new PlanModal(this).open();
+	/** Plan today. `at`: open on the day side, on the block at that minute. */
+	openPlan(at: number | null = null, date: string | null = null) {
+		new PlanModal(this, at, date).open();
+	}
+
+	openRate(date = this.store.nowPoint().date) {
+		new RateModal(this, date).open();
+	}
+
+	/** A day's rating from its daily note's properties, or null when it is not rated. */
+	async dayRating(date: string): Promise<DayRating | null> {
+		const f = this.app.vault.getFileByPath(this.store.dailyPathFor(date));
+		const fm = f ? this.app.metadataCache.getFileCache(f)?.frontmatter : undefined;
+		const r = Number(fm?.["day-rating"]);
+		if (!fm || fm["day-rating"] === undefined || fm["day-rating"] === null || !Number.isFinite(r)) return null;
+		const imp: unknown = fm["improve"];
+		const improve = (Array.isArray(imp) ? (imp as unknown[]) : typeof imp === "string" ? [imp] : []).filter((x): x is string => typeof x === "string" && !!x.trim());
+		return { rating: r, improve };
+	}
+
+	/** Writes the rating, and how the plan went, into the day's note properties. */
+	async saveDayRating(date: string, r: DayRating, how: { planKept: number | null; critical: number | null }): Promise<boolean> {
+		const path = (await this.store.ensureDaily(date)) ?? this.store.dailyPathFor(date);
+		const f = this.app.vault.getFileByPath(path);
+		if (!f) {
+			new Notice("Turn on Make the daily note in settings, or make the day's note first.");
+			return false;
+		}
+		try {
+			await this.app.fileManager.processFrontMatter(f, (fm: Record<string, unknown>) => {
+				fm["day-rating"] = r.rating;
+				if (how.planKept !== null) fm["plan-kept"] = how.planKept;
+				if (how.critical !== null) fm["critical-minutes"] = how.critical;
+				if (r.improve.length) fm["improve"] = r.improve;
+				else delete fm["improve"];
+			});
+		} catch (e) {
+			new Notice(`Rating not saved: ${e instanceof Error ? e.message : String(e)}`);
+			return false;
+		}
+		window.setTimeout(() => this.events.trigger("change"), 150);
+		return true;
+	}
+
+	private planTold = new Set<string>();
+	private planTicked = new Set<string>();
+
+	/** Every half minute: a block that starts now, blocks kept, the end of the plan. Reads only today's note. */
+	private async watchPlan() {
+		const now = this.store.nowPoint();
+		const plan = await this.readPlan(now.date).catch(() => [] as PlanItem[]);
+		if (!plan.length) return;
+		const run = this.running?.shown.toLowerCase() ?? null;
+		for (const p of plan) {
+			const key = `${now.date}|${p.start}|${p.path}`;
+			if (p.done || this.planTold.has(key)) continue;
+			if (now.minute < p.start || now.minute - p.start > 5) continue;
+			this.planTold.add(key);
+			if (run !== p.path.toLowerCase()) this.tellPlanned(p);
+		}
+		// A block that is over, with at least half of it tracked, is ticked in the note. Once: untick it and it stays.
+		const day = await this.store.day(now.date).catch(() => null);
+		let ticked = false;
+		const next = plan.map((p) => {
+			const key = `${now.date}|${p.start}|${p.path}`;
+			if (p.done || p.end > now.minute || this.planTicked.has(key)) return p;
+			this.planTicked.add(key);
+			if (doneMinutes(p, day) * 2 < p.end - p.start) return p;
+			ticked = true;
+			return { ...p, done: true };
+		});
+		if (ticked) await this.savePlan(now.date, next);
+		const last = Math.max(...plan.map((p) => p.end));
+		const rkey = `${now.date}|rate`;
+		if (now.minute >= last && now.minute - last <= 10 && !this.planTold.has(rkey)) {
+			this.planTold.add(rkey);
+			if ((await this.dayRating(now.date)) === null) this.tellPlanDone(plan, day);
+		}
+	}
+
+	private tellPlanned(p: PlanItem) {
+		const frag = createFragment();
+		frag.createSpan({ text: `Planned now: ${p.path} · ${hhmm(p.start)} – ${hhmm(p.end % DAY)}${p.critical ? " · critical" : ""}` });
+		const start = frag.createEl("button", { cls: "hours-notice-undo", text: "Start" });
+		const later = frag.createEl("button", { cls: "hours-notice-undo", text: "Not now" });
+		const n = new Notice(frag, 5 * 60000);
+		start.addEventListener("click", (ev) => {
+			ev.stopPropagation();
+			n.hide();
+			void this.startPath(p.path, 0, { undo: true });
+		});
+		later.addEventListener("click", (ev) => {
+			ev.stopPropagation();
+			n.hide();
+		});
+	}
+
+	private tellPlanDone(plan: PlanItem[], day: Day | null) {
+		const s = planScore(plan, day);
+		const pct = s.planned ? Math.round((s.done / s.planned) * 100) : 0;
+		const frag = createFragment();
+		frag.createSpan({ text: `Your plan for today is over: ${duration(s.done)} of ${duration(s.planned)} kept (${pct}%).` });
+		const rate = frag.createEl("button", { cls: "hours-notice-undo", text: "Rate the day" });
+		const n = new Notice(frag, 0);
+		rate.addEventListener("click", (ev) => {
+			ev.stopPropagation();
+			n.hide();
+			this.openRate();
+		});
 	}
 
 	async pickCount() {
@@ -1400,6 +1511,9 @@ export default class HoursPlugin extends Plugin {
 		this.addCommand({ id: "open-today", name: "Open today", callback: () => void this.openToday() });
 		this.addCommand({ id: "plan-today", name: "Plan today…", callback: () => this.openPlan() });
 		this.addCommand({ id: "add-count", name: "Add one to a count…", callback: () => void this.pickCount() });
+		this.addCommand({ id: "plan-tomorrow", name: "Plan tomorrow…", callback: () => this.openPlan(null, addDays(this.store.nowPoint().date, 1)) });
+		this.addCommand({ id: "rate-day", name: "Rate the day…", callback: () => this.openRate() });
+		this.addCommand({ id: "rate-yesterday", name: "Rate yesterday…", callback: () => this.openRate(addDays(this.store.nowPoint().date, -1)) });
 		this.addCommand({ id: "open-review", name: "Open review", callback: () => void this.openReview() });
 		this.addCommand({ id: "add-entry", name: "Add entry…", checkCallback: (checking) => {
 			if (!this.ready) return false;

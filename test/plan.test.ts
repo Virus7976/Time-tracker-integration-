@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseDoc } from "../src/core/doc";
 import { buildDays } from "../src/core/day";
 import { parseDoc as parseEntries } from "../src/core/doc";
-import { addToPlan, joinPlan, countKey, countTarget, doneMinutes, nextFree, onlyPlanChanged, parseCount, parsePlan, planAfter, planAt, planScore, writePlan, type PlanItem } from "../src/core/plan";
+import { addToPlan, joinPlan, placeFree, usualBlocks, parsePlanLine, countKey, countTarget, doneMinutes, nextFree, onlyPlanChanged, parseCount, parsePlan, planAfter, planAt, planScore, writePlan, type PlanItem } from "../src/core/plan";
 
 const item = (start: string, end: string, path: string, critical = false): PlanItem => {
 	const m = (s: string) => +s.slice(0, 2) * 60 + +s.slice(3);
@@ -95,4 +95,35 @@ test("touching blocks of one path join into one", () => {
 	assert.equal(joinPlan([a(480, 540), a(540, 570, "school", true)]).length, 2);
 	assert.equal(joinPlan([a(480, 540), a(570, 600)]).length, 2);
 	assert.equal(addToPlan([a(480, 540)], "school", 540, 30, false).length, 1);
+});
+
+test("a plan typed by hand under ## Plan is read, and written back in its place", () => {
+	const note = "# Thu\n\n## Plan\n- [ ] 9-10:30 School #critical\n- [x] 2pm gym\n- [ ] 14:30 Outreach\nJust a thought\n- 5 calls\n\n## Notes\n- [ ] 18:00 not plan\n";
+	const p = parsePlan(note);
+	assert.deepEqual(p.map((x) => [x.start, x.end, x.path, x.critical, x.done]), [
+		[540, 630, "School", true, false],
+		[840, 870, "gym", false, true],
+		[870, 900, "Outreach", false, false],
+	]);
+	const next = writePlan(note, p);
+	assert.ok(onlyPlanChanged(note, next), next);
+	assert.ok(next.includes("## Plan\n%% hours-plan %%\n- [ ] 09:00 – 10:30 **School** #critical\n- [x] 14:00 – 14:30 **gym**\n- [ ] 14:30 – 15:00 **Outreach**\n%% /hours-plan %%\nJust a thought\n- 5 calls\n"), next);
+	assert.ok(next.includes("## Notes\n- [ ] 18:00 not plan"));
+	assert.deepEqual(parsePlan(next).map((x) => x.path), ["School", "gym", "Outreach"]);
+});
+
+test("a bare number is not a time; inside the markers loose lines count", () => {
+	assert.equal(parsePlanLine("- [ ] 5 calls"), null);
+	assert.equal(parsePlanLine("- [ ] 9 to 11 Deep work")?.end, 660);
+	assert.equal(parsePlanLine("- [ ] 9:00 Deep work")?.end, -1);
+	const p = parsePlan("%% hours-plan %%\n10:00 Math\n11:30 Lunch\n%% /hours-plan %%\n");
+	assert.deepEqual(p.map((x) => [x.start, x.end]), [[600, 690], [690, 720]]);
+});
+
+test("usual day fills only free time from now on", () => {
+	const a = (start: number, end: number, path: string): PlanItem => ({ start, end, path, critical: false, done: false });
+	const blocks = usualBlocks([{ path: "School", minute: 485 }, { path: "Lunch", minute: 722 }, { path: "Gym", minute: 1050 }], (p) => (p === "School" ? 200 : 40));
+	assert.deepEqual(blocks.map((b) => [b.start, b.end]), [[480, 660], [720, 750], [1050, 1080]]);
+	const out = placeFree([a(690, 735, "Call")], blocks, 600);
+	assert.deepEqual(out.map((b) => [b.start, b.end, b.path]), [[600, 660, "School"], [690, 735, "Call"], [1050, 1080, "Gym"]]);
 });

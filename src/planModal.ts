@@ -9,10 +9,10 @@
 import { Modal, Platform, prepareFuzzySearch, setIcon, SuggestModal } from "obsidian";
 import { goalsProgress } from "./core/goals";
 import { keyOf, rankPaths } from "./core/paths";
-import { addToPlan, joinPlan, nextFree, planScore, type PlanItem } from "./core/plan";
+import { addToPlan, joinPlan, nextFree, placeFree, planScore, usualBlocks, type PlanItem } from "./core/plan";
 import { splitRange } from "./core/query";
-import { learnUsual } from "./core/usual";
-import { DAY, duration, hhmm } from "./core/time";
+import { learnUsual, usualLength } from "./core/usual";
+import { addDays, DAY, duration, hhmm } from "./core/time";
 import { dot, shownHex } from "./render";
 import type HoursPlugin from "./main";
 import type { Day } from "./core/day";
@@ -24,6 +24,9 @@ interface Row {
 	/** What it is: "usual 9:00", "1h left", "new". */
 	why: string;
 	isNew: boolean;
+	/** A row that does something instead of planning a path: fill the day, rate yesterday. */
+	run?: () => void;
+	icon?: string;
 }
 
 export class PlanModal extends Modal {
@@ -33,6 +36,15 @@ export class PlanModal extends Modal {
 	private today: Day | null = null;
 	private usual: { path: string; minute: number }[] = [];
 	private goals = new Map<string, string>();
+	private yesterday: PlanItem[] = [];
+	private yesterdayRated = true;
+	private yesterdayTracked = false;
+	private lengths = new Map<string, number>();
+	/** Plans before each change, for Ctrl+Z. */
+	private history: PlanItem[][] = [];
+	private saved: PlanItem[] = [];
+	/** What the day before is called in "Same as …": yesterday, or today when planning tomorrow. */
+	private dayName = "yesterday";
 	private recents: string[] = [];
 	private added: string[] = [];
 	private rows: Row[] = [];
@@ -49,7 +61,13 @@ export class PlanModal extends Modal {
 	/** A drag in the day, from pointer down to pointer up. */
 	private drag: { mode: "resize" | "move" | "paint"; from: number; offset: number; block: PlanItem | null; base: PlanItem[]; last: number; moved: boolean; id: number } | null = null;
 
-	constructor(private plugin: HoursPlugin) {
+	/** `at`: open on the day side with the cursor on this minute (Change the plan… on a block). */
+	constructor(
+		private plugin: HoursPlugin,
+		private at0: number | null = null,
+		/** Another day to plan (tomorrow, at the end of the day). Default: today. */
+		private forDate: string | null = null,
+	) {
 		super(plugin.app);
 	}
 
@@ -59,28 +77,41 @@ export class PlanModal extends Modal {
 		el.className = "prompt hours-plan";
 		const store = this.plugin.store;
 		const now = store.nowPoint();
-		this.date = now.date;
-		this.nowMin = now.minute;
-		const [plan, today, recents, past] = await Promise.all([
+		this.date = this.forDate ?? now.date;
+		const isToday = this.date === now.date;
+		// Another day has no "now": nothing is past, and the day starts at 7:00.
+		this.nowMin = isToday ? now.minute : -1;
+		const yday = addDays(this.date, -1);
+		const [plan, today, recents, past, yplan, yrating, counts] = await Promise.all([
 			this.plugin.readPlan(this.date),
 			store.day(this.date).catch(() => null),
 			store.recents(12).catch(() => [] as string[]),
 			this.plugin.pastDays().catch(() => [] as Day[]),
+			this.plugin.readPlan(yday).catch(() => [] as PlanItem[]),
+			isToday ? this.plugin.dayRating(yday).catch(() => null) : Promise.resolve({ rating: 0, improve: [] }),
+			isToday ? this.plugin.counts(this.date).catch(() => []) : Promise.resolve([]),
 		]);
 		this.plan = joinPlan(plan);
+		this.saved = this.plan.map((p) => ({ ...p }));
+		this.yesterday = yplan;
+		this.yesterdayRated = yrating !== null;
+		this.yesterdayTracked = !!past.find((d) => d.date === yday && d.total > 0);
+		for (const c of counts) this.goals.set(keyOf(c.path), `${c.done}/${c.target} today`);
 		this.today = today;
 		this.recents = recents;
 		this.usual = learnUsual(past, this.date, store.rowMap()).map((s) => ({ path: s.path, minute: s.minute })).sort((a, b) => a.minute - b.minute);
+		for (const u of this.usual) this.lengths.set(u.path, usualLength(past, u.path)?.median ?? 60);
 		if (today) {
 			const ws = past.slice(-6);
 			for (const g of goalsProgress(store.rowMap(), today, [...ws, today], [...past.slice(-30), today]))
 				if (g.goal.atLeast && !g.reached) this.goals.set(keyOf(g.path), `${duration(g.target - g.done)} left`);
 		}
-		this.cursor = nextFree(this.plan, this.nowMin, STEP);
+		this.cursor = this.at0 ?? nextFree(this.plan, isToday ? this.nowMin : 7 * 60, STEP);
 
 		const head = el.createDiv({ cls: "hours-plan-head" });
 		setIcon(head.createSpan({ cls: "hours-plan-icon" }), "calendar-clock");
-		head.createSpan({ cls: "hours-plan-title", text: "Plan today" });
+		head.createSpan({ cls: "hours-plan-title", text: isToday ? "Plan today" : this.date === addDays(now.date, 1) ? "Plan tomorrow" : `Plan ${this.date}` });
+		this.dayName = isToday ? "yesterday" : "today";
 		this.countEl = head.createSpan({ cls: "hours-plan-count" });
 
 		const box = el.createDiv({ cls: "prompt-input-container" });
@@ -114,6 +145,8 @@ export class PlanModal extends Modal {
 		k([], "Enter", () => (this.inDay ? this.setDay(false, true) : this.add(false)));
 		k(["Shift"], "Enter", () => (this.inDay ? this.toggleCritical() : this.add(true)));
 		k([], "Tab", () => this.setDay(!this.inDay, true));
+		// Undo the last change. In the search box with text, Ctrl+Z undoes the typing instead.
+		k(["Mod"], "z", () => (!this.inDay && this.input.value ? false : this.undo()));
 		k(["Shift"], "Tab", () => this.setDay(!this.inDay, true));
 		// Letter keys belong to the search box; in the day they act on the block at the cursor.
 		const dayKey = (key: string, run: () => void, mods: ("Shift" | "Mod")[] = []) => k(mods, key, () => (this.inDay ? run() : false));
@@ -135,7 +168,8 @@ export class PlanModal extends Modal {
 		this.fill();
 		this.drawKeys();
 		this.drawDay();
-		this.input.focus();
+		if (this.at0 !== null) this.setDay(true, true);
+		else this.input.focus();
 	}
 
 	private drawKeys() {
@@ -154,6 +188,7 @@ export class PlanModal extends Modal {
 			hint("x", "critical");
 			hint("d", "to remove");
 			hint("drag", "the bottom edge to resize");
+			hint("ctrl z", "to undo");
 			hint("esc", "to the list");
 		} else {
 			hint("↑↓", "to navigate");
@@ -192,6 +227,15 @@ export class PlanModal extends Modal {
 			rows.push({ path, why, isNew });
 		};
 		if (!word) {
+			const free = (blocks: PlanItem[]) => placeFree(this.plan, blocks, this.fromNow()).length - this.plan.length;
+			const yRow = (n: number) => `${n} block${n === 1 ? "" : "s"}`;
+			if (!this.yesterdayRated && (this.yesterday.length || this.yesterdayTracked))
+				rows.push({ path: "Rate yesterday", why: "not rated", isNew: false, icon: "star", run: () => this.plugin.openRate(addDays(this.date, -1)) });
+			const usual = usualBlocks(this.usual, (p) => this.lengths.get(p) ?? 60, STEP);
+			const nu = free(usual);
+			if (nu > 0) rows.push({ path: "Fill with my usual day", why: yRow(nu), isNew: false, icon: "wand-2", run: () => this.fillWith(usual, "usual") });
+			const ny = free(this.yesterday);
+			if (ny > 0) rows.push({ path: `Same as ${this.dayName}`, why: yRow(ny), isNew: false, icon: "copy", run: () => this.fillWith(this.yesterday, "yesterday") });
 			for (const p of this.added) push(p, "just added");
 			// What you usually do from now on, in time order, then goals with time left, then recents.
 			for (const u of this.usual) if (u.minute >= this.cursor - 60) push(u.path, `usual ${hhmm(u.minute)}`);
@@ -211,7 +255,10 @@ export class PlanModal extends Modal {
 		rows.forEach((r, i) => {
 			const item = this.list.createDiv({ cls: "suggestion-item mod-complex hours-suggestion", attr: { role: "option" } });
 			const title = item.createDiv({ cls: "suggestion-content" }).createDiv({ cls: "suggestion-title" });
-			dot(title, r.path, store.rowMap());
+			if (r.icon) {
+				item.addClass("hours-plan-action");
+				setIcon(title.createSpan({ cls: "hours-plan-action-icon" }), r.icon);
+			} else dot(title, r.path, store.rowMap());
 			title.createSpan({ text: r.path });
 			if (r.why) item.createDiv({ cls: "suggestion-aux" }).createSpan({ cls: "suggestion-flair hours-muted", text: r.why });
 			item.addEventListener("mousemove", () => this.move(i, false));
@@ -221,7 +268,9 @@ export class PlanModal extends Modal {
 			});
 		});
 		if (!rows.length) this.list.createDiv({ cls: "suggestion-empty", text: "Type a path to plan it." });
-		this.move(0);
+		// Right after adding, the cursor stays on what you added, so Enter again makes it longer.
+		const justAdded = !q && this.added.length ? rows.findIndex((r) => !r.run) : -1;
+		this.move(Math.max(0, justAdded));
 	}
 
 	private move(i: number, scroll = true) {
@@ -237,7 +286,11 @@ export class PlanModal extends Modal {
 		const range = splitRange(q);
 		const lead = /^(\d{1,2}):(\d{2})\b/.exec(q) ?? /\b(\d{1,2}):(\d{2})$/.exec(q);
 		const r = this.rows[this.at];
-		const path = r?.path ?? (range?.path || "");
+		if (r?.run && !q) {
+			r.run();
+			return;
+		}
+		const path = (r?.run ? "" : r?.path) ?? (range?.path || "");
 		if (!path) return;
 		let start = this.cursor, len = STEP;
 		if (range) {
@@ -249,6 +302,36 @@ export class PlanModal extends Modal {
 		this.added = [path, ...this.added.filter((p) => keyOf(p) !== keyOf(path))];
 		this.input.value = "";
 		this.changed();
+		this.fill();
+	}
+
+	/** Plans start from now: the half hour that holds now. */
+	private fromNow(): number {
+		return this.nowMin < 0 ? 0 : Math.floor(this.nowMin / STEP) * STEP;
+	}
+
+	/** Fills the free time from now with your usual day, or yesterday's plan. Ctrl+Z takes it back. */
+	private fillWith(blocks: PlanItem[], what: "usual" | "yesterday") {
+		const before = this.plan.length;
+		this.plan = placeFree(this.plan, blocks.map((b) => ({ ...b, done: false })), this.fromNow());
+		this.cursor = nextFree(this.plan, Math.max(this.nowMin, 7 * 60), STEP);
+		this.changed();
+		this.fill();
+		this.flash(`${this.plan.length - before} blocks from ${what === "usual" ? "your usual day" : this.dayName}. Ctrl+Z to undo.`);
+	}
+
+	private flash(text: string) {
+		this.countEl.setText(text);
+		window.setTimeout(() => this.drawDay(false), 2500);
+	}
+
+	private undo() {
+		const last = this.history.pop();
+		if (!last) return;
+		this.plan = last;
+		this.saved = last.map((p) => ({ ...p }));
+		this.drawDay();
+		this.queueSave();
 		this.fill();
 	}
 
@@ -268,8 +351,23 @@ export class PlanModal extends Modal {
 		this.drawDay();
 	}
 
+	/** The path tracked most in the half hour from `m`, or null. */
+	private didAt(m: number): string | null {
+		let best: string | null = null, most = 0;
+		const end = Math.min(m + STEP, this.nowMin);
+		for (const e of this.today?.entries ?? []) {
+			const t = Math.min(end, e.running ? this.nowMin : e.until) - Math.max(m, e.start);
+			if (t > most) {
+				most = t;
+				best = e.shown;
+			}
+		}
+		return most >= 5 ? best : null;
+	}
+
+	/** The block in the half hour from `min`: one that starts at 8:45 shows in the 8:30 half hour. */
 	private blockAt(min: number): PlanItem | undefined {
-		return this.plan.find((p) => p.start <= min && min < p.end);
+		return this.plan.find((p) => p.start <= min && min < p.end) ?? this.plan.find((p) => p.start < min + STEP && p.end > min);
 	}
 
 	private moveCursor(by: number) {
@@ -409,13 +507,25 @@ export class PlanModal extends Modal {
 		const rows = store.rowMap();
 		const el = this.dayEl;
 		el.empty();
-		const first = Math.min(Math.floor(this.nowMin / 60) * 60, ...this.plan.map((p) => Math.floor(p.start / 60) * 60), Math.floor(this.cursor / 60) * 60);
+		const first = Math.min(Math.floor((this.nowMin < 0 ? 7 * 60 : this.nowMin) / 60) * 60, ...this.plan.map((p) => Math.floor(p.start / 60) * 60), Math.floor(this.cursor / 60) * 60);
 		const last = Math.max(22 * 60, ...this.plan.map((p) => p.end), this.cursor + STEP);
 		let cursorEl: HTMLElement | null = null;
 		for (let m = first; m < Math.min(DAY, last); m += STEP) {
 			const b = this.blockAt(m);
 			const slot = el.createDiv({ cls: "hours-plan-slot" + (m === this.cursor ? " is-selected" : "") + (m + STEP <= this.nowMin ? " is-past" : ""), attr: { role: "option", "data-min": String(m) } });
 			slot.createSpan({ cls: "hours-plan-time", text: m % 60 === 0 ? hhmm(m) : "" });
+			// What you really did then: a thin bar in its path's colour, beside the plan.
+			const did = this.didAt(m);
+			const bar = slot.createSpan({ cls: "hours-plan-did" });
+			if (did) {
+				bar.style.setProperty("--hours-plan-colour", shownHex(did, rows));
+				bar.addClass("is-done");
+				bar.setAttr("aria-label", `Tracked: ${did}`);
+			}
+			if (this.nowMin >= m && this.nowMin < m + STEP) {
+				slot.addClass("is-now");
+				slot.style.setProperty("--hours-plan-now", `${((this.nowMin - m) / STEP) * 100}%`);
+			}
 			const cell = slot.createDiv({ cls: "hours-plan-cell" });
 			if (b) {
 				cell.addClass("is-planned");
@@ -444,7 +554,16 @@ export class PlanModal extends Modal {
 
 	private changed() {
 		this.plan = joinPlan(this.plan);
+		if (JSON.stringify(this.plan) !== JSON.stringify(this.saved)) {
+			this.history.push(this.saved);
+			if (this.history.length > 50) this.history.shift();
+			this.saved = this.plan.map((p) => ({ ...p }));
+		}
 		this.drawDay();
+		this.queueSave();
+	}
+
+	private queueSave() {
 		if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
 		this.saveTimer = window.setTimeout(() => this.flush(), 400);
 	}
