@@ -184,10 +184,19 @@ export function addToPlan(plan: PlanItem[], path: string, start: number, len: nu
 		} else if (p.start < start) out.push({ ...p, end: start });
 		else if (p.end > end) out.push({ ...p, start: end });
 	}
-	const before = out.find((p) => p.end === start && keyOf(p.path) === keyOf(path) && p.critical === critical);
-	if (before) before.end = end;
-	else out.push({ start, end, path: cleanPath(path), critical, done: false });
-	return out.sort((a, b) => a.start - b.start);
+	out.push({ start, end, path: cleanPath(path), critical, done: false });
+	return joinPlan(out);
+}
+
+/** Blocks of the same path that touch become one block, so "school 8:00 to 9:30" never shows twice. */
+export function joinPlan(plan: PlanItem[]): PlanItem[] {
+	const out: PlanItem[] = [];
+	for (const p of [...plan].sort((a, b) => a.start - b.start)) {
+		const last = out[out.length - 1];
+		if (last && last.end === p.start && keyOf(last.path) === keyOf(p.path) && last.critical === p.critical && last.done === p.done) last.end = p.end;
+		else out.push({ ...p });
+	}
+	return out;
 }
 
 /** Where the next block goes: after the last one, or now rounded up to the half hour. */

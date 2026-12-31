@@ -1,5 +1,12 @@
 # What's new
 
+## 0.7.1 (31 Dec 2026)
+
+- Plan today works with the mouse. Drag the bottom edge of a block to make it longer or shorter. Drag a block to move it. Drag over free time, or click it, to plan the path picked on the left there.
+- Blocks of the same path that touch are one block ("school 08:00 – 09:30"), not two.
+- The keys line shows only the keys of the side you are on. The side you are on is lit, and the other side is dimmed.
+- Esc in the day goes back to the list. Esc in the list closes. Ctrl+J and Ctrl+K move in the list; h goes back to the list from the day.
+
 ## 0.7.0 (31 Dec 2026)
 
 **Plan your day.**

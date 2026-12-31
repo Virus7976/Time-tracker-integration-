@@ -2,13 +2,14 @@
  * Plan my day: the clip picker's two panes, for time. On the left an omni search of paths (what you usually do
  * today, goals with time left, recents; type to find any, or "13:00 math"); on the right the day in half hours.
  * Enter puts the path in at the cursor for 30 minutes, and again grows it. Tab goes to the day, where j and k
- * move, x marks critical, + and - change the length, and d takes a block out. Every change is saved to the
- * daily note at once, so Esc just closes.
+ * move, x marks critical, + and - change the length, and d takes a block out. With the mouse: drag a block's
+ * bottom edge to change its length, drag the block to move it, drag over empty time to plan the path picked on
+ * the left. Every change is saved to the daily note at once, so Esc just closes.
  */
 import { Modal, Platform, prepareFuzzySearch, setIcon, SuggestModal } from "obsidian";
 import { goalsProgress } from "./core/goals";
 import { keyOf, rankPaths } from "./core/paths";
-import { addToPlan, nextFree, planScore, type PlanItem } from "./core/plan";
+import { addToPlan, joinPlan, nextFree, planScore, type PlanItem } from "./core/plan";
 import { splitRange } from "./core/query";
 import { learnUsual } from "./core/usual";
 import { DAY, duration, hhmm } from "./core/time";
@@ -44,6 +45,9 @@ export class PlanModal extends Modal {
 	private list!: HTMLElement;
 	private dayEl!: HTMLElement;
 	private countEl!: HTMLElement;
+	private keysEl!: HTMLElement;
+	/** A drag in the day, from pointer down to pointer up. */
+	private drag: { mode: "resize" | "move" | "paint"; from: number; offset: number; block: PlanItem | null; base: PlanItem[]; last: number; moved: boolean; id: number } | null = null;
 
 	constructor(private plugin: HoursPlugin) {
 		super(plugin.app);
@@ -63,7 +67,7 @@ export class PlanModal extends Modal {
 			store.recents(12).catch(() => [] as string[]),
 			this.plugin.pastDays().catch(() => [] as Day[]),
 		]);
-		this.plan = plan;
+		this.plan = joinPlan(plan);
 		this.today = today;
 		this.recents = recents;
 		this.usual = learnUsual(past, this.date, store.rowMap()).map((s) => ({ path: s.path, minute: s.minute })).sort((a, b) => a.minute - b.minute);
@@ -88,23 +92,13 @@ export class PlanModal extends Modal {
 		this.list = body.createDiv({ cls: "prompt-results hours-plan-rows", attr: { role: "listbox" } });
 		this.dayEl = body.createDiv({ cls: "hours-plan-day", attr: { tabindex: "0", role: "listbox", "aria-label": "Today in half hours" } });
 		this.dayEl.addEventListener("focus", () => this.setDay(true));
+		this.dayEl.addEventListener("pointerdown", (e) => this.dragStart(e));
+		this.dayEl.addEventListener("pointermove", (e) => this.dragMove(e));
+		this.dayEl.addEventListener("pointerup", (e) => this.dragEnd(e));
+		this.dayEl.addEventListener("pointercancel", () => this.dragCancel());
 
-		const keys = el.createDiv({ cls: "prompt-instructions" });
-		const hint = (cmd: string, purpose: string) => {
-			const i = keys.createDiv({ cls: "prompt-instruction" });
-			i.createSpan({ cls: "prompt-instruction-command", text: cmd });
-			i.createSpan({ text: purpose });
-		};
-		if (!Platform.isMobile) {
-			hint("↑↓", "to navigate");
-			hint("↵", "to add 30m");
-			hint("shift ↵", "to add as critical");
-			hint("tab", "to the day");
-			hint("x", "critical");
-			hint("+ −", "longer or shorter");
-			hint("d", "to remove");
-			hint("esc", "to close");
-		}
+		// The keys of the side you are on: the list's, or the day's.
+		this.keysEl = el.createDiv({ cls: "prompt-instructions" });
 
 		const k = (mods: ("Shift" | "Mod")[], key: string, run: (e: KeyboardEvent) => boolean | void) =>
 			this.scope.register(mods, key, (e) => {
@@ -114,6 +108,9 @@ export class PlanModal extends Modal {
 			});
 		k([], "ArrowDown", () => (this.inDay ? this.moveCursor(1) : this.move(this.at + 1)));
 		k([], "ArrowUp", () => (this.inDay ? this.moveCursor(-1) : this.move(this.at - 1)));
+		// Vim keys in the list, where letters go to the search box.
+		k(["Mod"], "j", () => (this.inDay ? false : this.move(this.at + 1)));
+		k(["Mod"], "k", () => (this.inDay ? false : this.move(this.at - 1)));
 		k([], "Enter", () => (this.inDay ? this.setDay(false, true) : this.add(false)));
 		k(["Shift"], "Enter", () => (this.inDay ? this.toggleCritical() : this.add(true)));
 		k([], "Tab", () => this.setDay(!this.inDay, true));
@@ -132,10 +129,46 @@ export class PlanModal extends Modal {
 		dayKey("-", () => this.resize(-STEP));
 		dayKey("J", () => this.shift(STEP), ["Shift"]);
 		dayKey("K", () => this.shift(-STEP), ["Shift"]);
+		dayKey("h", () => this.setDay(false, true));
+		dayKey("ArrowLeft", () => this.setDay(false, true));
 
 		this.fill();
+		this.drawKeys();
 		this.drawDay();
 		this.input.focus();
+	}
+
+	private drawKeys() {
+		const keys = this.keysEl;
+		keys.empty();
+		if (Platform.isMobile) return;
+		const hint = (cmd: string, purpose: string) => {
+			const i = keys.createDiv({ cls: "prompt-instruction" });
+			i.createSpan({ cls: "prompt-instruction-command", text: cmd });
+			i.createSpan({ text: purpose });
+		};
+		if (this.inDay) {
+			hint("j k", "to move");
+			hint("+ −", "longer or shorter");
+			hint("shift j k", "to move the block");
+			hint("x", "critical");
+			hint("d", "to remove");
+			hint("drag", "the bottom edge to resize");
+			hint("esc", "to the list");
+		} else {
+			hint("↑↓", "to navigate");
+			hint("↵", "to add 30m");
+			hint("shift ↵", "to add as critical");
+			hint("tab", "to change the day");
+			hint("drag", "in the day to plan");
+			hint("esc", "to close");
+		}
+	}
+
+	/** Obsidian's Esc for a modal: in the day it goes back to the list; in the list it closes. */
+	onEscapeKey() {
+		if (this.inDay) this.setDay(false, true);
+		else this.close();
 	}
 
 	onClose() {
@@ -227,8 +260,10 @@ export class PlanModal extends Modal {
 			const before = this.plan.find((p) => p.end === this.cursor);
 			if (before) this.cursor = Math.max(before.start, this.cursor - STEP);
 		}
+		const was = this.inDay;
 		this.inDay = on;
 		this.modalEl.toggleClass("is-in-day", on);
+		if (was !== on) this.drawKeys();
 		if (focus) (on ? this.dayEl : this.input).focus();
 		this.drawDay();
 	}
@@ -277,7 +312,99 @@ export class PlanModal extends Modal {
 		this.changed();
 	}
 
-	private drawDay() {
+	// ------------------------------------------------------------ The mouse
+
+	/** The half hour under the pointer. Above or below the day: its first or last half hour. */
+	private minuteAt(y: number): number {
+		const slots = this.dayEl.querySelectorAll<HTMLElement>(".hours-plan-slot");
+		if (!slots.length) return this.cursor;
+		const top = slots[0].getBoundingClientRect().top;
+		const h = slots[0].getBoundingClientRect().height || 26;
+		const i = Math.max(0, Math.min(slots.length - 1, Math.floor((y - top) / h)));
+		return Number(slots[i].dataset.min);
+	}
+
+	private dragStart(e: PointerEvent) {
+		if (e.button !== 0) return;
+		const t = e.target as HTMLElement;
+		const slot = t.closest<HTMLElement>(".hours-plan-slot");
+		if (!slot) return;
+		const m = Number(slot.dataset.min);
+		const b = this.blockAt(m) ?? null;
+		const grip = !!t.closest(".hours-plan-grip");
+		// On a touch screen a drag scrolls the day, except on a block's edge.
+		if (e.pointerType === "touch" && !grip) return;
+		const mode = grip && b ? "resize" : b ? "move" : "paint";
+		this.drag = { mode, from: m, offset: b ? m - b.start : 0, block: b, base: this.plan.map((p) => ({ ...p })), last: m, moved: false, id: e.pointerId };
+		this.dayEl.setPointerCapture(e.pointerId);
+		e.preventDefault();
+	}
+
+	private dragMove(e: PointerEvent) {
+		const d = this.drag;
+		if (!d || e.pointerId !== d.id) return;
+		// Near the top or bottom edge the day scrolls.
+		const r = this.dayEl.getBoundingClientRect();
+		if (e.clientY > r.bottom - 24) this.dayEl.scrollTop += 12;
+		else if (e.clientY < r.top + 24) this.dayEl.scrollTop -= 12;
+		const m = this.minuteAt(e.clientY);
+		if (m === d.last) return;
+		d.last = m;
+		d.moved = true;
+		const b = d.block;
+		const others = b ? d.base.filter((p) => !(p.start === b.start && p.end === b.end && p.path === b.path)) : d.base;
+		if (d.mode === "resize" && b) {
+			const end = Math.max(b.start + STEP, Math.min(DAY, m + STEP));
+			this.plan = addToPlan(others, b.path, b.start, end - b.start, b.critical);
+			this.cursor = end - STEP;
+		} else if (d.mode === "move" && b) {
+			const len = b.end - b.start;
+			const start = Math.max(0, Math.min(DAY - len, m - d.offset));
+			this.plan = addToPlan(others, b.path, start, len, b.critical);
+			this.cursor = start + d.offset;
+		} else if (d.mode === "paint") {
+			const path = this.rows[this.at]?.path;
+			if (!path) return;
+			const start = Math.min(d.from, m);
+			const end = Math.max(d.from, m) + STEP;
+			this.plan = addToPlan(d.base, path, start, end - start, false);
+			this.cursor = m;
+		}
+		this.drawDay(false);
+	}
+
+	private dragEnd(e: PointerEvent) {
+		const d = this.drag;
+		if (!d || e.pointerId !== d.id) return;
+		this.drag = null;
+		if (this.dayEl.hasPointerCapture(e.pointerId)) this.dayEl.releasePointerCapture(e.pointerId);
+		if (!d.moved) {
+			// A click: the cursor goes there. On empty time, the path picked on the left is planned there.
+			this.cursor = d.from;
+			if (!d.block && !this.inDay) {
+				this.add(false);
+				return;
+			}
+			this.drawDay();
+			return;
+		}
+		if (d.mode === "paint") {
+			const path = this.rows[this.at]?.path;
+			if (path) this.added = [path, ...this.added.filter((p) => keyOf(p) !== keyOf(path))];
+			this.input.value = "";
+			this.fill();
+		}
+		this.changed();
+	}
+
+	private dragCancel() {
+		if (!this.drag) return;
+		this.plan = this.drag.base;
+		this.drag = null;
+		this.drawDay();
+	}
+
+	private drawDay(scroll = true) {
 		const store = this.plugin.store;
 		const rows = store.rowMap();
 		const el = this.dayEl;
@@ -287,7 +414,7 @@ export class PlanModal extends Modal {
 		let cursorEl: HTMLElement | null = null;
 		for (let m = first; m < Math.min(DAY, last); m += STEP) {
 			const b = this.blockAt(m);
-			const slot = el.createDiv({ cls: "hours-plan-slot" + (m === this.cursor ? " is-selected" : "") + (m + STEP <= this.nowMin ? " is-past" : ""), attr: { role: "option" } });
+			const slot = el.createDiv({ cls: "hours-plan-slot" + (m === this.cursor ? " is-selected" : "") + (m + STEP <= this.nowMin ? " is-past" : ""), attr: { role: "option", "data-min": String(m) } });
 			slot.createSpan({ cls: "hours-plan-time", text: m % 60 === 0 ? hhmm(m) : "" });
 			const cell = slot.createDiv({ cls: "hours-plan-cell" });
 			if (b) {
@@ -299,15 +426,16 @@ export class PlanModal extends Modal {
 					cell.createSpan({ cls: "hours-plan-len", text: `${hhmm(b.start)} – ${hhmm(b.end >= DAY ? b.end - DAY : b.end)}${b.critical ? " · critical" : ""}` });
 				}
 				cell.style.setProperty("--hours-plan-colour", shownHex(b.path, rows));
-			}
-			slot.addEventListener("click", () => {
-				this.cursor = m;
-				this.drawDay();
-				if (!this.inDay) this.input.focus();
-			});
+				if (b.start >= m && b.start < m + STEP) cell.addClass("is-first");
+				// The last half hour of a block has the edge you drag to change its length.
+				if (m + STEP >= b.end) {
+					cell.addClass("is-last");
+					cell.createDiv({ cls: "hours-plan-grip", attr: { "aria-label": "Drag to change the length" } });
+				}
+			} else cell.addClass("is-free");
 			if (m === this.cursor) cursorEl = slot;
 		}
-		cursorEl?.scrollIntoView({ block: "nearest" });
+		if (scroll) cursorEl?.scrollIntoView({ block: "nearest" });
 		const s = planScore(this.plan, this.today);
 		this.countEl.setText(s.planned ? `${duration(s.planned)} planned${s.critical ? ` · ${duration(s.critical)} critical` : ""}` : "Nothing planned yet");
 	}
@@ -315,6 +443,7 @@ export class PlanModal extends Modal {
 	// ------------------------------------------------------------ Saving
 
 	private changed() {
+		this.plan = joinPlan(this.plan);
 		this.drawDay();
 		if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
 		this.saveTimer = window.setTimeout(() => this.flush(), 400);

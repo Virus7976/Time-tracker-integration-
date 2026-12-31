@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseDoc } from "../src/core/doc";
 import { buildDays } from "../src/core/day";
 import { parseDoc as parseEntries } from "../src/core/doc";
-import { addToPlan, countKey, countTarget, doneMinutes, nextFree, onlyPlanChanged, parseCount, parsePlan, planAfter, planAt, planScore, writePlan, type PlanItem } from "../src/core/plan";
+import { addToPlan, joinPlan, countKey, countTarget, doneMinutes, nextFree, onlyPlanChanged, parseCount, parsePlan, planAfter, planAt, planScore, writePlan, type PlanItem } from "../src/core/plan";
 
 const item = (start: string, end: string, path: string, critical = false): PlanItem => {
 	const m = (s: string) => +s.slice(0, 2) * 60 + +s.slice(3);
@@ -86,4 +86,13 @@ test("count goals grow by a step each week", () => {
 	assert.equal(parseCount("≥ 4h day"), null);
 	assert.deepEqual(parseCount("3x day"), { base: 3, step: 0, since: null });
 	assert.equal(countKey("Business/Cold Outreach"), "cold-outreach");
+});
+
+test("touching blocks of one path join into one", () => {
+	const a = (start: number, end: number, path = "school", critical = false): PlanItem => ({ start, end, path, critical, done: false });
+	assert.deepEqual(joinPlan([a(540, 570), a(480, 540)]).map((p) => [p.start, p.end]), [[480, 570]]);
+	assert.equal(joinPlan([a(480, 540), a(540, 570, "School")]).length, 1);
+	assert.equal(joinPlan([a(480, 540), a(540, 570, "school", true)]).length, 2);
+	assert.equal(joinPlan([a(480, 540), a(570, 600)]).length, 2);
+	assert.equal(addToPlan([a(480, 540)], "school", 540, 30, false).length, 1);
 });

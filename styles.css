@@ -1014,3 +1014,16 @@ a.tag.hours-tag-coloured,
 .hours-plan-row.is-active { background: var(--background-modifier-hover); }
 .hours-plan-row.is-critical .hours-path { font-weight: var(--font-semibold); }
 .hours-plan-empty .tree-item-inner { color: var(--text-muted); }
+
+/* Plan today: drag a block's bottom edge, drag a block, drag over free time. The side you are on is lit. */
+.hours-plan-cell { position: relative; }
+.hours-plan-cell.is-planned { cursor: grab; }
+.hours-plan-cell.is-planned:not(.is-first) { border-top-color: transparent; }
+.hours-plan-cell.is-planned.is-first { border-top-color: color-mix(in srgb, var(--hours-plan-colour, var(--interactive-accent)) 45%, transparent); }
+.hours-plan-cell.is-free { cursor: cell; }
+.hours-plan-grip { position: absolute; left: 0; right: 0; bottom: -3px; height: 8px; cursor: ns-resize; touch-action: none; z-index: 1; }
+.hours-plan-grip::after { content: ""; position: absolute; left: 50%; bottom: 3px; width: 24px; height: 3px; margin-left: -12px; border-radius: 2px; background: var(--hours-plan-colour, var(--interactive-accent)); opacity: 0; }
+.hours-plan-cell.is-planned:hover .hours-plan-grip::after, .hours-plan-slot.is-selected .hours-plan-grip::after { opacity: 0.9; }
+.hours-plan:not(.is-in-day) .hours-plan-day .hours-plan-slot.is-selected .hours-plan-cell { outline-color: var(--background-modifier-border-hover); }
+.hours-plan.is-in-day .hours-plan-day { box-shadow: inset 2px 0 0 var(--interactive-accent); }
+.hours-plan.is-in-day .hours-plan-rows { opacity: 0.6; }
