@@ -1,5 +1,18 @@
 # What's new
 
+## 0.8.0 (31 Dec 2026)
+
+**No mouse needed.**
+
+- Plan today: press Space, move with j and k, then Enter and a path fills all the picked time. x makes it critical, d clears it, Esc stops picking. Shift and arrows pick too.
+- Rate the day shows in Today from 8 pm, not earlier. Change the time in Settings, "Rate the day from". The phone app uses the same time.
+- After you stop a timer, "How was it?" takes the keyboard. Press 1, 2 or 3. Esc closes it and puts you back where you were.
+- New commands: **Undo the last change**, **Answer the note…** (picks a button of the note on screen), **Timer menu…**.
+- Open today and Open review put the keyboard inside them.
+- Review: Space picks a row. The Menu key opens the menu of a path.
+- Rating today opens Plan tomorrow straight away.
+- Fix: dragging a block out of the morning no longer makes the day jump.
+
 ## 0.7.2 (31 Dec 2026)
 
 **Plan, track and rate in one flow.**
