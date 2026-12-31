@@ -99,26 +99,28 @@ How it avoids merge conflicts: [obsi-core/docs/gitsync.md](https://github.com/Vi
 
 | Command | What it does |
 |---|---|
-| **Switch…** | Stops what runs and starts something else (or starts something when nothing runs). Type `-15` at the end to start it 15 minutes ago, or `13:00-14:10` to add a block you forgot. With nothing typed, the first row is **Stop** while something runs. |
+| **Switch…** | Stops what runs and starts something else (or starts something when nothing runs). Type `-15` at the end to start it 15 minutes ago, or `13:00-14:10` to add a block you forgot. With nothing typed, the first row is **Stop** while something runs, and what you usually start around now is marked "usually now". |
 | **Stop** | Stops what runs. Only offered while something runs. |
 | **Add note** | Adds a line to what runs now. Only offered while something runs. |
 | **Add tag** | Tags what runs now. Only offered while something runs. |
 | **Resume last** | Starts the last thing you tracked again. Only offered while nothing runs. |
 | **Open today** | Opens Today in the right side bar. |
 | **Open review** | Opens Review in a tab. |
-| **Add entry…** | Adds a block you forgot. It starts as the last half hour. |
-| **Open today's note** | Opens the note today's entries are in. |
-| **Toggle phone reminders for today** | Only with the ObsiTime phone app: it sends no reminders today. Run it again to undo. |
-| **Insert day summary** | Writes "Tracked today" into the note at the cursor, as plain text: the total, Good time, each top path with its biggest parts, and tags. In a daily note it is that day. **Insert week summary** and **Insert month summary** do the same for the week or month, with each goal and the days it was hit. |
-| **Insert live block** | Puts an empty `hours` block at the cursor: it shows the note's day, kept up to date. Type options inside it. |
+| **Plan today…** | Opens the plan for today. Rating today ends with planning tomorrow. |
+| **Rate the day…** | Rates today. When yesterday is not rated, Plan today offers it first. |
 | **Insert tracked time…** | One list of what to put in the note: today, yesterday, this or last week or month (that day, week or month in a daily note), any path, any tag, a date you type like `2026-12-01` or `2026-12`, or a search for anything you type. Enter writes it as plain text; Shift+Enter puts in a live `hours` block that keeps up as you track. A path, a tag or a search covers the last 30 days and its text lists the days, each a link to its daily note. A search's text covers all time; its block, the last year. |
 | **Find when…** | Search every entry ever, the same search as Review: words, `#tags`, `path:`, `after:` and the rest. Newest first. Enter opens that day in Review, Ctrl+Enter (Cmd+Enter) its daily note, and Shift+Enter puts a link to that daily note at the cursor. |
+| **Toggle phone reminders for today** | Only with the ObsiTime phone app: it sends no reminders today. Run it again to undo. |
 | **Merge entries from conflict copies** | Brings entries back from sync conflict copies, then moves the copies to the trash. Only offered when there are copies. |
-| **Start what you usually do now** | Starts the path you usually start around this time on this weekday, learned from your days the way ObsiTime learns it. |
-| **Stop at its usual end** | Stops what runs at the time it would have ended had it run its usual length. Only offered once that time has passed. |
-| **Join entries tracked twice today** | Joins every pair of entries that is one stretch tracked on two devices. Only offered when there are some. |
-| **Move selected entries earlier or later…**, **Change path of selected entries…**, **Tag selected entries…**, **Delete selected entries**, **Clear selection** | Act on the entries you selected. Only offered while some are selected. |
-| **Show earlier dates / later dates in review**, **Go to today in review**, **Search in review**, **Show a day / week / month in review**, **Show diary / worth it / where it went / gaps / goals / year in review** | Move around Review from the keyboard. |
+
+Everything else is a button, a row or a menu, so the keyboard reaches it without a command (Sidebar Jump walks to it; the Menu key or Shift+F10 opens a row's menu):
+
+- **Add a block you forgot, open today's note**: the Today heading's menu.
+- **Add one to a count**: its row in Today, Enter.
+- **Undo, or answer a note**: the button on the notice.
+- **Act on selected entries**: the menu of a selected row (move, change path, tag, delete). Esc lets them go.
+- **Join entries tracked twice**: the Overlaps section of Today, or the row in Review.
+- **Move around Review**: `[` and `]` go earlier and later, `/` searches, and the toolbar has Today, the range and the tabs.
 
 Every start, stop, delete and added block shows a notice with **Undo** for a few seconds.
 

@@ -27,8 +27,8 @@ import { LocalMemo, momentFormatter, readDailyFiles, VaultIo } from "./io";
 import { PathPicker } from "./picker";
 import { Notes } from "./notices";
 import { Reflection } from "./reflect";
-import { REVIEW_VIEW, ReviewView, TABS } from "./review";
-import { deletePicked, pathPicked, Selection, shiftPicked, tagPicked } from "./select";
+import { REVIEW_VIEW, ReviewView } from "./review";
+import { Selection } from "./select";
 import { paintPath } from "./render";
 import { HoursSettingTab } from "./settingsTab";
 import { TagPicker } from "./tags";
@@ -1469,9 +1469,15 @@ export default class HoursPlugin extends Plugin {
 	}
 
 	private addCommands() {
-		// Offered only while something runs: no "nothing is running" messages.
+		// A short palette: what you repeat or bind a key to. The rest is a button, a menu (Menu key) or a row in Today,
+		// Review and Plan today, which Sidebar Jump walks to.
 		const whileRunning = (go: () => void) => (checking: boolean) => {
 			if (!this.running) return false;
+			if (!checking) go();
+			return true;
+		};
+		const whenReady = (go: () => void) => (checking: boolean) => {
+			if (!this.ready) return false;
 			if (!checking) go();
 			return true;
 		};
@@ -1485,32 +1491,17 @@ export default class HoursPlugin extends Plugin {
 			return true;
 		} });
 		this.addCommand({ id: "open-today", name: "Open today", callback: () => void this.openToday() });
-		this.addCommand({ id: "plan-today", name: "Plan today…", callback: () => this.openPlan() });
-		this.addCommand({ id: "add-count", name: "Add one to a count…", callback: () => void this.pickCount() });
-		// No mouse needed for a note's buttons: Undo, and any button of the note showing.
-		this.addCommand({ id: "undo", name: "Undo the last change", callback: () => { if (!this.notes.undo()) new Notice("Nothing to undo."); } });
-		this.addCommand({ id: "timer-menu", name: "Timer menu…", callback: () => {
-			const r = this.statusEl.isShown() ? this.statusEl.getBoundingClientRect() : null;
-			this.runningMenu().showAtPosition(r ? { x: r.left, y: r.top } : { x: window.innerWidth / 2, y: window.innerHeight / 3 });
-		} });
-		this.addCommand({ id: "answer-note", name: "Answer the note…", callback: () => {
-			if (this.notes.pick() || this.reflection.focus() || this.todayShown()?.focusAsk()) return;
-			new Notice("No note is waiting for an answer.");
-		} });
-		this.addCommand({ id: "plan-tomorrow", name: "Plan tomorrow…", callback: () => this.openPlan(null, addDays(this.store.nowPoint().date, 1)) });
-		this.addCommand({ id: "rate-day", name: "Rate the day…", callback: () => this.openRate() });
-		this.addCommand({ id: "rate-yesterday", name: "Rate yesterday…", callback: () => this.openRate(addDays(this.store.nowPoint().date, -1)) });
 		this.addCommand({ id: "open-review", name: "Open review", callback: () => void this.openReview() });
-		this.addCommand({ id: "add-entry", name: "Add entry…", checkCallback: (checking) => {
+		this.addCommand({ id: "plan-today", name: "Plan today…", callback: () => this.openPlan() });
+		this.addCommand({ id: "rate-day", name: "Rate the day…", callback: () => this.openRate() });
+		// One picker for a day, week or month summary, a path, a tag or a search, as text or a live block.
+		this.addCommand({ id: "insert", name: "Insert tracked time…", editorCheckCallback: (checking, editor, ctx) => {
 			if (!this.ready) return false;
-			if (!checking) void this.addEntry();
+			if (!checking) new InsertPicker(this.app, this, editor, ctx).open();
 			return true;
 		} });
-		this.addCommand({ id: "open-todays-note", name: "Open today's note", checkCallback: (checking) => {
-			if (!this.ready) return false;
-			if (!checking) void this.openDayNote();
-			return true;
-		} });
+		this.addCommand({ id: "find", name: "Find when…", checkCallback: whenReady(() => new FindPicker(this.app, this).open()) });
+		// Offered only when they apply, and nothing else reaches them.
 		this.addCommand({
 			id: "day-off",
 			name: "Toggle phone reminders for today",
@@ -1520,76 +1511,6 @@ export default class HoursPlugin extends Plugin {
 				return true;
 			},
 		});
-		// Written into the note, so it reads anywhere (the hours block is the live view).
-		for (const span of ["day", "week", "month"] as const)
-			this.addCommand({ id: `insert-${span}-summary`, name: `Insert ${span} summary`, editorCheckCallback: (checking, editor, ctx) => {
-				if (!this.ready) return false;
-				if (!checking) void this.insertSummary(editor, ctx, span);
-				return true;
-			} });
-		this.addCommand({ id: "insert-block", name: "Insert live block", editorCallback: (editor) => putBlock(editor, "```hours\n\n```", "```hours\n".length) });
-		// One picker for all of the above and more: a day, week, month, path, tag or search, as text or live.
-		this.addCommand({ id: "insert", name: "Insert tracked time…", editorCheckCallback: (checking, editor, ctx) => {
-			if (!this.ready) return false;
-			if (!checking) new InsertPicker(this.app, this, editor, ctx).open();
-			return true;
-		} });
-		this.addCommand({ id: "find", name: "Find when…", checkCallback: (checking) => {
-			if (!this.ready) return false;
-			if (!checking) new FindPicker(this.app, this).open();
-			return true;
-		} });
-		this.addCommand({ id: "start-usual", name: "Start what you usually do now", checkCallback: (checking) => {
-			if (!this.ready) return false;
-			if (!checking) void this.startUsual();
-			return true;
-		} });
-		this.addCommand({ id: "stop-usual", name: "Stop at its usual end", checkCallback: (checking) => {
-			const at = this.usualStop();
-			if (!at) return false;
-			if (!checking) void this.stopNow(at);
-			return true;
-		} });
-		this.addCommand({ id: "join-twice", name: "Join entries tracked twice today", checkCallback: (checking) => {
-			const twice = this.todayOverlaps.filter(samePath);
-			if (!twice.length) return false;
-			if (!checking) void this.joinAll(twice);
-			return true;
-		} });
-		// Many entries at once: only while some are selected.
-		const picked = (go: () => void) => (checking: boolean) => {
-			if (!this.selection.size) return false;
-			if (!checking) go();
-			return true;
-		};
-		this.addCommand({ id: "selected-shift", name: "Move selected entries earlier or later…", checkCallback: picked(() => shiftPicked(this)) });
-		this.addCommand({ id: "selected-path", name: "Change path of selected entries…", checkCallback: picked(() => pathPicked(this)) });
-		this.addCommand({ id: "selected-tag", name: "Tag selected entries…", checkCallback: picked(() => tagPicked(this)) });
-		this.addCommand({ id: "selected-delete", name: "Delete selected entries", checkCallback: picked(() => void deletePicked(this)) });
-		this.addCommand({ id: "selected-clear", name: "Clear selection", checkCallback: picked(() => this.selection.clear()) });
-		// Review, from the keyboard: only while a Review is in front.
-		const inReview = (go: (v: ReviewView) => void) => (checking: boolean) => {
-			const v = this.activeReview();
-			if (!v) return false;
-			if (!checking) go(v);
-			return true;
-		};
-		this.addCommand({ id: "review-earlier", name: "Show earlier dates in review", checkCallback: inReview((v) => v.move(-1)) });
-		this.addCommand({ id: "review-later", name: "Show later dates in review", checkCallback: inReview((v) => v.move(1)) });
-		this.addCommand({ id: "review-today", name: "Go to today in review", checkCallback: inReview((v) => v.goToday()) });
-		this.addCommand({ id: "review-search", name: "Search in review", checkCallback: inReview((v) => v.focusSearch()) });
-		for (const r of ["day", "week", "month"] as const) this.addCommand({ id: `review-${r}`, name: `Show a ${r} in review`, checkCallback: inReview((v) => v.setRange(r)) });
-		for (const [t, label] of TABS)
-			this.addCommand({ id: `review-${t}`, name: `Show ${label.toLowerCase()} in review`, checkCallback: (checking) => {
-				if (t === "goals" && !this.store.rows.some((x) => !x.archived && parseGoal(x.goal))) return false;
-				if (checking) return this.ready;
-				void this.openReview().then(() => {
-					const v = this.app.workspace.getLeavesOfType(REVIEW_VIEW)[0]?.view;
-					if (v instanceof ReviewView) v.setTab(t);
-				});
-				return true;
-			} });
-		// Only when there is something to merge.
 		this.addCommand({
 			id: "merge-copies",
 			name: "Merge entries from conflict copies",

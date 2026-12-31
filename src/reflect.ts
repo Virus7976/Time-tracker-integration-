@@ -1,7 +1,7 @@
 /**
  * "How was it?" in the corner, for a stop made while Today is out of sight. The same box as in Today (see
  * ask.ts). After a stop you made, it takes the keyboard (no mouse needed) and gives it back when it ends.
- * When it was not your stop, it leaves the keyboard alone, and "Answer the note…" reaches it.
+ * When it was not your stop, it leaves the keyboard alone, and Sidebar Jump walks to it.
  */
 import { Platform } from "obsidian";
 import { Ask } from "./ask";

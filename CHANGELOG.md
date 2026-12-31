@@ -1,5 +1,22 @@
 # What's new
 
+## 0.9.0 (31 Dec 2026)
+
+**A shorter command list.** 13 commands instead of 46: the ones you repeat or bind a key to. Everything else is a button, a row or a menu the keyboard already reaches.
+
+Removed from the command palette, and how to reach each now (a hotkey you set on one of these stops working):
+
+- Undo the last change, Answer the note: the button on the notice.
+- Timer menu: the Today header buttons, or right-click the status bar.
+- Add one to a count: its row in Today, Enter.
+- Add entry, Open today's note: the Today heading's menu (Menu key or Shift+F10). Switch also takes `13:00-14:10`.
+- Plan tomorrow: rating today opens it. Rate yesterday: Plan today offers it while it is not rated.
+- Insert day, week or month summary, Insert live block: Insert tracked time (Shift+Enter for a live block).
+- Start what you usually do now: Switch marks it "usually now". Stop at its usual end: the "Longer than usual" notice.
+- Join entries tracked twice today: the Overlaps section of Today.
+- The five commands for selected entries: the menu of a selected row. Esc clears the selection.
+- The 13 Review commands (earlier, later, today, search, day, week, month and each tab): `[`, `]` and `/` in Review, and its toolbar.
+
 ## 0.8.2 (31 Dec 2026)
 
 **Plan today with vim keys.**

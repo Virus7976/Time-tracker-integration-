@@ -14,8 +14,8 @@ interface Live {
 }
 
 /**
- * Notes with buttons that work with no mouse. Every one is kept as the last note, so the "Answer the note…"
- * command can pick its buttons by keyboard (a search list, like every picker). The mouse still works the same.
+ * Notes with buttons that work with no mouse: Sidebar Jump walks to a notice's buttons. Every one is kept as
+ * the last note, so pick() can still offer its buttons as a search list. The mouse still works the same.
  */
 export class Notes {
 	private live: Live | null = null;
