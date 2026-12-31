@@ -54,6 +54,8 @@ export interface Prefs {
 	statusBar: boolean;
 	/** Seconds the rating box stays when ignored. */
 	reflectSeconds: number;
+	/** Plan today opens with the keyboard on the list (vim keys, gi to search) or in the search box. */
+	planOpensIn: "list" | "search";
 	/** 0 Sunday, 1 Monday. */
 	weekStart: number;
 	/** Commit and push with Obsidian Git after every change Hours makes. Does nothing without Obsidian Git. */
@@ -65,7 +67,7 @@ export interface Prefs {
 	reviewRange: ReviewRange;
 }
 
-export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, weekStart: 1, syncAfterTimer: true, switcherPath: "", ...DEFAULT_REVIEW };
+export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, planOpensIn: "list", weekStart: 1, syncAfterTimer: true, switcherPath: "", ...DEFAULT_REVIEW };
 
 function fitPrefs(raw: unknown): Prefs {
 	const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -73,6 +75,7 @@ function fitPrefs(raw: unknown): Prefs {
 		device: typeof o["device"] === "string" ? cleanDevice(o["device"]) : DEFAULT_PREFS.device,
 		statusBar: typeof o["statusBar"] === "boolean" ? o["statusBar"] : DEFAULT_PREFS.statusBar,
 		reflectSeconds: typeof o["reflectSeconds"] === "number" && [15, 30, 60, 120].includes(o["reflectSeconds"]) ? o["reflectSeconds"] : DEFAULT_PREFS.reflectSeconds,
+		planOpensIn: o["planOpensIn"] === "search" ? "search" : "list",
 		weekStart: o["weekStart"] === 0 ? 0 : 1,
 		syncAfterTimer: typeof o["syncAfterTimer"] === "boolean" ? o["syncAfterTimer"] : DEFAULT_PREFS.syncAfterTimer,
 		switcherPath: typeof o["switcherPath"] === "string" ? o["switcherPath"] : DEFAULT_PREFS.switcherPath,

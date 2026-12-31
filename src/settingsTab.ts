@@ -67,6 +67,7 @@ export class HoursSettingTab extends PluginSettingTab {
 			case "syncAfterTimer": return p.syncAfterTimer;
 			case "weekStart": return String(p.weekStart);
 			case "reflectSeconds": return String(p.reflectSeconds);
+			case "planOpensIn": return p.planOpensIn;
 			case "rateAt": return s.rateAt;
 			case "askMode": return s.ask.startsWith("over-") ? "over" : s.ask;
 			case "askMin": return Number(/\d+/.exec(s.ask)?.[0] ?? 10);
@@ -101,6 +102,10 @@ export class HoursSettingTab extends PluginSettingTab {
 				return;
 			case "reflectSeconds":
 				p.reflectSeconds = Number(value) || 30;
+				await this.plugin.savePrefs();
+				return;
+			case "planOpensIn":
+				p.planOpensIn = value === "search" ? "search" : "list";
 				await this.plugin.savePrefs();
 				return;
 			case "rateAt":
@@ -186,6 +191,7 @@ export class HoursSettingTab extends PluginSettingTab {
 					{ name: "Rating", desc: "How you rate what you did.", control: { type: "dropdown", key: "rating", options: { faces: "Bad · OK · Good", stars: "1 to 5 stars", off: "Off" } } },
 					{ name: "When to ask", desc: "\"How was it?\" shows under what runs in Today, or in the corner when Today is out of sight. A face saves it, and it goes away by itself.", control: { type: "dropdown", key: "askMode", options: { "every-stop": "Every stop", over: "Entries over some minutes", "end-of-day": "Later, from a row's menu", never: "Never" } } },
 					{ name: "Minutes", desc: "Ask only for entries at least this long.", visible: () => s().ask.startsWith("over-"), control: { type: "number", key: "askMin", min: 1, max: 600, step: 1 } },
+					{ name: "Plan today opens in", desc: "The list: move with j and k, l goes to the day, gi or / to search. The search box: start typing a path at once.", control: { type: "dropdown", key: "planOpensIn", options: { list: "The list", search: "The search box" } } },
 					{ name: "Rate the day from", desc: "\"Rate the day\" shows in Today, and a note asks, from this time. On the phone too. The command works at any time.", control: { type: "dropdown", key: "rateAt", options: Object.fromEntries([16, 17, 18, 19, 20, 21, 22, 23].map((h) => [`${h}:00`, `${h}:00`])) } },
 					{ name: "Rating box stays for", desc: "In Today and in the corner. It waits while you type.", control: { type: "dropdown", key: "reflectSeconds", options: { "15": "15 seconds", "30": "30 seconds", "60": "1 minute", "120": "2 minutes" } } },
 				],

@@ -119,10 +119,12 @@ export class PlanModal extends Modal {
 		const box = el.createDiv({ cls: "prompt-input-container" });
 		this.input = box.createEl("input", { cls: "prompt-input", attr: { type: "text", placeholder: "Find a path, or type 13:00 math", enterkeyhint: "done", "aria-label": "Path to plan" } });
 		this.input.addEventListener("input", () => this.fill());
-		this.input.addEventListener("focus", () => this.setDay(false));
+		this.input.addEventListener("focus", () => { this.setDay(false); this.drawKeys(); });
 
 		const body = el.createDiv({ cls: "hours-plan-body" });
-		this.list = body.createDiv({ cls: "prompt-results hours-plan-rows", attr: { role: "listbox" } });
+		this.list = body.createDiv({ cls: "prompt-results hours-plan-rows", attr: { role: "listbox", tabindex: "0", "aria-label": "Paths to plan" } });
+		this.list.addEventListener("focus", () => { this.setDay(false); this.drawKeys(); });
+		this.input.addEventListener("blur", () => window.setTimeout(() => this.drawKeys(), 0));
 		this.dayEl = body.createDiv({ cls: "hours-plan-day", attr: { tabindex: "0", role: "listbox", "aria-label": "Today in half hours" } });
 		this.dayEl.addEventListener("focus", () => this.setDay(true));
 		this.dayEl.addEventListener("pointerdown", (e) => this.dragStart(e));
@@ -149,16 +151,28 @@ export class PlanModal extends Modal {
 		k(["Mod"], "k", () => (this.inDay ? false : this.move(this.at - 1)));
 		k([], "Enter", () => (this.inDay ? this.setDay(false, true) : this.add(false)));
 		k(["Shift"], "Enter", () => (this.inDay ? this.toggleCritical() : this.add(true)));
-		k([], "Tab", () => this.setDay(!this.inDay, true));
+		k([], "Tab", () => (this.inDay ? this.toList() : this.setDay(true, true)));
 		// Undo the last change. In the search box with text, Ctrl+Z undoes the typing instead.
 		k(["Mod"], "z", () => (!this.inDay && this.input.value ? false : this.undo()));
-		k(["Shift"], "Tab", () => this.setDay(!this.inDay, true));
+		k(["Shift"], "Tab", () => (this.inDay ? this.toList() : this.setDay(true, true)));
 		// Letter keys belong to the search box; in the day they act on the block at the cursor.
 		const dayKey = (key: string, run: () => void, mods: ("Shift" | "Mod")[] = []) => k(mods, key, () => (this.inDay ? run() : false));
 		dayKey("v", () => this.toggleMark());
-		dayKey("j", () => this.moveCursor(1));
-		dayKey("k", () => this.moveCursor(-1));
-		dayKey("x", () => this.toggleCritical());
+		// One key, three places: the day, the list (vim keys), or the search box (it types).
+		const where = (key: string, day: () => void, list: () => void, mods: ("Shift" | "Mod")[] = []) =>
+			k(mods, key, () => (this.inDay ? day() : this.typing() ? false : list()));
+		where("j", () => this.moveCursor(1), () => this.move(this.at + 1));
+		where("k", () => this.moveCursor(-1), () => this.move(this.at - 1));
+		where("l", () => undefined, () => this.setDay(true, true));
+		where("/", () => this.toSearch(), () => this.toSearch());
+		where("i", () => (Date.now() - this.gAt < 800 ? this.toSearch() : undefined), () => this.toSearch());
+		where("g", () => { this.gAt = Date.now(); }, () => {
+			// gg: the top of the list. g then i: search.
+			if (Date.now() - this.gAt < 800) { this.gAt = 0; this.move(0); } else this.gAt = Date.now();
+		});
+		where("G", () => undefined, () => this.move(Number.MAX_SAFE_INTEGER), ["Shift"]);
+		dayKey("x", () => this.remove());
+		dayKey("c", () => this.toggleCritical());
 		// Space picks several half hours: press it, move, then Enter and a path fills them.
 		dayKey(" ", () => this.toggleMark());
 		dayKey("d", () => this.remove());
@@ -169,8 +183,17 @@ export class PlanModal extends Modal {
 		dayKey("-", () => this.resize(-STEP));
 		dayKey("J", () => this.shift(STEP), ["Shift"]);
 		dayKey("K", () => this.shift(-STEP), ["Shift"]);
-		dayKey("h", () => this.setDay(false, true));
-		dayKey("ArrowLeft", () => this.setDay(false, true));
+		dayKey("h", () => this.toList());
+		dayKey("ArrowLeft", () => this.toList());
+		// Right arrow at the end of the search box (or with it empty) goes into the day, as Left comes back.
+		k([], "ArrowRight", () => {
+			if (this.inDay) return false;
+			const i = this.input;
+			if (this.typing() && i.value && (i.selectionStart ?? 0) < i.value.length) return false;
+			this.setDay(true, true);
+		});
+		k(["Mod"], "l", () => this.setDay(true, true));
+		k(["Mod"], "h", () => this.toList());
 
 		// Obsidian's own Esc of a window hands the key on afterwards: the note behind takes the keyboard for a
 		// moment and it lands in the search box. Here Esc steps back one thing at a time, so it keeps the key.
@@ -185,7 +208,24 @@ export class PlanModal extends Modal {
 		this.drawKeys();
 		this.drawDay();
 		if (this.at0 !== null) this.setDay(true, true);
-		else this.input.focus();
+		else if (this.plugin.prefs.planOpensIn === "search" || Platform.isMobile) this.input.focus();
+		else this.list.focus();
+	}
+
+	/** The search box has the keyboard: letters type. Otherwise, in the list, letters are vim keys. */
+	private typing(): boolean {
+		return activeDocument.activeElement === this.input;
+	}
+	private gAt = 0;
+	/** gi (or /, or i) goes to the search box, as in vim. */
+	private toSearch() {
+		this.gAt = 0;
+		this.input.focus();
+		this.input.select();
+	}
+	private toList() {
+		this.setDay(false);
+		this.list.focus();
 	}
 
 	private drawKeys() {
@@ -201,7 +241,7 @@ export class PlanModal extends Modal {
 			hint("j k", "to pick more");
 			hint("space", "to stop");
 			hint("↵", "then a path to fill it");
-			hint("x", "critical");
+			hint("c", "critical");
 			hint("d", "to clear");
 			hint("ctrl z", "to undo");
 			hint("esc", "to stop");
@@ -210,18 +250,20 @@ export class PlanModal extends Modal {
 			hint("space", "to pick several");
 			hint("+ −", "longer or shorter");
 			hint("shift j k", "to move the block");
-			hint("x", "critical");
-			hint("d", "to remove");
+			hint("c", "critical");
+			hint("x", "to remove");
 			hint("drag", "the bottom edge to resize");
 			hint("ctrl z", "to undo");
-			hint("esc", "to the list");
+			hint("h", "to the list");
 		} else {
-			hint("↑↓", "to navigate");
+			const typing = this.typing();
+			hint(typing ? "↑↓" : "j k", "to navigate");
 			hint("↵", "to add 30m");
 			hint("shift ↵", "to add as critical");
-			hint("tab", "to change the day");
+			hint(typing ? "tab" : "l", "to the day");
+			if (!typing) hint("gi", "to search");
 			hint(this.mark !== null ? "↵" : "drag", this.mark !== null ? "to fill the picked time" : "in the day to plan");
-			hint("esc", "to close");
+			hint("esc", typing ? "to the list" : "to close");
 		}
 	}
 
@@ -230,7 +272,8 @@ export class PlanModal extends Modal {
 		if (this.mark !== null) {
 			// One Esc does one thing: the pick ends and the keyboard stays in the day.
 			this.clearMark();
-		} else if (this.inDay) this.setDay(false, true);
+		} else if (this.inDay) this.toList();
+		else if (this.typing() && !Platform.isMobile) this.toList();
 		else this.close();
 	}
 

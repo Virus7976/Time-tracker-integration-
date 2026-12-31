@@ -1,5 +1,15 @@
 # What's new
 
+## 0.8.2 (31 Dec 2026)
+
+**Plan today with vim keys.**
+
+- Plan today opens with the keyboard on the list. j and k move, l goes to the day, h comes back. gi or / goes to the search box, and Esc there comes back to the list.
+- In the day, x takes a block out (as in Excalidraw Hotkeys). c marks it critical.
+- New setting: "Plan today opens in" the list or the search box.
+- The hints at the bottom show the keys of the side you are on.
+- Fix: Today shows "Day rated" right after you rate the day.
+
 ## 0.8.1 (31 Dec 2026)
 
 - No note stays on screen for good. "Time to rate the day" goes after a minute (Rate the day stays in Today). "Still on…?" and "Away … while … ran" go after 10 minutes.

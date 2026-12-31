@@ -122,6 +122,9 @@ export class TodayView extends ItemView {
 		this.restEl = this.body.createDiv({ cls: "hours-today-rest" });
 		this.body.addEventListener("keydown", (ev) => rowKeys(this.body, ev));
 		this.registerEvent(this.plugin.events.on("change", () => void this.draw()));
+		// A property written into today's note (day-rating, counts) is read from the metadata cache, which catches up
+		// after the file is saved: draw again once it has, or Today misses the rating just made.
+		this.registerEvent(this.app.metadataCache.on("changed", (f) => { if (f.path === this.plugin.store.dailyPathFor(this.plugin.store.nowPoint().date)) void this.draw(); }));
 		this.registerEvent(this.plugin.events.on("tick", () => this.tick()));
 		this.registerEvent(this.plugin.events.on("minute", () => void this.minute()));
 		this.registerEvent(this.plugin.events.on("long", () => this.nowEl.querySelector(".hours-now-flair")?.toggleClass("is-long", this.plugin.runLong)));
