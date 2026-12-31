@@ -1,5 +1,15 @@
 # What's new
 
+## 0.7.0 (31 Dec 2026)
+
+**Plan your day.**
+
+- **Plan today…**: a new command. Search on the left, your day in half hours on the right. Enter puts what you picked in the next free half hour; Enter again makes it longer. Shift+Enter marks it critical. Type "13:00 math" to put it at a time.
+- In the day: j and k move, x marks critical, + and - change the length, J and K move the block, d removes it. Every change is saved at once.
+- The plan lives in your daily note under "## Plan", as task lines you can read and edit. The ObsiTime phone app reads the same plan.
+- Today shows the plan as a strip under the day bar, a **Plan** section with what you kept of each block, and "Planned 09:00 · Start" when nothing runs.
+- **Count goals**: a goal like "5 times a day +1 a week" counts things you do, not time. "3/5 · Add one" shows under Goals. **Add one to a count…** is a command too.
+
 ## 0.6.1 (30 Dec 2026)
 
 - Edit entry fixes a run left on overnight: type the real end time and, when it is after the start, the entry ends the same day. "End the same day" beside the length does it in one tap.
