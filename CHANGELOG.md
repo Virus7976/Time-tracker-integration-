@@ -1,5 +1,9 @@
 # What's new
 
+## 0.8.1 (31 Dec 2026)
+
+- No note stays on screen for good. "Time to rate the day" goes after a minute (Rate the day stays in Today). "Still on…?" and "Away … while … ran" go after 10 minutes.
+
 ## 0.8.0 (31 Dec 2026)
 
 **No mouse needed.**

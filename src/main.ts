@@ -638,7 +638,7 @@ export default class HoursPlugin extends Plugin {
 		this.notes.show(
 			s.planned ? `Time to rate the day: ${duration(s.done)} of ${duration(s.planned)} of the plan kept (${pct}%).` : "Time to rate the day.",
 			[{ label: "Rate the day", run: () => this.openRate() }, { label: "Later", run: () => undefined }],
-			0,
+			60000, // Never a note that waits forever: Today keeps "Rate the day" for later.
 		);
 	}
 
@@ -737,7 +737,7 @@ export default class HoursPlugin extends Plugin {
 				{ label: "Stop now", run: same(() => void this.stopNow()) },
 				{ label: "Keep", run: () => undefined },
 			],
-			0,
+			10 * 60000,
 		);
 	}
 
@@ -757,7 +757,7 @@ export default class HoursPlugin extends Plugin {
 				{ label: `Stop at ${hhmm(minuteOf(from))}`, run: () => { if (this.running?.id === run.id) void this.stopNow(from); } },
 				{ label: "Keep", run: () => undefined },
 			],
-			0,
+			10 * 60000,
 		);
 	}
 
