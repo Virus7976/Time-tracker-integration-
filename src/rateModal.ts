@@ -121,19 +121,13 @@ export class RateModal extends Modal {
 		const ok = await this.plugin.saveDayRating(this.date, { rating, improve }, { planKept: pct, critical: hasCritical ? critical : null });
 		if (!ok) return;
 		const scale = this.plugin.store.shared.rating === "faces" ? "faces" : "stars";
-		const frag = createFragment();
-		frag.createSpan({ text: `Rated ${ratingLabel(rating, scale)}${pct !== null ? ` · ${pct}% of the plan kept` : ""}.` });
-		// The end of the day is when tomorrow gets planned.
+		const said = `Rated ${ratingLabel(rating, scale)}${pct !== null ? ` · ${pct}% of the plan kept` : ""}.`;
+		// The end of the day is when tomorrow gets planned: straight on, so no button has to be reached.
 		const tomorrow = addDays(this.date, 1);
 		if (this.date === this.plugin.store.nowPoint().date) {
-			const b = frag.createEl("button", { cls: "hours-notice-undo", text: "Plan tomorrow" });
-			const n = new Notice(frag, 12000);
-			b.addEventListener("click", (ev) => {
-				ev.stopPropagation();
-				n.hide();
-				this.plugin.openPlan(null, tomorrow);
-			});
-		} else new Notice(frag, 6000);
+			new Notice(said, 4000);
+			this.plugin.openPlan(null, tomorrow);
+		} else new Notice(said, 6000);
 	}
 
 	onClose() {

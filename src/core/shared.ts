@@ -42,6 +42,8 @@ export interface Shared {
 	devices: Record<string, string>;
 	/** Colours of tags, by tag in lower case: { physics: "#4c7bd9" }. */
 	tagColours: Record<string, string>;
+	/** "HH:MM" from which "Rate the day" shows and asks, on the phone and the desktop. */
+	rateAt: string;
 }
 
 export const DEFAULT_SHARED: Shared = {
@@ -68,6 +70,7 @@ export const DEFAULT_SHARED: Shared = {
 	daysOff: [],
 	devices: {},
 	tagColours: {},
+	rateAt: "20:00",
 };
 
 /** Field → front matter key. */
@@ -95,6 +98,7 @@ export const KEY_OF: Record<keyof Shared, string> = {
 	daysOff: "days-off",
 	devices: "devices",
 	tagColours: "tag-colours",
+	rateAt: "rate-at",
 };
 
 const ALL_KEYS: KeyName[] = ["total", "untracked", "good", "rating", "paths"];
@@ -138,6 +142,7 @@ export function readShared(text: string): Shared {
 		daysOff: list(f["days-off"], []),
 		devices: typeof f["devices"] === "object" && !Array.isArray(f["devices"]) ? { ...f["devices"] } : {},
 		tagColours: tagColoursOf(f["tag-colours"]),
+		rateAt: /^([01]?\d|2[0-3]):[0-5]\d$/.test(str(f["rate-at"], "").trim()) ? str(f["rate-at"], "").trim() : d.rateAt,
 	};
 }
 
@@ -339,4 +344,10 @@ export function removeRow(l: Lines, path: string): boolean {
 
 export function emptyRow(path: string): PathRow {
 	return { path: cleanPath(path), colour: "", goal: "", keywords: [], aliases: [], archived: false };
+}
+
+/** The minute of the day "Rate the day" starts: "20:00" is 1200. */
+export function rateMinute(s: Shared): number {
+	const [h, m] = s.rateAt.split(":").map(Number);
+	return (h ?? 20) * 60 + (m ?? 0);
 }

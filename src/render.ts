@@ -326,6 +326,13 @@ export function totalsTree(parent: HTMLElement, rolled: Map<string, number>, nam
 					ev.preventDefault();
 					menu(name, { x: ev.clientX, y: ev.clientY });
 				});
+				// The Menu key or Shift+F10 opens the same menu, as on every other row.
+				self.addEventListener("keydown", (ev) => {
+					if (ev.target !== self || !(ev.key === "ContextMenu" || (ev.shiftKey && ev.key === "F10"))) return;
+					ev.preventDefault();
+					const r = self.getBoundingClientRect();
+					menu(name, { x: r.left + Math.min(40, r.width / 2), y: r.bottom });
+				});
 			}
 			if (!has && o.onRow) {
 				const go = o.onRow;

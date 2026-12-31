@@ -92,6 +92,18 @@ export class Ask {
 				b.addEventListener("click", () => this.pick(value, b));
 				this.faces.push(b);
 			}
+			// A number picks that face from anywhere in the box but a text box: 1 is the first.
+			box.addEventListener("keydown", (ev) => {
+				const t = ev.target as HTMLElement;
+				if (ev.ctrlKey || ev.metaKey || ev.altKey || t.tagName === "INPUT" || t.isContentEditable) return;
+				const n = Number(ev.key);
+				const face = Number.isInteger(n) && n >= 1 ? this.faces[n - 1] : undefined;
+				const choice = face ? ratingChoices(scale)[n - 1] : undefined;
+				if (!face || !choice) return;
+				ev.preventDefault();
+				ev.stopPropagation();
+				this.pick(choice[0], face);
+			});
 			// Left and right move along the faces; up and down leave them, as from any row.
 			row.addEventListener("keydown", (ev) => {
 				const i = this.faces.indexOf(ev.target as HTMLButtonElement);

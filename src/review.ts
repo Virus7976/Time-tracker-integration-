@@ -179,6 +179,19 @@ export class ReviewView extends ItemView {
 		if (this.body) void this.draw();
 	}
 
+	/** The keyboard into Review: its first row, else the body. Used by "Open review". */
+	focusStart() {
+		this.app.workspace.setActiveLeaf(this.leaf, { focus: true });
+		// Review draws after it opens: wait for its first row (a second at most), else the body.
+		let tries = 0;
+		const go = () => {
+			const row = this.scroller?.querySelector<HTMLElement>("[data-sidebar-jump-row], [tabindex='0']");
+			if (row || ++tries > 10) (row ?? this.scroller)?.focus({ preventScroll: true });
+			else window.setTimeout(go, 100);
+		};
+		window.setTimeout(go, 0);
+	}
+
 	async onOpen() {
 		if (!this.anchor) this.anchor = this.plugin.store.nowPoint().date;
 		const root = this.contentEl;

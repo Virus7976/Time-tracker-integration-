@@ -7,6 +7,7 @@
  * it?" for what just ended, then the rest (recents, today's bar and entries, tags). A redraw rebuilds the
  * first and last; the question keeps its own box, so what is typed there and its time-out live through it.
  */
+import { rateMinute } from "./core/shared";
 import { Component, ItemView, Menu, setIcon, type WorkspaceLeaf } from "obsidian";
 import { Ask, type AskEnd } from "./ask";
 import { newestFirst, type Day, type DayEntry } from "./core/day";
@@ -155,6 +156,25 @@ export class TodayView extends ItemView {
 		const t = tab.getBoundingClientRect();
 		if (t.right > s.right) strip.scrollLeft += Math.ceil(t.right - s.right);
 		else if (t.left < s.left) strip.scrollLeft -= Math.ceil(s.left - t.left);
+	}
+
+	/** The keyboard into Today, on what runs (or Start…). Used by "Open today". */
+	focusStart() {
+		this.app.workspace.setActiveLeaf(this.leaf, { focus: true });
+		window.setTimeout(() => this.focusHome(), 0);
+	}
+
+	/** At the next draw, the keyboard goes to the question (a stop made from anywhere). */
+	askNext() {
+		this.homeNext = true;
+	}
+
+	/** The keyboard to the question now. False when there is none. */
+	focusAsk(): boolean {
+		if (!this.ask?.live) return false;
+		this.app.workspace.setActiveLeaf(this.leaf, { focus: true });
+		this.ask.focusFirst();
+		return true;
 	}
 
 	private startOrStop() {
@@ -549,7 +569,9 @@ export class TodayView extends ItemView {
 				return m;
 			});
 		}
-		// Last: rate the day. It says the rating once there is one.
+		// Last: rate the day, from the time set in Settings (or any time for a past day). It says the rating once there is one.
+		const now = this.plugin.store.nowPoint();
+		if (this.rating === null && day.date === now.date && now.minute < rateMinute(this.plugin.store.shared)) return;
 		const rate = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-plan-rate", attr: { tabindex: "0", role: "button", "data-hours-focus": "plan-rate", "data-sidebar-jump-row": "", "data-sidebar-jump-open": "", "data-sidebar-jump-label": "Rate the day" } });
 		rate.createDiv({ cls: "tree-item-inner", text: this.rating === null ? "Rate the day…" : "Day rated" });
 		if (this.rating !== null) rate.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: ratingLabel(this.rating, this.plugin.store.shared.rating === "faces" ? "faces" : "stars") });

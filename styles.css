@@ -981,6 +981,9 @@ a.tag.hours-tag-coloured,
 .hours-plan .hours-plan-day { max-height: min(58vh, 520px); overflow-y: auto; padding: var(--size-4-2) var(--size-4-3); outline: none; }
 .hours-plan.is-in-day .hours-plan-rows .suggestion-item.is-selected { background: none; }
 .hours-plan:not(.is-in-day) .hours-plan-slot.is-selected .hours-plan-cell { box-shadow: inset 0 -2px 0 var(--interactive-accent); }
+/* Several half hours picked (space, shift+arrow, shift+click): one tinted run. */
+.hours-plan-slot.is-in-range .hours-plan-cell { background-color: hsla(var(--interactive-accent-hsl), 0.22); box-shadow: inset 2px 0 0 var(--interactive-accent); }
+.hours-plan-slot.is-in-range .hours-plan-cell.is-planned { background-color: color-mix(in srgb, var(--hours-plan-colour) 30%, hsla(var(--interactive-accent-hsl), 0.35)); }
 .hours-plan-slot { display: flex; align-items: stretch; min-height: 26px; cursor: var(--cursor); }
 .hours-plan-slot.is-past { opacity: 0.55; }
 .hours-plan-time { flex: none; width: 46px; font-size: var(--font-ui-smaller); color: var(--text-faint); font-variant-numeric: tabular-nums; padding-top: 3px; }

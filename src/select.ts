@@ -60,7 +60,7 @@ export class Selection {
 		this.paint();
 	}
 
-	/** Wires a row: modifier clicks pick, Shift + arrows grow, Ctrl + A takes all, Esc lets go. */
+	/** Wires a row: Space or a modifier click picks, Shift + arrows grow, Ctrl + A takes all, Esc lets go. */
 	wire(row: HTMLElement, e: DayEntry, root: () => HTMLElement | null): void {
 		row.setAttr(PICK_ATTR, keyOf(e));
 		this.known.set(row, e);
@@ -87,6 +87,18 @@ export class Selection {
 					ev.preventDefault();
 					this.range(r, row);
 				} else if (this.items.size) this.clear();
+			},
+			{ capture: true },
+		);
+		// Space picks or lets go of this row, before the row's own keys (Enter still opens it).
+		row.addEventListener(
+			"keydown",
+			(ev) => {
+				const r = root();
+				if (!r || ev.target !== row || ev.key !== " " || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+				ev.preventDefault();
+				ev.stopImmediatePropagation();
+				this.toggle(r, row, e);
 			},
 			{ capture: true },
 		);

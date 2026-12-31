@@ -13,7 +13,7 @@ import { summaryMarkdown } from "./core/summary";
 import { filterDay } from "./core/blockOptions";
 import { blockSource, dayLines, keepFor, spanOf, summaryTitle, withDays, type InsertPick } from "./core/insert";
 import { FindPicker, InsertPicker, putBlock } from "./insert";
-import { askAfter, SHARED_PATH } from "./core/shared";
+import { askAfter, rateMinute, SHARED_PATH } from "./core/shared";
 import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
 import { mayHaveConflict } from "./core/conflict";
 import { addTag, tagsOf } from "./core/tags";
@@ -25,6 +25,7 @@ import { HoursBlock } from "./block";
 import { EntryModal } from "./edit";
 import { LocalMemo, momentFormatter, readDailyFiles, VaultIo } from "./io";
 import { PathPicker } from "./picker";
+import { Notes } from "./notices";
 import { Reflection } from "./reflect";
 import { REVIEW_VIEW, ReviewView, TABS } from "./review";
 import { deletePicked, pathPicked, Selection, shiftPicked, tagPicked } from "./select";
@@ -84,6 +85,7 @@ export default class HoursPlugin extends Plugin {
 	store!: TimeStore;
 	api!: HoursApi;
 	reflection!: Reflection;
+	notes!: Notes;
 	/** A stopped entry Today is asking "How was it?" about, in the side panel. */
 	reflecting: DayEntry | null = null;
 	/** The question follows a Stop (not a switch): it ends with picking what is next. */
@@ -155,6 +157,7 @@ export default class HoursPlugin extends Plugin {
 		this.store = this.makeStore();
 		this.api = new HoursApi(this);
 		this.reflection = new Reflection(this);
+		this.notes = new Notes(this.app);
 		this.sync = new SyncKicker(
 			{
 				// Internal APIs, not in obsidian.d.ts: the set of plugins turned on here, and running a command by id.
@@ -612,43 +615,31 @@ export default class HoursPlugin extends Plugin {
 			return { ...p, done: true };
 		});
 		if (ticked) await this.savePlan(now.date, next);
-		const last = Math.max(...plan.map((p) => p.end));
+		// "Rate the day" comes at the time set in Settings, not when the last block ends.
 		const rkey = `${now.date}|rate`;
-		if (now.minute >= last && now.minute - last <= 10 && !this.planTold.has(rkey)) {
+		const rateAt = rateMinute(this.store.shared);
+		if (now.minute >= rateAt && now.minute - rateAt <= 10 && !this.planTold.has(rkey)) {
 			this.planTold.add(rkey);
 			if ((await this.dayRating(now.date)) === null) this.tellPlanDone(plan, day);
 		}
 	}
 
 	private tellPlanned(p: PlanItem) {
-		const frag = createFragment();
-		frag.createSpan({ text: `Planned now: ${p.path} · ${hhmm(p.start)} – ${hhmm(p.end % DAY)}${p.critical ? " · critical" : ""}` });
-		const start = frag.createEl("button", { cls: "hours-notice-undo", text: "Start" });
-		const later = frag.createEl("button", { cls: "hours-notice-undo", text: "Not now" });
-		const n = new Notice(frag, 5 * 60000);
-		start.addEventListener("click", (ev) => {
-			ev.stopPropagation();
-			n.hide();
-			void this.startPath(p.path, 0, { undo: true });
-		});
-		later.addEventListener("click", (ev) => {
-			ev.stopPropagation();
-			n.hide();
-		});
+		this.notes.show(
+			`Planned now: ${p.path} · ${hhmm(p.start)} – ${hhmm(p.end % DAY)}${p.critical ? " · critical" : ""}`,
+			[{ label: "Start", run: () => void this.startPath(p.path, 0, { undo: true }) }, { label: "Not now", run: () => undefined }],
+			5 * 60000,
+		);
 	}
 
 	private tellPlanDone(plan: PlanItem[], day: Day | null) {
 		const s = planScore(plan, day);
 		const pct = s.planned ? Math.round((s.done / s.planned) * 100) : 0;
-		const frag = createFragment();
-		frag.createSpan({ text: `Your plan for today is over: ${duration(s.done)} of ${duration(s.planned)} kept (${pct}%).` });
-		const rate = frag.createEl("button", { cls: "hours-notice-undo", text: "Rate the day" });
-		const n = new Notice(frag, 0);
-		rate.addEventListener("click", (ev) => {
-			ev.stopPropagation();
-			n.hide();
-			this.openRate();
-		});
+		this.notes.show(
+			s.planned ? `Time to rate the day: ${duration(s.done)} of ${duration(s.planned)} of the plan kept (${pct}%).` : "Time to rate the day.",
+			[{ label: "Rate the day", run: () => this.openRate() }, { label: "Later", run: () => undefined }],
+			0,
+		);
 	}
 
 	async pickCount() {
@@ -738,21 +729,16 @@ export default class HoursPlugin extends Plugin {
 		if (!long || !u || run.device !== this.store.device || this.longAsked.has(run.id) || ran - longAfter(u) > 10) return;
 		this.longAsked.add(run.id);
 		const at = this.usualStop();
-		const frag = createFragment();
-		frag.createSpan({ text: `Still on ${run.shown}? It ${lengthWords(u)}.` });
-		const stop = at ? frag.createEl("button", { cls: "hours-notice-undo", text: `Stop at ${hhmm(minuteOf(at))}` }) : null;
-		const now = frag.createEl("button", { cls: "hours-notice-undo", text: "Stop now" });
-		const keep = frag.createEl("button", { cls: "hours-notice-undo", text: "Keep" });
-		const n = new Notice(frag, 0);
-		const go = (b: HTMLElement, fn: () => void) =>
-			b.addEventListener("click", (ev) => {
-				ev.stopPropagation();
-				n.hide();
-				if (this.running?.id === run.id) fn();
-			});
-		if (stop && at) go(stop, () => void this.stopNow(at));
-		go(now, () => void this.stopNow());
-		go(keep, () => undefined);
+		const same = (fn: () => void) => () => { if (this.running?.id === run.id) fn(); };
+		this.notes.show(
+			`Still on ${run.shown}? It ${lengthWords(u)}.`,
+			[
+				...(at ? [{ label: `Stop at ${hhmm(minuteOf(at))}`, run: same(() => void this.stopNow(at)) }] : []),
+				{ label: "Stop now", run: same(() => void this.stopNow()) },
+				{ label: "Keep", run: () => undefined },
+			],
+			0,
+		);
 	}
 
 	/**
@@ -765,21 +751,14 @@ export default class HoursPlugin extends Plugin {
 		const startMs = Date.now() - this.elapsed(run);
 		if (fromMs <= startMs + 60000) return;
 		const from = new Date(fromMs);
-		const frag = createFragment();
-		frag.createSpan({ text: `${what === "Away" ? "Away" : "Obsidian was closed"} ${duration((toMs - fromMs) / 60000)} while ${run.shown} ran.` });
-		const stop = frag.createEl("button", { cls: "hours-notice-undo", text: `Stop at ${hhmm(minuteOf(from))}` });
-		const keep = frag.createEl("button", { cls: "hours-notice-undo", text: "Keep" });
-		const n = new Notice(frag, 0);
-		keep.addEventListener("click", (ev) => {
-			ev.stopPropagation();
-			n.hide();
-		});
-		stop.addEventListener("click", (ev) => {
-			ev.stopPropagation();
-			n.hide();
-			if (this.running?.id !== run.id) return;
-			void this.stopNow(from);
-		});
+		this.notes.show(
+			`${what === "Away" ? "Away" : "Obsidian was closed"} ${duration((toMs - fromMs) / 60000)} while ${run.shown} ran.`,
+			[
+				{ label: `Stop at ${hhmm(minuteOf(from))}`, run: () => { if (this.running?.id === run.id) void this.stopNow(from); } },
+				{ label: "Keep", run: () => undefined },
+			],
+			0,
+		);
 	}
 
 	/** At start: a timer of this device ran on while Obsidian was closed for a while. */
@@ -831,21 +810,8 @@ export default class HoursPlugin extends Plugin {
 	 * "Switched to School/Math. Undo" for a few seconds. `more` adds a second button (like Edit) before Undo.
 	 */
 	undoNotice(text: string, undo: () => Promise<unknown>, more?: { label: string; go: () => void }) {
-		const frag = createFragment();
-		frag.createSpan({ text });
-		const extra = more ? frag.createEl("button", { cls: "hours-notice-undo", text: more.label }) : null;
-		const btn = frag.createEl("button", { cls: "hours-notice-undo", text: "Undo" });
-		const n = new Notice(frag, 8000);
-		extra?.addEventListener("click", (ev) => {
-			ev.stopPropagation();
-			n.hide();
-			more!.go();
-		});
-		btn.addEventListener("click", (ev) => {
-			ev.stopPropagation();
-			n.hide();
-			void undo().catch((e) => new Notice(`Could not undo: ${e instanceof Error ? e.message : String(e)}`)).finally(() => this.changed());
-		});
+		const back = () => void undo().catch((e) => new Notice(`Could not undo: ${e instanceof Error ? e.message : String(e)}`)).finally(() => this.changed());
+		this.notes.show(text, [...(more ? [{ label: more.label, run: more.go }] : []), { label: "Undo", run: back }], 8000);
 	}
 
 	/** Takes back a switch: the new entry goes, the one before runs again. */
@@ -1384,10 +1350,13 @@ export default class HoursPlugin extends Plugin {
 		const ran = started && started.id === e.id ? Date.now() - started.ms : null;
 		if (!worthAsking(e.min, askAfter(this.store.shared.ask), ran)) return;
 		// With Today in view, it asks there, under what runs; the floating box is for when it is out of sight.
-		if (this.todayShown()) {
+		const today = this.todayShown();
+		if (today) {
 			this.reflection.close();
 			this.reflecting = e;
 			this.reflectingStop = stopped;
+			// Your own stop: the keyboard goes to the question, wherever you pressed the key.
+			if (stopped) today.askNext();
 		} else this.reflection.show(e, stopped);
 	}
 
@@ -1480,7 +1449,10 @@ export default class HoursPlugin extends Plugin {
 		if (!leaf) return;
 		await leaf.setViewState({ type: TODAY_VIEW, active: true });
 		await this.app.workspace.revealLeaf(leaf);
-		if (leaf.view instanceof TodayView) leaf.view.showTab();
+		if (leaf.view instanceof TodayView) {
+			leaf.view.showTab();
+			leaf.view.focusStart();
+		}
 	}
 
 	async openReview() {
@@ -1490,6 +1462,7 @@ export default class HoursPlugin extends Plugin {
 			await leaf.setViewState({ type: REVIEW_VIEW, active: true });
 		}
 		await this.app.workspace.revealLeaf(leaf);
+		if (leaf.view instanceof ReviewView) leaf.view.focusStart();
 	}
 
 	private addCommands() {
@@ -1511,6 +1484,16 @@ export default class HoursPlugin extends Plugin {
 		this.addCommand({ id: "open-today", name: "Open today", callback: () => void this.openToday() });
 		this.addCommand({ id: "plan-today", name: "Plan today…", callback: () => this.openPlan() });
 		this.addCommand({ id: "add-count", name: "Add one to a count…", callback: () => void this.pickCount() });
+		// No mouse needed for a note's buttons: Undo, and any button of the note showing.
+		this.addCommand({ id: "undo", name: "Undo the last change", callback: () => { if (!this.notes.undo()) new Notice("Nothing to undo."); } });
+		this.addCommand({ id: "timer-menu", name: "Timer menu…", callback: () => {
+			const r = this.statusEl.isShown() ? this.statusEl.getBoundingClientRect() : null;
+			this.runningMenu().showAtPosition(r ? { x: r.left, y: r.top } : { x: window.innerWidth / 2, y: window.innerHeight / 3 });
+		} });
+		this.addCommand({ id: "answer-note", name: "Answer the note…", callback: () => {
+			if (this.notes.pick() || this.reflection.focus() || this.todayShown()?.focusAsk()) return;
+			new Notice("No note is waiting for an answer.");
+		} });
 		this.addCommand({ id: "plan-tomorrow", name: "Plan tomorrow…", callback: () => this.openPlan(null, addDays(this.store.nowPoint().date, 1)) });
 		this.addCommand({ id: "rate-day", name: "Rate the day…", callback: () => this.openRate() });
 		this.addCommand({ id: "rate-yesterday", name: "Rate yesterday…", callback: () => this.openRate(addDays(this.store.nowPoint().date, -1)) });

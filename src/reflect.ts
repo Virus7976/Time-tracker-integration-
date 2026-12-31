@@ -1,6 +1,7 @@
 /**
  * "How was it?" in the corner, for a stop made while Today is out of sight. The same box as in Today (see
- * ask.ts). It never takes the keyboard from what you are writing, and it goes away by itself when ignored.
+ * ask.ts). After a stop you made, it takes the keyboard (no mouse needed) and gives it back when it ends.
+ * When it was not your stop, it leaves the keyboard alone, and "Answer the note…" reaches it.
  */
 import { Platform } from "obsidian";
 import { Ask } from "./ask";
@@ -37,6 +38,17 @@ export class Reflection {
 		this.el = null;
 	}
 
+	/** The keyboard to the box. False when no box shows. */
+	focus(): boolean {
+		if (!this.isOpen || !this.ask) return false;
+		this.back ??= activeDocument.activeElement as HTMLElement | null;
+		this.ask.focusFirst();
+		return true;
+	}
+
+	/** Where the keyboard was before the box took it. */
+	private back: HTMLElement | null = null;
+
 	show(e: DayEntry, next = false): void {
 		this.close();
 		// The window you work in (not a Settings window that happens to have focus).
@@ -46,6 +58,10 @@ export class Reflection {
 		this.ask = new Ask(wrap, this.plugin, e, {
 			next,
 			onEnd: () => {
+				const had = wrap.contains(wrap.doc.activeElement);
+				const back = this.back;
+				this.back = null;
+				if (had && back?.isConnected) back.focus({ preventScroll: true });
 				if (this.el === wrap) {
 					this.el = null;
 					this.ask = null;
@@ -53,5 +69,6 @@ export class Reflection {
 				wrap.remove();
 			},
 		});
+		if (next) this.focus();
 	}
 }
