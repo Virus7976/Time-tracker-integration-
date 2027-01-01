@@ -8,6 +8,7 @@ import { isOffPath } from "./core/offClock";
 import { pathStats, statLine, type PathStat } from "./core/pathStats";
 import { AWAKE_DAYS, awakeMinutes, SHARED_PATH, type Shared, type StorageMode, type Weekday } from "./core/shared";
 import { cleanDayStart, DAY_START_CHOICES, dayStartWords, startMinute } from "./core/dayStart";
+import { DETAILS_MODES, detailsModeOf } from "./core/details";
 import { DAY, shownTime } from "./core/time";
 
 const DAY_NAMES: Record<Weekday, string> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
@@ -88,6 +89,7 @@ export class HoursSettingTab extends PluginSettingTab {
 			case "dayStarts": return DAY_START_CHOICES.includes(s.dayStarts) ? s.dayStarts : "own";
 			case "breakAfter": return String(s.breakAfter || "off");
 			case "minEntry": return String(s.minEntry);
+			case "askDetails": return detailsModeOf(s.askDetails);
 		}
 		if (key.startsWith("awake.")) return s.awakeDays[key.slice(6) as Weekday] ?? "";
 		if (key.startsWith("key.")) return s.keys.includes(key.slice(4) as KeyName);
@@ -185,6 +187,9 @@ export class HoursSettingTab extends PluginSettingTab {
 			case "minEntry":
 				await this.set("minEntry", Number(value));
 				return;
+			case "askDetails":
+				await this.set("askDetails", detailsModeOf(String(value)));
+				return;
 			case "roundingScope":
 				await this.set("roundingScope", value === "review" || value === "export" || value === "all" ? value : "totals");
 				await this.store.updateTotals([this.store.today()]);
@@ -271,6 +276,7 @@ export class HoursSettingTab extends PluginSettingTab {
 					{ name: "Rating", desc: "How you rate what you did.", control: { type: "dropdown", key: "rating", options: { faces: "Bad · OK · Good", stars: "1 to 5 stars", off: "Off" } } },
 					{ name: "When to ask", desc: "\"How was it?\" shows under what runs in Today, or in the corner when Today is out of sight. A face saves it, and it goes away by itself.", control: { type: "dropdown", key: "askMode", options: { "every-stop": "Every stop", over: "Entries over some minutes", "end-of-day": "Later, from a row's menu", never: "Never" } } },
 					{ name: "Minutes", desc: "Ask only for entries at least this long.", visible: () => s().ask.startsWith("over-"), control: { type: "number", key: "askMin", min: 1, max: 600, step: 1 } },
+					{ name: "Ask for a note and tags", desc: "When it stops, or in Rate the day for the longest entries with none. A path with Ask for details at stop, in its menu, always asks. On the phone too.", control: { type: "dropdown", key: "askDetails", options: Object.fromEntries(DETAILS_MODES) } },
 					{ name: "Plan today opens in", desc: "The list: move with j and k, l goes to the day, gi or / to search. The search box: start typing a path at once.", control: { type: "dropdown", key: "planOpensIn", options: { list: "The list", search: "The search box" } } },
 					{ name: "Rate the day from", desc: "\"Rate the day\" shows in Today, and a note asks, from this time. On the phone too. The command works at any time.", control: { type: "dropdown", key: "rateAt", options: Object.fromEntries([16, 17, 18, 19, 20, 21, 22, 23].map((h) => [`${h}:00`, `${h}:00`])) } },
 					{ name: "Rating box stays for", desc: "In Today and in the corner. It waits while you type.", control: { type: "dropdown", key: "reflectSeconds", options: { "15": "15 seconds", "30": "30 seconds", "60": "1 minute", "120": "2 minutes" } } },

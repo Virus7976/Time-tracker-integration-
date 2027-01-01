@@ -10,6 +10,7 @@ import { onMenu } from "./rows";
 import type { DayEntry } from "./core/day";
 import { addTag, normTag, removeTag, tagsOf } from "./core/tags";
 import { addDays } from "./core/time";
+import { tagsForPath } from "./core/details";
 import type HoursPlugin from "./main";
 
 interface GlobalSearch {
@@ -33,10 +34,11 @@ export function wireTags(app: App, el: HTMLElement): void {
 	});
 }
 
-/** Tags used in the last two weeks, most used first. */
-export async function recentTags(plugin: HoursPlugin): Promise<string[]> {
+/** Tags used in the last two weeks, most used first. With a path, the tags used with it come first. */
+export async function recentTags(plugin: HoursPlugin, path?: string): Promise<string[]> {
 	const today = plugin.store.today();
 	const days = await plugin.store.days(addDays(today, -13), today);
+	const own = path ? tagsForPath(days, path) : [];
 	const n = new Map<string, { tag: string; n: number }>();
 	for (const d of days)
 		for (const e of d.entries)
@@ -46,7 +48,8 @@ export async function recentTags(plugin: HoursPlugin): Promise<string[]> {
 				c.n++;
 				n.set(k, c);
 			}
-	return [...n.values()].sort((a, b) => b.n - a.n).map((c) => c.tag);
+	const mine = new Set(own.map((t) => t.toLowerCase()));
+	return [...own, ...[...n.values()].sort((a, b) => b.n - a.n).map((c) => c.tag).filter((t) => !mine.has(t.toLowerCase()))];
 }
 
 /** Every tag Obsidian knows in the vault, without "#", most used first. */
@@ -187,6 +190,8 @@ export interface ChipOptions {
 	onDone?: () => void;
 	/** The box closed from the keyboard: go here, not back to "+ Tag" (the next step of a stop). */
 	exitTo?: () => void;
+	/** The entry's path: the tags used with it are offered first. */
+	path?: string;
 }
 
 /** The menu of one tag: colour, show only it, search the vault for it, remove it. */
@@ -314,7 +319,7 @@ export function tagChips(parent: HTMLElement, plugin: HoursPlugin, o: ChipOption
 		win.addEventListener("keydown", onEsc, true);
 		if (recent) suggest.recent = recent;
 		else
-			void recentTags(plugin).then((r) => {
+			void recentTags(plugin, o.path).then((r) => {
 				recent = r;
 				suggest.recent = r;
 				if (input.isConnected && box.doc.activeElement === input) input.dispatchEvent(new Event("input"));

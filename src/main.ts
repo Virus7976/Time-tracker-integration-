@@ -19,6 +19,7 @@ import { breakDueAt, spansOf, stretchStart } from "./core/breakNudge";
 import { offDayWords, weekdayName, weekEnd } from "./core/weekRules";
 import { startMinute } from "./core/dayStart";
 import { rateWords, roundStep } from "./core/money";
+import { askAtStop, detailsModeOf } from "./core/details";
 import { isOffEntry, isOffPath, switchFor } from "./core/offClock";
 import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
 import { mayHaveConflict } from "./core/conflict";
@@ -41,7 +42,7 @@ import { TagPicker } from "./tags";
 import { TODAY_VIEW, TodayView } from "./today";
 import { refreshSwitcher } from "./winSwitcher";
 import { askText, confirm, pickOne, type Choice } from "./ui";
-import { cleanPath, keyOf, leafOf } from "./core/paths";
+import { ancestors, cleanPath, keyOf, leafOf } from "./core/paths";
 import { rangeText } from "./render";
 import { countKey, countTarget, doneMinutes, onlyPlanChanged, parseCount, parsePlan, planAt, planScore, writePlan, type PlanItem } from "./core/plan";
 import { RateModal, type DayRating } from "./rateModal";
@@ -73,6 +74,8 @@ export interface Prefs extends NudgePrefs {
 	alongRuns: AlongRun[];
 	/** Finished alongside runs waiting for the running entry that started before them to end. */
 	alongDone: AlongDone[];
+	/** "date|id" of entries skipped in Add details (today's and yesterday's only). */
+	detailsSkipped: string[];
 	/** Commit and push with Obsidian Git after every change Hours makes. Does nothing without Obsidian Git. */
 	syncAfterTimer: boolean;
 	/** Where the Windows task switcher was last saved, so it can be kept up to date ("" = never saved). */
@@ -82,7 +85,7 @@ export interface Prefs extends NudgePrefs {
 	reviewRange: ReviewRange;
 }
 
-export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, planOpensIn: "list", weekStart: 1, weekStartMoved: false, alongRuns: [], alongDone: [], syncAfterTimer: true, switcherPath: "", ...DEFAULT_REVIEW, ...DEFAULT_NUDGE };
+export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, planOpensIn: "list", weekStart: 1, weekStartMoved: false, alongRuns: [], alongDone: [], detailsSkipped: [], syncAfterTimer: true, switcherPath: "", ...DEFAULT_REVIEW, ...DEFAULT_NUDGE };
 
 function fitPrefs(raw: unknown): Prefs {
 	const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -94,6 +97,7 @@ function fitPrefs(raw: unknown): Prefs {
 		weekStart: o["weekStart"] === 0 ? 0 : 1,
 		weekStartMoved: o["weekStartMoved"] === true,
 		alongRuns: Array.isArray(o["alongRuns"]) ? (o["alongRuns"] as AlongRun[]).filter((r) => r && typeof r.path === "string" && isYmd(String(r.date)) && Number.isFinite(r.start)) : [],
+		detailsSkipped: Array.isArray(o["detailsSkipped"]) ? (o["detailsSkipped"] as unknown[]).filter((k): k is string => typeof k === "string") : [],
 		alongDone: Array.isArray(o["alongDone"]) ? (o["alongDone"] as AlongDone[]).filter((r) => r && typeof r.path === "string" && isYmd(String(r.date)) && r.end > r.start) : [],
 		syncAfterTimer: typeof o["syncAfterTimer"] === "boolean" ? o["syncAfterTimer"] : DEFAULT_PREFS.syncAfterTimer,
 		switcherPath: typeof o["switcherPath"] === "string" ? o["switcherPath"] : DEFAULT_PREFS.switcherPath,
@@ -1728,9 +1732,12 @@ export default class HoursPlugin extends Plugin {
 	 */
 	maybeReflect(e: DayEntry, started: { id: string; ms: number } | null = this.startedAt, stopped = false) {
 		const ran = started && started.id === e.id ? Date.now() - started.ms : null;
-		if (!worthAsking(e.min, askAfter(this.store.shared.ask), ran)) return;
+		const rows = this.store.rowMap();
 		// Off the clock (Sleep): no "How was it?" when it ends.
-		if (isOffEntry(e, this.store.rowMap())) return;
+		if (isOffEntry(e, rows)) return;
+		// Details (ask-details: stop, or the path's Ask column) ask for a note even when ratings do not.
+		const details = askAtStop(detailsModeOf(this.store.shared.askDetails), this.pathAsks(e.shown), false, e.note, e.min) && (ran === null || ran >= 60000);
+		if (!details && !worthAsking(e.min, askAfter(this.store.shared.ask), ran)) return;
 		// With Today in view, it asks there, under what runs; the floating box is for when it is out of sight.
 		const today = this.todayShown();
 		if (today) {
@@ -1740,6 +1747,12 @@ export default class HoursPlugin extends Plugin {
 			// Your own stop: the keyboard goes to the question, wherever you pressed the key.
 			if (stopped) today.askNext();
 		} else this.reflection.show(e, stopped);
+	}
+
+	/** True when the path, or one above it, has Ask on: it always asks for details when it stops. */
+	pathAsks(path: string): boolean {
+		const rows = this.store.rowMap();
+		return ancestors(path).some((a) => rows.get(keyOf(a))?.ask === true);
 	}
 
 	/** "How was it?" in Today about this entry is over. */

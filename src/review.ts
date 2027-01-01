@@ -8,6 +8,8 @@
  * line length" is on.
  */
 import { alongsideLine, isAlongside } from "./core/alongside";
+import { pathTagTotals, recentNotes } from "./core/details";
+import { isOffEntry } from "./core/offClock";
 import { AbstractInputSuggest, Component, ItemView, Menu, Notice, prepareFuzzySearch, setIcon, setTooltip, type App, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { filterDay } from "./core/blockOptions";
 import { compareRanges, compareWords, priorName, priorOf, signed, type Range as Span } from "./core/compare";
@@ -556,6 +558,16 @@ export class ReviewView extends ItemView {
 		if (!shown.length) {
 			this.nothing(filtering);
 			return;
+		}
+		// One path shown: its tags with their time, and what its last notes said.
+		const one = /^path:(?:"([^"]+)"|(\S+))$/.exec(this.query.trim());
+		if (one) {
+			const path = one[1] ?? one[2];
+			const rows = this.plugin.store.rowMap();
+			const tags = pathTagTotals(days, path, (e) => isOffEntry(e, rows)).slice(0, 6);
+			const notes = recentNotes(days, path);
+			if (tags.length) this.body.createDiv({ cls: "setting-item-description hours-path-details", text: tags.map(([t, m]) => `#${t} ${duration(m)}`).join(" · ") });
+			if (notes.length) this.body.createDiv({ cls: "setting-item-description hours-path-details", text: `Lately: ${notes.join(", ")}` });
 		}
 		const key = `${this.query}|${this.range}|${this.anchor}`;
 		if (key !== this.diaryFor) {

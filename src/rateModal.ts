@@ -6,6 +6,7 @@
 import { Modal, Notice, setIcon } from "obsidian";
 import { doneMinutes, planScore, type PlanItem } from "./core/plan";
 import { isOffPath } from "./core/offClock";
+import { detailsKey, detailsModeOf, keepRecent, mergeReply, missingDetails } from "./core/details";
 import { addDays, duration, shownTime, parseYmd } from "./core/time";
 import { dot, ratingChoices, ratingLabel } from "./render";
 import type HoursPlugin from "./main";
@@ -19,6 +20,8 @@ export interface DayRating {
 
 export class RateModal extends Modal {
 	private lines: HTMLInputElement[] = [];
+	/** The "Add details" boxes: typing in one keeps the number keys for the text. */
+	private details: HTMLInputElement[] = [];
 
 	constructor(
 		private plugin: HoursPlugin,
@@ -74,6 +77,57 @@ export class RateModal extends Modal {
 			}
 		}
 
+		// Add details (ask-details: evening): the longest entries with no note, each with a line for words and #tags.
+		if (detailsModeOf(store.shared.askDetails) === "evening") {
+			const skipped = new Set(this.plugin.prefs.detailsSkipped);
+			const bare = missingDetails(day, (p) => isOffPath(p, store.rowMap()), skipped);
+			if (bare.length) {
+				el.createDiv({ cls: "hours-rate-heading", text: "Add details" });
+				const list = el.createDiv({ cls: "hours-rate-details" });
+				for (const e of bare) {
+					const row = list.createDiv({ cls: "hours-rate-detail" });
+					const head = row.createDiv({ cls: "hours-rate-block" });
+					head.createSpan({ cls: "hours-rate-at", text: shownTime(e.start) });
+					dot(head, e.shown, store.rowMap());
+					head.createSpan({ cls: "hours-rate-path", text: e.shown });
+					head.createSpan({ cls: "hours-rate-kept", text: duration(e.min) });
+					const input = row.createEl("input", { cls: "hours-rate-review", attr: { type: "text", placeholder: "What did you do? #tags", "aria-label": `Details for ${e.shown} at ${shownTime(e.start)}` } });
+					this.details.push(input);
+					let saved = "";
+					const save = () => {
+						const typed = input.value.trim();
+						if (!typed || typed === saved) return;
+						saved = typed;
+						void this.plugin.setNote(e, mergeReply(e.note, typed)).catch((err: unknown) => new Notice(`Could not save: ${err instanceof Error ? err.message : String(err)}`));
+					};
+					input.addEventListener("blur", save);
+					input.addEventListener("keydown", (ev) => {
+						if (ev.key !== "Enter" || ev.isComposing) return;
+						ev.preventDefault();
+						save();
+						const next = this.details[this.details.indexOf(input) + 1] ?? this.lines[0];
+						next?.focus();
+					});
+					const skip = head.createDiv({ cls: "clickable-icon hours-rate-skip", attr: { role: "button", tabindex: "0", "aria-label": "Not this one" } });
+					setIcon(skip, "x");
+					const drop = () => {
+						const y = addDays(today, -1);
+						this.plugin.prefs.detailsSkipped = keepRecent([...this.plugin.prefs.detailsSkipped, detailsKey(e.date || this.date, e.id)], today, y);
+						void this.plugin.savePrefs();
+						this.details = this.details.filter((x) => x !== input);
+						row.remove();
+					};
+					skip.addEventListener("click", drop);
+					skip.addEventListener("keydown", (ev) => {
+						if (ev.key === "Enter" || ev.key === " ") {
+							ev.preventDefault();
+							drop();
+						}
+					});
+				}
+			}
+		}
+
 		// How could I improve? Up to three lines; the next one shows once you write in the last.
 		el.createDiv({ cls: "hours-rate-heading", text: "How could I improve?" });
 		const box = el.createDiv({ cls: "hours-rate-improve" });
@@ -111,7 +165,8 @@ export class RateModal extends Modal {
 		// 1 to 5 (or 1 to 3 for faces) rate at once, unless you are typing a line. Enter leaves the last line.
 		choices.forEach(([value], i) =>
 			this.scope.register([], String(i + 1), () => {
-				if (this.lines.includes(activeDocument.activeElement as HTMLInputElement)) return true;
+				const at = activeDocument.activeElement as HTMLInputElement;
+				if (this.lines.includes(at) || this.details.includes(at)) return true;
 				void this.save(value, pct, s.criticalDone, s.critical > 0);
 				return false;
 			}),

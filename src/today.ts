@@ -736,6 +736,7 @@ export class TodayView extends ItemView {
 			if (other) now.createDiv({ cls: "hours-now-meta", text: `On ${run.device}` });
 			// Tags only when there are some, or the box is open (the header's tag button opens it).
 			tagChips(now, this.plugin, {
+				path: run.shown,
 				note: () => run.note,
 				save: (note) => this.plugin.setNote(run, note),
 				filter: (t) => this.setFilter(t),

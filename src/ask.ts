@@ -15,6 +15,7 @@ import { setIcon } from "obsidian";
 import { askWaits, faceFinishes } from "./core/ask";
 import type { DayEntry } from "./core/day";
 import { joinNote, tagsOf, withoutTags } from "./core/tags";
+import { detailsModeOf } from "./core/details";
 import { duration } from "./core/time";
 import { choiceFor, dot, pathText, ratingChoices } from "./render";
 import { tagChips } from "./tags";
@@ -40,6 +41,9 @@ export class Ask {
 	/** The note as saved (tags added here go in at once). */
 	private note: string;
 	private input!: HTMLInputElement;
+	private doneBtn!: HTMLButtonElement;
+	/** The note line shows (ask-details is not off, or the path asks). */
+	private noteOn = true;
 	private faces: HTMLButtonElement[] = [];
 	private openTags: (() => void) | null = null;
 
@@ -127,6 +131,7 @@ export class Ask {
 		}
 
 		tagChips(box, plugin, {
+			path: e.shown,
 			note: () => this.note,
 			save: async (note) => {
 				this.note = note;
@@ -138,11 +143,14 @@ export class Ask {
 				this.arm();
 			},
 			opener: (open) => (this.openTags = open),
-			...(o.next ? { exitTo: () => this.input.focus() } : {}),
+			...(o.next ? { exitTo: () => this.noteStep().focus() } : {}),
 		});
 
 		const line = box.createDiv({ cls: "hours-ask-note-row" });
+		// ask-details: off drops the note step, unless this path always asks.
+		this.noteOn = detailsModeOf(plugin.store.shared.askDetails) !== "off" || plugin.pathAsks(e.shown);
 		this.input = line.createEl("input", { cls: "hours-ask-note", attr: { type: "text", placeholder: "What did you do? (optional)", "aria-label": "Note", "data-hours-focus": "ask-note", enterkeyhint: "done" } });
+		if (!this.noteOn) this.input.hide();
 		this.input.value = withoutTags(e.note);
 		this.input.addEventListener("input", () => this.arm());
 		this.input.addEventListener("keydown", (ev) => {
@@ -151,14 +159,19 @@ export class Ask {
 				this.finish("done");
 			}
 		});
-		const done = line.createEl("button", { cls: "hours-ask-done" + (o.next ? " mod-cta" : ""), text: o.next ? "Next…" : "Done", attr: { "data-hours-focus": "ask-done", "aria-label": o.next ? "Save and pick what is next" : "Done" } });
+		const done = (this.doneBtn = line.createEl("button", { cls: "hours-ask-done" + (o.next ? " mod-cta" : ""), text: o.next ? "Next…" : "Done", attr: { "data-hours-focus": "ask-done", "aria-label": o.next ? "Save and pick what is next" : "Done" } }));
 		done.addEventListener("click", () => this.finish("done"));
 		this.arm();
 	}
 
 	/** The keyboard to the first step: the chosen face, else the first one, else the note. */
 	focusFirst(): void {
-		(this.faces.find((f) => f.hasClass("is-active")) ?? this.faces[0] ?? this.input).focus({ preventScroll: true });
+		(this.faces.find((f) => f.hasClass("is-active")) ?? this.faces[0] ?? this.noteStep()).focus({ preventScroll: true });
+	}
+
+	/** The note line, or Done when there is no note step. */
+	private noteStep(): HTMLElement {
+		return this.noteOn ? this.input : this.doneBtn;
 	}
 
 	/** Still asking (not ended). */
@@ -178,7 +191,7 @@ export class Ask {
 		if (this.o.next) {
 			if (this.picking) this.el.querySelector<HTMLInputElement>(".hours-tag-input")?.focus();
 			else if (this.openTags) this.openTags();
-			else this.input.focus();
+			else this.noteStep().focus();
 			this.arm();
 		} else if (faceFinishes(this.input.value, this.picking)) this.finish("done", false);
 		else this.arm();
