@@ -14,7 +14,7 @@ import { cleanDevice, parseDoc, putEntry, removeEntry, removeRegion, replaceEntr
 import { fmRange, keysOf, readFrontmatter, removeKey, setKey, yamlText } from "./frontmatter";
 import { type Entry, formatLine, newId } from "./line";
 import { Aliases, cleanPath, isUnder, keyOf, normColour, type PathRow } from "./paths";
-import { DEFAULT_SHARED, SHARED_PATH, emptyRow, newSharedFile, readRows, readShared, removeRow, setRow, setShared, totalsWriterOf, type Shared, type StorageMode } from "./shared";
+import { DEFAULT_SHARED, SHARED_PATH, addDaysOffRange, emptyRow, minKeep, newSharedFile, readRows, readShared, removeRow, roundingIn, setDayOff, setRow, setShared, totalsWriterOf, type Shared, type StorageMode } from "./shared";
 import { isOffPath, offerable } from "./offClock";
 import { checkWrite, isRefusal } from "./safety";
 import { Lines } from "./text";
@@ -890,12 +890,15 @@ export class TimeStore {
 		});
 	}
 
-	/** Writes the end on a running entry. A run shorter than a minute is removed (a mis-tap). */
+	/**
+	 * Writes the end on a running entry. A run shorter than `min-entry` minutes (at least one) is removed: a mis-tap,
+	 * or a stretch too short to keep.
+	 */
 	private async finish(run: DayEntry, when: Now): Promise<DayEntry | null> {
 		const end = daysBetween(run.date, when.date) * DAY + when.minute;
 		const loc = await this.locate(run.date, run.id);
 		if (!loc) return null;
-		if (end <= run.start) {
+		if (end - run.start < minKeep(this.shared)) {
 			await this.io.process(loc.src.path, (t) => {
 				const l = new Lines(t);
 				removeEntry(l, run.id, run.device, loc.src.dayHeadings ? run.date : undefined);
@@ -1067,13 +1070,17 @@ export class TimeStore {
 		for (const d of [...new Set(dates)]) await this.writeTotals(d);
 	}
 
-	/** Writes the day's totals into its daily note's front matter, by line. Only when values change. */
+	/**
+	 * Writes the day's totals into its daily note's front matter, by line. Only when values change. Off-the-clock
+	 * time (Sleep, a nap, `#off`) is left out of them, except on the off paths' own keys. `rounding` applies only when
+	 * `rounding-scope` covers totals.
+	 */
 	async writeTotals(date: string): Promise<boolean> {
 		const path = this.dailyPathFor(date);
 		const text = await this.io.read(path);
 		if (text === null) return false;
-		const [day] = await this.days(date, date, true);
-		const o = { prefix: this.shared.keyPrefix, keys: this.shared.keys, depth: this.shared.keyDepth, rounding: this.shared.rounding };
+		const [day] = await this.days(date, date);
+		const o = { prefix: this.shared.keyPrefix, keys: this.shared.keys, depth: this.shared.keyDepth, rounding: roundingIn(this.shared, "totals") };
 		const values = keyValues(day, o);
 		// Entries kept in a month or year file: the daily note gets no totals, and its old ones go.
 		if (this.shared.storage !== "daily-note") for (const k of values.keys()) values.set(k, null);
@@ -1343,12 +1350,14 @@ export class TimeStore {
 		});
 	}
 
-	/** Adds or removes a date in the shared days off. */
+	/** Adds or removes a date in the shared days off (a range around it is split, as the phone does). */
 	async setDayOff(date: string, off: boolean): Promise<void> {
-		const set = new Set(this.shared.daysOff);
-		if (off) set.add(date);
-		else set.delete(date);
-		await this.setSetting("daysOff", [...set].sort());
+		await this.setSetting("daysOff", setDayOff(this.shared.daysOff, date, off));
+	}
+
+	/** Adds days off from `from` to `to`, both in, as one range ("Days off until"). */
+	async addDaysOff(from: string, to: string): Promise<void> {
+		await this.setSetting("daysOff", addDaysOffRange(this.shared.daysOff, from, to));
 	}
 
 	/** The Time section lines to add to a daily template, or null when it has them already. */

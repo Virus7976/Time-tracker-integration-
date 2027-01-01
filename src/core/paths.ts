@@ -66,6 +66,25 @@ export interface PathRow {
 	 * parent. Undefined keeps whatever the file says when the row is written.
 	 */
 	offClock?: boolean | null;
+	/** "Alongside" column: may run at the same time as another entry without counting as an overlap. */
+	alongside?: boolean;
+	/** "Rate" column: money per hour, or null for none. */
+	rate?: number | null;
+	/** "Ask" column: always ask for this path's note and tags when it stops, whatever `ask-details` says. */
+	ask?: boolean;
+	/** "Counts for" column: plan blocks this path also fills ("Cleaning" → "Daily tasks"). Its children too. */
+	countsFor?: string[];
+}
+
+/**
+ * True when time on `entryPath` fills a plan block on `blockPath`: the same path, a path under it, or a path whose
+ * row (or a parent's row) lists the block in "Counts for". A listed path X covers block B when B is X or under X.
+ * (TimePaths.fillsBlock)
+ */
+export function fillsBlock(entryPath: string, blockPath: string, rows: Map<string, PathRow>): boolean {
+	if (!keyOf(blockPath) || !keyOf(entryPath)) return false;
+	if (isUnder(entryPath, blockPath)) return true;
+	return ancestors(entryPath).some((a) => rows.get(keyOf(a))?.countsFor?.some((x) => !!keyOf(x) && isUnder(blockPath, x)) === true);
 }
 
 /** Resolves old names to new ones. A rename of a parent carries its children ("Old/Sub" → "New/Sub"). */

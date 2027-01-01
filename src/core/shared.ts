@@ -3,7 +3,8 @@
  * and the path tree (a table). Both the phone and the desktop edit it, by line: a key or a row at a time,
  * on a fresh read, so two devices rarely touch the same line.
  */
-import { readFrontmatter, setKey, yamlText, type Yaml } from "./frontmatter";
+import { readFrontmatter, removeKey, setKey, yamlText, type Yaml } from "./frontmatter";
+import { addDays, DAY, isYmd, parseHhmm, parseYmd, ymd } from "./time";
 import { cleanDevice } from "./doc";
 import { cleanPath, keyOf, normColour, type PathRow } from "./paths";
 import type { KeyName } from "./day";
@@ -44,7 +45,42 @@ export interface Shared {
 	tagColours: Record<string, string>;
 	/** "HH:MM" from which "Rate the day" shows and asks, on the phone and the desktop. */
 	rateAt: string;
+	/** `week-start`: mon | sun | sat. Where weeks begin in totals, goals and reviews. */
+	weekStart: WeekStart;
+	/**
+	 * `day-starts`: "HH:MM" at which a new day begins, "00:00" by default. A night owl sets "04:00", so 01:30 still
+	 * counts as the day before. Only grouping and "today" shift: entries stay under their calendar date in the notes.
+	 */
+	dayStarts: string;
+	/** `awake-mon` … `awake-sun`: "HH:MM-HH:MM" for one weekday, over [awake]. May run past midnight. */
+	awakeDays: Partial<Record<Weekday, string>>;
+	/** `min-entry`: 1 | 2 | 5. Entries shorter than this many minutes are not kept. */
+	minEntry: number;
+	/** `rounding-scope`: totals | review | export | all. Where [rounding] applies. */
+	roundingScope: RoundingScope;
+	/** `break-after`: off | 60 | 90 | 120. Minutes of tracking with no gap before a break reminder; 0 = off. */
+	breakAfter: number;
+	/** `ask-details`: off | stop | evening. When to ask for an entry's note and tags. A path with Ask is asked at stop. */
+	askDetails: AskDetails;
+	/** `learn-from`: "YYYY-MM-DD", "" = all history (Fresh start). Usual times, suggestions and learned setup skip days before it. */
+	learnFrom: string;
+	/** `declined-offers`: ids of learned-setup offers declined on any device. */
+	declinedOffers: string[];
+	/** `offer-shown`: "YYYY-MM-DD" of the last day a learned-setup offer showed on any device, "" = never. */
+	offerShown: string;
 }
+
+export type WeekStart = "mon" | "sun" | "sat";
+export type Weekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+export type RoundingScope = "totals" | "review" | "export" | "all";
+export type AskDetails = "off" | "stop" | "evening";
+
+/** Weekday (Date.getDay(), 0 = Sunday) → its `awake-xxx` key part. */
+export const WEEKDAYS: Weekday[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+/** The weekdays in the order the settings list them. */
+export const AWAKE_DAYS: Weekday[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+/** `week-start` value → Date.getDay() of the first day. */
+export const WEEK_START_OF: Record<WeekStart, number> = { mon: 1, sun: 0, sat: 6 };
 
 export const DEFAULT_SHARED: Shared = {
 	storage: "daily-note",
@@ -71,10 +107,20 @@ export const DEFAULT_SHARED: Shared = {
 	devices: {},
 	tagColours: {},
 	rateAt: "20:00",
+	weekStart: "mon",
+	dayStarts: "00:00",
+	awakeDays: {},
+	minEntry: 1,
+	roundingScope: "totals",
+	breakAfter: 0,
+	askDetails: "evening",
+	learnFrom: "",
+	declinedOffers: [],
+	offerShown: "",
 };
 
-/** Field → front matter key. */
-export const KEY_OF: Record<keyof Shared, string> = {
+/** Field → front matter key, in the order a new file lists them (the phone's order). The awake-xxx keys are apart. */
+export const KEY_OF: Record<Exclude<keyof Shared, "awakeDays">, string> = {
 	storage: "storage",
 	folder: "folder",
 	monthName: "month-name",
@@ -90,11 +136,20 @@ export const KEY_OF: Record<keyof Shared, string> = {
 	keyDepth: "key-depth",
 	keys: "keys",
 	rounding: "rounding",
+	roundingScope: "rounding-scope",
+	minEntry: "min-entry",
 	listEntries: "list-entries",
 	rating: "rating",
 	ask: "ask",
+	askDetails: "ask-details",
 	mode: "mode",
 	awake: "awake",
+	learnFrom: "learn-from",
+	declinedOffers: "declined-offers",
+	offerShown: "offer-shown",
+	weekStart: "week-start",
+	dayStarts: "day-starts",
+	breakAfter: "break-after",
 	daysOff: "days-off",
 	devices: "devices",
 	tagColours: "tag-colours",
@@ -143,7 +198,40 @@ export function readShared(text: string): Shared {
 		devices: typeof f["devices"] === "object" && !Array.isArray(f["devices"]) ? { ...f["devices"] } : {},
 		tagColours: tagColoursOf(f["tag-colours"]),
 		rateAt: /^([01]?\d|2[0-3]):[0-5]\d$/.test(str(f["rate-at"], "").trim()) ? str(f["rate-at"], "").trim() : d.rateAt,
+		weekStart: pick(typeof f["week-start"] === "string" ? f["week-start"].trim().toLowerCase() : undefined, ["mon", "sun", "sat"] as const, d.weekStart),
+		dayStarts: HHMM.test(str(f["day-starts"], "").trim()) ? str(f["day-starts"], "").trim() : d.dayStarts,
+		awakeDays: awakeDaysOf(f),
+		minEntry: num(f["min-entry"], d.minEntry, (n) => [1, 2, 5].includes(n)),
+		roundingScope: pick(f["rounding-scope"], ["totals", "review", "export", "all"] as const, d.roundingScope),
+		breakAfter: breakAfterOf(f["break-after"]),
+		askDetails: pick(f["ask-details"], ["off", "stop", "evening"] as const, d.askDetails),
+		learnFrom: ymdOrBlank(f["learn-from"]),
+		declinedOffers: list(f["declined-offers"], []),
+		offerShown: ymdOrBlank(f["offer-shown"]),
 	};
+}
+
+const HHMM = /^([01]?\d|2[0-3]):[0-5]\d$/;
+const AWAKE_RE = /^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$/;
+
+function ymdOrBlank(v: Yaml | undefined): string {
+	return typeof v === "string" && isYmd(v.trim()) ? v.trim() : "";
+}
+
+function breakAfterOf(v: Yaml | undefined): number {
+	if (typeof v !== "string") return 0;
+	const t = v.trim();
+	if (/^(off|false|no|0)?$/i.test(t)) return 0;
+	return num(t, 0, (n) => n === 60 || n === 90 || n === 120);
+}
+
+function awakeDaysOf(f: Record<string, Yaml>): Partial<Record<Weekday, string>> {
+	const out: Partial<Record<Weekday, string>> = {};
+	for (const day of AWAKE_DAYS) {
+		const v = f["awake-" + day];
+		if (typeof v === "string" && AWAKE_RE.test(v.trim())) out[day] = v.trim();
+	}
+	return out;
 }
 
 /** Tag colours from the front matter: tag names in lower case, colours as #rrggbb; anything else dropped. */
@@ -184,15 +272,35 @@ export function askAfter(ask: string): number {
 	return Infinity;
 }
 
-/** Sets one setting by line. Returns true when the text changed. */
+/** A setting's value as written: break-after 0 is "off". */
+function valueOf<K extends keyof Shared>(field: K, value: Shared[K]): string | number | boolean | string[] | Record<string, string> {
+	if (field === "breakAfter") return (value as number) > 0 ? (value as number) : "off";
+	return value as string | number | boolean | string[] | Record<string, string>;
+}
+
+/**
+ * Sets one setting by line. Returns true when the text changed. "awakeDays" sets each `awake-xxx` key whose hours
+ * changed and removes the ones that now have none; a weekday that reads the same is left alone.
+ */
 export function setShared<K extends keyof Shared>(l: Lines, field: K, value: Shared[K]): boolean {
-	return setKey(l, KEY_OF[field], yamlText(value));
+	if (field === "awakeDays") {
+		const now = awakeDaysOf(readFrontmatter(l));
+		const next = value as Partial<Record<Weekday, string>>;
+		let changed = false;
+		for (const day of AWAKE_DAYS) {
+			const v = (next[day] ?? "").trim();
+			if (v === (now[day] ?? "")) continue;
+			changed = (v ? setKey(l, "awake-" + day, yamlText(v)) : removeKey(l, "awake-" + day)) || changed;
+		}
+		return changed;
+	}
+	return setKey(l, KEY_OF[field as Exclude<keyof Shared, "awakeDays">], yamlText(valueOf(field, value)));
 }
 
 /** A new settings file with every setting written out, so people can see and change them. */
 export function newSharedFile(s: Shared = DEFAULT_SHARED): string {
 	const lines = ["---"];
-	for (const k of Object.keys(KEY_OF) as (keyof Shared)[]) lines.push(`${KEY_OF[k]}: ${yamlText(s[k])}`);
+	for (const k of Object.keys(KEY_OF) as Exclude<keyof Shared, "awakeDays">[]) lines.push(`${KEY_OF[k]}: ${yamlText(valueOf(k, s[k]))}`);
 	lines.push("tags: [hours-settings]", "---", TABLE_HEAD.join(" | ").replace(/^/, "| ") + " |", "| ---- | ------ | ---- | -------- | --------- |", "");
 	return lines.join("\n");
 }
@@ -203,6 +311,7 @@ const TABLE_HEAD = ["Path", "Colour", "Goal", "Keywords", "Old names"];
 const COLS: Record<string, keyof PathRow> = {
 	path: "path", colour: "colour", color: "colour", goal: "goal", keywords: "keywords", "old names": "aliases", archived: "archived",
 	"off the clock": "offClock", "off-the-clock": "offClock", "off clock": "offClock", "off-clock": "offClock", offclock: "offClock",
+	alongside: "alongside", rate: "rate", ask: "ask", "counts for": "countsFor",
 };
 /** The Off the clock column's name, as the phone writes it too. */
 const OFF_CLOCK_HEAD = "Off the clock";
@@ -258,6 +367,10 @@ function rowOf(line: string, cols: (keyof PathRow | null)[]): PathRow | null {
 		else if (k === "aliases") r.aliases = v.split(/\s*[,;]\s*/).map(cleanPath).filter(Boolean);
 		else if (k === "archived") r.archived = /^(yes|true|x|archived|✓)$/i.test(v);
 		else if (k === "offClock") r.offClock = /^(yes|true|on|x|off|✓)$/i.test(v) ? true : /^(no|false|counts?)$/i.test(v) ? false : null;
+		else if (k === "alongside") r.alongside = YES_CELL.test(v);
+		else if (k === "rate") r.rate = rateOf(v);
+		else if (k === "ask") r.ask = YES_CELL.test(v);
+		else if (k === "countsFor") r.countsFor = v.split(/\s*[,;]\s*/).map(cleanPath).filter(Boolean);
 	});
 	return r.path ? r : null;
 }
@@ -291,6 +404,10 @@ function rowText(r: PathRow, cols: (keyof PathRow | null)[], old: string[]): str
 			case "archived": return r.archived ? "yes" : "";
 			// Undefined: the row came from somewhere that does not know the column; the cell stays as it was.
 			case "offClock": return r.offClock === undefined ? (old[i] ?? "") : r.offClock === true ? "yes" : r.offClock === false ? "no" : "";
+			case "alongside": return r.alongside === undefined ? (old[i] ?? "") : r.alongside ? "yes" : "";
+			case "rate": return r.rate === undefined ? (old[i] ?? "") : rateText(r.rate);
+			case "ask": return r.ask === undefined ? (old[i] ?? "") : r.ask ? "yes" : "";
+			case "countsFor": return r.countsFor === undefined ? (old[i] ?? "") : esc(r.countsFor.join(", "));
 			default: return old[i] ?? "";
 		}
 	});
@@ -318,6 +435,10 @@ export function setRow(l: Lines, row: PathRow): void {
 		for (let i = t.first; i <= t.last; i++) l.lines[i] = l.lines[i].replace(/\s*\|?\s*$/, "") + " |  |";
 		t = findTable(l)!;
 	}
+	if (row.alongside && !t.cols.includes("alongside")) t = addColumn(l, t, "Alongside");
+	if (row.rate !== undefined && row.rate !== null && !t.cols.includes("rate")) t = addColumn(l, t, "Rate");
+	if (row.ask && !t.cols.includes("ask")) t = addColumn(l, t, "Ask");
+	if (row.countsFor?.length && !t.cols.includes("countsFor")) t = addColumn(l, t, "Counts for");
 	if (typeof row.offClock === "boolean" && !t.cols.includes("offClock")) {
 		l.lines[t.head] = l.lines[t.head].replace(/\s*\|?\s*$/, "") + ` | ${OFF_CLOCK_HEAD} |`;
 		l.lines[t.head + 1] = l.lines[t.head + 1].replace(/\s*\|?\s*$/, "") + " | --- |";
@@ -333,6 +454,28 @@ export function setRow(l: Lines, row: PathRow): void {
 		}
 	}
 	l.insert(t.last + 1, rowText(row, t.cols, []));
+}
+
+/** Adds a column at the end of the table: its head, its rule and an empty cell on every row (as the phone does). */
+function addColumn(l: Lines, t: Table, name: string): Table {
+	l.lines[t.head] = l.lines[t.head].replace(/\s*\|?\s*$/, "") + ` | ${name} |`;
+	l.lines[t.head + 1] = l.lines[t.head + 1].replace(/\s*\|?\s*$/, "") + " | " + "-".repeat(Math.max(3, name.length)) + " |";
+	for (let i = t.first; i <= t.last; i++) l.lines[i] = l.lines[i].replace(/\s*\|?\s*$/, "") + " |  |";
+	return findTable(l)!;
+}
+
+const YES_CELL = /^(yes|true|x|archived|✓)$/i;
+
+/** A "Rate" cell: a number of zero or more ("25", "12.5", "12,5", "$25"); anything else is no rate. */
+export function rateOf(v: string): number | null {
+	const t = v.trim().replace(/^\$/, "").replace(/,/g, ".").trim();
+	if (!t || !/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(t)) return null;
+	const n = Number(t);
+	return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+export function rateText(r: number | null | undefined): string {
+	return r === null || r === undefined ? "" : String(r);
 }
 
 /** True when line i is inside the front matter at the top. */
@@ -364,4 +507,198 @@ export function emptyRow(path: string): PathRow {
 export function rateMinute(s: Shared): number {
 	const [h, m] = s.rateAt.split(":").map(Number);
 	return (h ?? 20) * 60 + (m ?? 0);
+}
+
+// ---------------------------------------------------------------- Setup keys (TimeSettings helpers)
+
+/** Date.getDay() of the first day of the week. */
+export function weekStartDay(s: Pick<Shared, "weekStart">): number {
+	return WEEK_START_OF[s.weekStart] ?? 1;
+}
+
+/** [dayStarts] as minutes after midnight (240 for "04:00"); 0 when unreadable. */
+export function dayStartMinute(s: Pick<Shared, "dayStarts">): number {
+	return parseHhmm(s.dayStarts) ?? 0;
+}
+
+/**
+ * The day a moment belongs to, with `day-starts`: at "04:00", 2027-03-14 01:30 belongs to 2027-03-13. Wall-clock
+ * based, so a DST change never moves the boundary. For grouping and "today" only.
+ */
+export function logicalDate(s: Pick<Shared, "dayStarts">, date: string, minute: number): string {
+	return minute < dayStartMinute(s) ? addDays(date, -1) : date;
+}
+
+/** [logicalDate] for a local Date. */
+export function logicalDay(s: Pick<Shared, "dayStarts">, d: Date): string {
+	return logicalDate(s, ymd(d), d.getHours() * 60 + d.getMinutes());
+}
+
+/** "06:30-22:30" as minutes [start, end]; end below start runs past midnight. A bad value means all day. */
+export function awakeMinutes(text: string): [number, number] {
+	const p = (text ?? "").split("-").map((x) => x.trim());
+	const a = p[0] !== undefined ? parseHhmm(p[0]) : null;
+	const b = p[1] !== undefined ? parseHhmm(p[1]) : null;
+	return a === null || b === null ? [0, DAY] : [a, b];
+}
+
+/** The awake hours text for a date: its weekday's `awake-xxx` when set, else `awake`. */
+export function awakeOn(s: Pick<Shared, "awake" | "awakeDays">, date: string): string {
+	const d = parseYmd(date);
+	return (d && s.awakeDays[WEEKDAYS[d.getDay()]]) || s.awake;
+}
+
+export function awakeRange(s: Pick<Shared, "awake" | "awakeDays">, date: string): [number, number] {
+	return awakeMinutes(awakeOn(s, date));
+}
+
+/**
+ * True when a minute of a date is inside the awake hours. Minutes after midnight that a wrapped range of the day
+ * before reaches (Friday "08:00-01:00" at Saturday 00:30) count as awake. With no weekday overrides this is the
+ * old single-range rule.
+ */
+export function isAwakeAt(s: Pick<Shared, "awake" | "awakeDays">, date: string, minute: number): boolean {
+	if (!isYmd(date)) {
+		const [a, b] = awakeMinutes(s.awake);
+		return a <= b ? minute >= a && minute < b : minute >= a || minute < b;
+	}
+	const [a, b] = awakeRange(s, date);
+	const today = a <= b ? minute >= a && minute < b : minute >= a;
+	const [pa, pb] = awakeRange(s, addDays(date, -1));
+	return today || (pa > pb && minute < pb);
+}
+
+/** Minutes before a break reminder, or null when `break-after` is off. */
+export function breakAfterMinutes(s: Pick<Shared, "breakAfter">): number | null {
+	return s.breakAfter > 0 ? s.breakAfter : null;
+}
+
+/** True when `rounding` applies in a place ("totals", "review" or "export"). */
+export function roundsIn(s: Pick<Shared, "roundingScope">, place: "totals" | "review" | "export"): boolean {
+	return s.roundingScope === "all" || s.roundingScope === place;
+}
+
+/** The rounding step for a place: `rounding` when the scope covers it, else 1 (exact). */
+export function roundingIn(s: Pick<Shared, "roundingScope" | "rounding">, place: "totals" | "review" | "export"): number {
+	return roundsIn(s, place) ? s.rounding : 1;
+}
+
+/** The fewest minutes a finished run must have to be kept: `min-entry`, never below 1. */
+export function minKeep(s: Pick<Shared, "minEntry">): number {
+	return Math.max(1, s.minEntry || 1);
+}
+
+/** True when learning may use a date: no `learn-from`, or the date on or after it. An unreadable date only with none. */
+export function learnsFrom(s: Pick<Shared, "learnFrom">, date: string): boolean {
+	if (!s.learnFrom) return true;
+	if (!isYmd(date)) return false;
+	return date >= s.learnFrom;
+}
+
+/** True when no learned offer has been shown today yet (on any device). */
+export function mayOffer(s: Pick<Shared, "offerShown">, today: string): boolean {
+	return s.offerShown !== today;
+}
+
+// ---------------------------------------------------------------- Declined offers
+
+/**
+ * An offer id as stored in `declined-offers`: lower case, spaces and list characters turned into "-", so it fits
+ * a YAML flow list. "Off the clock:Body/Sleep" → "off-the-clock:body/sleep".
+ */
+export function offerId(id: string): string {
+	return id.trim().toLowerCase().replace(/[\s,[\]{}#"']+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+/** The list with an id declined (added once, cleaned). Other entries stay as written, in order. */
+export function declineOffer(entries: string[], id: string): string[] {
+	const k = offerId(id);
+	if (!k || entries.some((e) => offerId(e) === k)) return entries;
+	return [...entries, k];
+}
+
+/** The list without an id, so the offer may come again. */
+export function undeclineOffer(entries: string[], id: string): string[] {
+	const k = offerId(id);
+	return entries.filter((e) => offerId(e) !== k);
+}
+
+/** True when the offer was declined on some device. */
+export function hasDeclined(s: Pick<Shared, "declinedOffers">, id: string): boolean {
+	const k = offerId(id);
+	return !!k && s.declinedOffers.some((e) => offerId(e) === k);
+}
+
+// ---------------------------------------------------------------- Days off
+
+/**
+ * The first and last day of a `days-off` entry: "2026-12-25" is that one day, "2027-01-02..2027-01-09" is every day
+ * from the first to the last, both in. Null for an unreadable entry or one that ends before it starts.
+ */
+export function dayOffSpan(entry: string): [string, string] | null {
+	const t = entry.trim();
+	const i = t.indexOf("..");
+	if (i < 0) return isYmd(t) ? [t, t] : null;
+	const a = t.slice(0, i).trim(), b = t.slice(i + 2).trim();
+	if (!isYmd(a) || !isYmd(b) || b < a) return null;
+	return [a, b];
+}
+
+/** Every day off in the entries, ranges expanded. */
+export function expandDaysOff(entries: string[]): Set<string> {
+	const out = new Set<string>();
+	for (const e of entries) {
+		const span = dayOffSpan(e);
+		if (!span) continue;
+		for (let d = span[0]; d <= span[1]; d = addDays(d, 1)) out.add(d);
+	}
+	return out;
+}
+
+/** True when a date is a day off: inside a range, or written exactly so. */
+export function isDayOff(s: Pick<Shared, "daysOff">, date: string): boolean {
+	return s.daysOff.some((e) => {
+		if (e.trim() === date) return true;
+		const span = dayOffSpan(e);
+		return !!span && date >= span[0] && date <= span[1];
+	});
+}
+
+const spanText = (a: string, b: string) => (a === b ? a : `${a}..${b}`);
+
+/**
+ * The entries with a date made a day off or a work day. Turning on adds the date (once). Turning off removes a
+ * single date, or splits a range around it. Other entries stay as written, in order; a new single date is sorted in
+ * when the list was sorted.
+ */
+export function setDayOff(entries: string[], date: string, off: boolean): string[] {
+	if (off) {
+		if (entries.some((e) => e.trim() === date) || (isYmd(date) && expandDaysOff(entries).has(date))) return entries;
+		const out = [...entries, date];
+		const sorted = [...entries].sort();
+		return entries.every((e, i) => e === sorted[i]) ? out.sort() : out;
+	}
+	const out: string[] = [];
+	for (const e of entries) {
+		if (e.trim() === date) continue;
+		const span = dayOffSpan(e);
+		if (!isYmd(date) || !span || date < span[0] || date > span[1]) {
+			out.push(e);
+			continue;
+		}
+		if (span[0] < date) out.push(spanText(span[0], addDays(date, -1)));
+		if (date < span[1]) out.push(spanText(addDays(date, 1), span[1]));
+	}
+	return out;
+}
+
+/** A range of days off from `from` to `to` (both in), added as one entry unless every day is off already. */
+export function addDaysOffRange(entries: string[], from: string, to: string): string[] {
+	if (!isYmd(from) || !isYmd(to)) return entries;
+	const [a, b] = from <= to ? [from, to] : [to, from];
+	if (a === b) return setDayOff(entries, a, true);
+	const have = expandDaysOff(entries);
+	let all = true;
+	for (let d = a; d <= b; d = addDays(d, 1)) if (!have.has(d)) all = false;
+	return all ? entries : [...entries, spanText(a, b)];
 }
