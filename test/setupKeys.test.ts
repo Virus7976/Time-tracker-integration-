@@ -420,6 +420,23 @@ test("path columns: added only when a row needs them", () => {
 	assert.equal(after.find((r) => r.path === "School")!.alongside, true, "the earlier columns stay");
 });
 
+test("path columns: a new column keeps the empty cells before it as |  |", () => {
+	const l = new Lines("| Path | Colour | Goal | Keywords | Old names | Counts for |\n| ---- | ------ | ---- | -------- | --------- | ---------- |\n| Cleaning |  |  |  |  | Daily tasks |\n| Music |  |  |  |  |  |\n| Phone |  |  |  |  |  |\n");
+	setRow(l, { ...readRows(l).find((r) => r.path === "Phone")!, ask: true });
+	const text = l.toString();
+	assert.ok(text.includes("| Path | Colour | Goal | Keywords | Old names | Counts for | Ask |\n"), text);
+	assert.ok(text.includes("| ---- | ------ | ---- | -------- | --------- | ---------- | --- |\n"), text);
+	assert.ok(text.includes("| Music |  |  |  |  |  |  |\n"), "an empty Counts for cell stays |  |: " + text);
+	assert.ok(text.includes("| Cleaning |  |  |  |  | Daily tasks |  |\n"), text);
+	assert.ok(text.includes("| Phone |  |  |  |  |  | yes |\n"), text);
+	assert.ok(!/\| \|/.test(text), "no cell written as | |: " + text);
+	// A row with no closing pipe still gets one cell more.
+	const open = new Lines("| Path | Counts for |\n| --- | --- |\n| Music |\n| Phone |  |\n");
+	setRow(open, { ...readRows(open).find((r) => r.path === "Phone")!, ask: true });
+	assert.ok(open.toString().includes("| Music |  |\n"), open.toString());
+	assert.equal(readRows(open).find((r) => r.path === "Phone")!.ask, true);
+});
+
 // ------------------------------------------------------------ The store
 
 const TEMPLATE = "---\ntags:\n  - daily\n---\n# Time\n```hours\n```\n";

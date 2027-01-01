@@ -430,9 +430,9 @@ export function setRow(l: Lines, row: PathRow): void {
 		t = findTable(l)!;
 	}
 	if (row.archived && !t.cols.includes("archived")) {
-		l.lines[t.head] = l.lines[t.head].replace(/\s*\|?\s*$/, "") + " | Archived |";
-		l.lines[t.head + 1] = l.lines[t.head + 1].replace(/\s*\|?\s*$/, "") + " | -------- |";
-		for (let i = t.first; i <= t.last; i++) l.lines[i] = l.lines[i].replace(/\s*\|?\s*$/, "") + " |  |";
+		l.lines[t.head] = openEnd(l.lines[t.head]) + " Archived |";
+		l.lines[t.head + 1] = openEnd(l.lines[t.head + 1]) + " -------- |";
+		for (let i = t.first; i <= t.last; i++) l.lines[i] = openEnd(l.lines[i]) + "  |";
 		t = findTable(l)!;
 	}
 	if (row.alongside && !t.cols.includes("alongside")) t = addColumn(l, t, "Alongside");
@@ -440,9 +440,9 @@ export function setRow(l: Lines, row: PathRow): void {
 	if (row.ask && !t.cols.includes("ask")) t = addColumn(l, t, "Ask");
 	if (row.countsFor?.length && !t.cols.includes("countsFor")) t = addColumn(l, t, "Counts for");
 	if (typeof row.offClock === "boolean" && !t.cols.includes("offClock")) {
-		l.lines[t.head] = l.lines[t.head].replace(/\s*\|?\s*$/, "") + ` | ${OFF_CLOCK_HEAD} |`;
-		l.lines[t.head + 1] = l.lines[t.head + 1].replace(/\s*\|?\s*$/, "") + " | --- |";
-		for (let i = t.first; i <= t.last; i++) l.lines[i] = l.lines[i].replace(/\s*\|?\s*$/, "") + " |  |";
+		l.lines[t.head] = openEnd(l.lines[t.head]) + ` ${OFF_CLOCK_HEAD} |`;
+		l.lines[t.head + 1] = openEnd(l.lines[t.head + 1]) + " --- |";
+		for (let i = t.first; i <= t.last; i++) l.lines[i] = openEnd(l.lines[i]) + "  |";
 		t = findTable(l)!;
 	}
 	for (let i = t.first; i <= t.last; i++) {
@@ -456,11 +456,20 @@ export function setRow(l: Lines, row: PathRow): void {
 	l.insert(t.last + 1, rowText(row, t.cols, []));
 }
 
+/**
+ * A table line ready for one more cell: trailing spaces off and ending in its closing "|". Only the closing pipe's
+ * outside is trimmed, so an empty last cell keeps its usual "|  |" (cutting "  |" as well left "| |").
+ */
+function openEnd(line: string): string {
+	const t = line.replace(/\s+$/, "");
+	return /(^|[^\\])\|$/.test(t) ? t : t + " |";
+}
+
 /** Adds a column at the end of the table: its head, its rule and an empty cell on every row (as the phone does). */
 function addColumn(l: Lines, t: Table, name: string): Table {
-	l.lines[t.head] = l.lines[t.head].replace(/\s*\|?\s*$/, "") + ` | ${name} |`;
-	l.lines[t.head + 1] = l.lines[t.head + 1].replace(/\s*\|?\s*$/, "") + " | " + "-".repeat(Math.max(3, name.length)) + " |";
-	for (let i = t.first; i <= t.last; i++) l.lines[i] = l.lines[i].replace(/\s*\|?\s*$/, "") + " |  |";
+	l.lines[t.head] = openEnd(l.lines[t.head]) + ` ${name} |`;
+	l.lines[t.head + 1] = openEnd(l.lines[t.head + 1]) + " " + "-".repeat(Math.max(3, name.length)) + " |";
+	for (let i = t.first; i <= t.last; i++) l.lines[i] = openEnd(l.lines[i]) + "  |";
 	return findTable(l)!;
 }
 
