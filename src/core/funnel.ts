@@ -12,6 +12,7 @@
  * Not the "Counts for" column (plan blocks a path fills): only a header that is exactly "Counts" is read.
  */
 import { Lines } from "./text";
+import { openEnd } from "./shared";
 import { cleanPath, keyOf } from "./paths";
 import { readFrontmatter, removeKey, setKey } from "./frontmatter";
 import { addDays } from "./time";
@@ -22,7 +23,6 @@ const NOT_WORD = /[^\p{L}\p{N}]+/gu;
 const EDGE_DASH = /^-+|-+$/g;
 const ROW_START = /^\s*\|/;
 const RULE = /^\s*\|?\s*:?-{2,}/;
-const ROW_END = /\s*\|?\s*$/;
 
 export function splitSteps(cell: string): string[] {
 	const seen = new Set<string>();
@@ -127,9 +127,9 @@ export function setSteps(l: Lines, path: string, steps: string[]): boolean {
 	const value = formatSteps(steps);
 	if (t.counts < 0) {
 		if (!steps.length) return false;
-		l.lines[t.head] = l.lines[t.head].replace(ROW_END, "") + " | Counts |";
-		l.lines[t.head + 1] = l.lines[t.head + 1].replace(ROW_END, "") + " | ------ |";
-		for (let i = t.first; i <= t.last; i++) l.lines[i] = l.lines[i].replace(ROW_END, "") + " |  |";
+		l.lines[t.head] = openEnd(l.lines[t.head]) + " Counts |";
+		l.lines[t.head + 1] = openEnd(l.lines[t.head + 1]) + " ------ |";
+		for (let i = t.first; i <= t.last; i++) l.lines[i] = openEnd(l.lines[i]) + "  |";
 		t = table(l)!;
 	}
 	const c = cells(l.lines[row]);

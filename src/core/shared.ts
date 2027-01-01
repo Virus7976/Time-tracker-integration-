@@ -460,7 +460,7 @@ export function setRow(l: Lines, row: PathRow): void {
  * A table line ready for one more cell: trailing spaces off and ending in its closing "|". Only the closing pipe's
  * outside is trimmed, so an empty last cell keeps its usual "|  |" (cutting "  |" as well left "| |").
  */
-function openEnd(line: string): string {
+export function openEnd(line: string): string {
 	const t = line.replace(/\s+$/, "");
 	return /(^|[^\\])\|$/.test(t) ? t : t + " |";
 }

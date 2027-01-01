@@ -179,7 +179,7 @@ test("funnel column", () => {
 
 	const l = new Lines("| Path | Goal |\n| --- | --- |\n| Sales | 5 times a day |\n| Gym |  |\n");
 	assert.ok(Funnel.setSteps(l, "sales", ["Calls", "Demos"]));
-	assert.equal(l.toString(), "| Path | Goal | Counts |\n| --- | --- | ------ |\n| Sales | 5 times a day | Calls › Demos |\n| Gym | |  |\n");
+	assert.equal(l.toString(), "| Path | Goal | Counts |\n| --- | --- | ------ |\n| Sales | 5 times a day | Calls › Demos |\n| Gym |  |  |\n");
 	assert.ok(!Funnel.setSteps(l, "Sales", ["Calls", "Demos"]));
 	assert.ok(!Funnel.setSteps(l, "Nope", ["Calls"]));
 	assert.deepEqual(Funnel.readSteps(l.toString()), new Map([["sales", ["Calls", "Demos"]]]));
