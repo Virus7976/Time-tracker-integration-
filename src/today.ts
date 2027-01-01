@@ -9,6 +9,7 @@
  */
 import { askOneThing, bumpStep, funnelsOn, oneThingOn, setTaskState, tasksOn, tryNext, type TaskNow } from "./pyramid";
 import { oneThing, type OneThing } from "./core/oneThing";
+import { becomingLine } from "./core/pyramidView";
 import { isAlongside, runMinutes } from "./core/alongside";
 import { rateMinute } from "./core/shared";
 import { Component, ItemView, Menu, setIcon, type WorkspaceLeaf } from "obsidian";
@@ -320,6 +321,15 @@ export class TodayView extends ItemView {
 			const ti = t.createDiv({ cls: "tree-item-inner" });
 			setIcon(ti.createSpan({ cls: "hours-focus-icon" }), "flask-conical");
 			ti.createSpan({ text: `Try next: ${this.tryLine}` });
+		}
+		// A hard day (rated 2 or less): who the nearest aim makes you, as the phone shows it.
+		const bec = becomingLine(this.plugin.store.aims, this.rating);
+		if (bec) {
+			const b = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self hours-focus-row hours-aim-becoming", attr: { "aria-label": `${bec.text}. Who ${bec.aim} makes you.` } });
+			const bi = b.createDiv({ cls: "tree-item-inner" });
+			setIcon(bi.createSpan({ cls: "hours-focus-icon" }), "sprout");
+			bi.createSpan({ text: bec.text });
+			b.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: bec.aim });
 		}
 		// Daily tasks: the running path's first, then the rest; done ones after.
 		const sorted = [...this.tasks].sort((a, b) => Number(isDoneish(a)) - Number(isDoneish(b)) || Number(!onPath(b, running)) - Number(!onPath(a, running)));

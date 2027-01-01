@@ -17,11 +17,11 @@ import { type AlongDone, type AlongRun, findRun, isAlongside, runMinutes, stopRu
 import { askAfter, breakAfterMinutes, declineOffer, hasDeclined, isAwakeAt, isDayOff, minKeep, rateMinute, type Shared, rateOf, rateText, SHARED_PATH, weekStartDay } from "./core/shared";
 import { breakDueAt, spansOf, stretchStart } from "./core/breakNudge";
 import { offDayWords, weekdayName, weekEnd } from "./core/weekRules";
-import { startMinute } from "./core/dayStart";
+import { inOwnMinutes, liftPlan, logicalEntry, startMinute } from "./core/dayStart";
 import { rateWords, roundStep } from "./core/money";
 import { askAtStop, detailsModeOf } from "./core/details";
 import { pyramidEvidence, taskFor } from "./core/pyramidOffers";
-import { addDailyTask, askOneThing } from "./pyramid";
+import { addDailyTask, askOneThing, moveTask, oneThingOn, pickPathForAim } from "./pyramid";
 import { removeTask, setTask } from "./core/dailyTasks";
 import { acceptSetting, ALONGSIDE_KIND, DAILY_TASK_KIND, FLOOR_KIND, answer, ASK_KIND, candidates, canUndoFresh, COUNTS_FOR, DAYS_OFF, EMPTY_MEMORY, firstUse, GOAL_KIND, MIN_ENTRY_SHORT, NO, OFF_CLOCK_KIND, pick, READ_DAYS, REMOVED, shift, shownElsewhere, trackedDays, YES, memoryOf, type LearnedMemory, type MissedBlock, type SetupOffer } from "./core/learned";
 import { isOffEntry, isOffPath, switchFor } from "./core/offClock";
@@ -51,7 +51,7 @@ import { rangeText } from "./render";
 import { countKey, countTarget, doneMinutes, onlyPlanChanged, parseCount, parsePlan, planAt, planScore, writePlan, type PlanItem } from "./core/plan";
 import { RateModal, type DayRating } from "./rateModal";
 import { CountPicker, PlanModal } from "./planModal";
-import { DEFAULT_NUDGE, fitNudge, isAwake, nudgeDue, NUDGE_SHOWS_MS, pickPhrase, pickSuggestion, remember, soundDue, type NudgeFacts, type NudgePrefs, type Suggestion } from "./core/nudge";
+import { DEFAULT_NUDGE, fitNudge, nudgeDue, NUDGE_SHOWS_MS, pickPhrase, pickSuggestion, remember, soundDue, type NudgeFacts, type NudgePrefs, type Suggestion } from "./core/nudge";
 import { playChime } from "./chime";
 
 /** A change to several entries under way, for its one Undo: each entry as it was, what it added, what it stopped. */
@@ -113,8 +113,8 @@ function fitPrefs(raw: unknown): Prefs {
 		setupTips: o["setupTips"] !== false,
 		learned: memoryOf(o["learned"]),
 		shortGone: Array.isArray(o["shortGone"]) ? (o["shortGone"] as unknown[]).filter((d): d is string => typeof d === "string" && isYmd(d)).slice(-60) : [],
-		freshSetAt: typeof o["freshSetAt"] === "number" ? (o["freshSetAt"] as number) : 0,
-		freshWas: typeof o["freshWas"] === "string" ? (o["freshWas"] as string) : "",
+		freshSetAt: typeof o["freshSetAt"] === "number" ? o["freshSetAt"] : 0,
+		freshWas: typeof o["freshWas"] === "string" ? o["freshWas"] : "",
 		detailsSkipped: Array.isArray(o["detailsSkipped"]) ? (o["detailsSkipped"] as unknown[]).filter((k): k is string => typeof k === "string") : [],
 		alongDone: Array.isArray(o["alongDone"]) ? (o["alongDone"] as AlongDone[]).filter((r) => r && typeof r.path === "string" && isYmd(String(r.date)) && r.end > r.start) : [],
 		syncAfterTimer: typeof o["syncAfterTimer"] === "boolean" ? o["syncAfterTimer"] : DEFAULT_PREFS.syncAfterTimer,
@@ -591,14 +591,17 @@ export default class HoursPlugin extends Plugin {
 
 	/** Once, when what runs reaches today's goal or limit (the same moment the phone pings). */
 	private async checkGoal() {
-		const run = this.running;
-		if (!run) return;
+		const running = this.running;
+		if (!running) return;
+		// With a day start (04:00), a run begun at 00:30 belongs to the day before: its goal, its minutes and now all
+		// count from that day's midnight, as on the phone.
+		const run = logicalEntry(running, startMinute(this.store.shared.dayStarts));
 		const day = await this.store.day(run.date).catch(() => null);
 		if (!day) return;
 		const ping = nextPing(run, this.store.rowMap(), day);
 		if (!ping) return;
 		const key = `${day.date}|${ping.path.toLowerCase()}`;
-		const now = this.store.nowPoint();
+		const now = this.store.todayPoint();
 		if (this.pinged.has(key) || now.date !== day.date || now.minute < ping.at) return;
 		this.pinged.add(key);
 		// Long past (Obsidian opened later): no news.
@@ -618,10 +621,11 @@ export default class HoursPlugin extends Plugin {
 
 	/** What you usually start around now, learned as the phone learns it; the older one-hour habit when that finds none. */
 	async usualNow(): Promise<{ path: string; why: string } | null> {
+		const lp = await this.planNow();
 		const now = this.store.nowPoint();
 		// Today's plan comes first: the block that holds now, or one starting in the next 15 minutes.
-		const planned = planAt(await this.readPlan(now.date).catch(() => [] as PlanItem[]), now.minute);
-		if (planned && !planned.item.done && (planned.now || planned.item.start - now.minute <= 15) && planned.item.path.toLowerCase() !== this.running?.shown.toLowerCase())
+		const planned = planAt(lp.plan, lp.now.minute);
+		if (planned && !planned.item.done && (planned.now || planned.item.start - lp.now.minute <= 15) && planned.item.path.toLowerCase() !== this.running?.shown.toLowerCase())
 			return { path: planned.item.path, why: `Planned ${hhmm(planned.item.start)}${planned.item.critical ? ", critical" : ""}` };
 		const [past, today] = await Promise.all([this.pastDays(), this.store.day(now.date)]);
 		const slot = dueSlot(learnUsual(past, now.date, this.store.rowMap()), now.minute, today, this.running?.shown ?? null);
@@ -631,6 +635,16 @@ export default class HoursPlugin extends Plugin {
 	}
 
 	// ------------------------------------------------------------ The plan
+
+	/**
+	 * Today's plan as the day start sees it: the logical day's note, now in that day's minutes (01:30 is 1530 with a
+	 * 04:00 start) and blocks written before the start moved past midnight, as ObsiTime's DayStart.minuteOf.
+	 */
+	async planNow(): Promise<{ now: { date: string; minute: number }; plan: PlanItem[] }> {
+		const now = this.store.todayPoint();
+		const plan = await this.readPlan(now.date).catch(() => [] as PlanItem[]);
+		return { now, plan: liftPlan(plan, startMinute(this.store.shared.dayStarts)) };
+	}
 
 	/** Today's plan (or another date's) from its daily note. Empty when there is no note or no plan. */
 	async readPlan(date: string): Promise<PlanItem[]> {
@@ -713,8 +727,7 @@ export default class HoursPlugin extends Plugin {
 
 	/** Every half minute: a block that starts now, blocks kept, the end of the plan. Reads only today's note. */
 	private async watchPlan() {
-		const now = this.store.nowPoint();
-		const plan = await this.readPlan(now.date).catch(() => [] as PlanItem[]);
+		const { now, plan } = await this.planNow();
 		if (!plan.length) return;
 		const run = this.running?.shown.toLowerCase() ?? null;
 		for (const p of plan) {
@@ -725,7 +738,8 @@ export default class HoursPlugin extends Plugin {
 			if (run !== p.path.toLowerCase()) this.tellPlanned(p);
 		}
 		// A block that is over, with at least half of it tracked, is ticked in the note. Once: untick it and it stays.
-		const day = await this.store.day(now.date).catch(() => null);
+		const cal = await this.store.day(now.date).catch(() => null);
+		const day = cal && inOwnMinutes(cal, startMinute(this.store.shared.dayStarts));
 		let ticked = false;
 		const next = plan.map((p) => {
 			const key = `${now.date}|${p.start}|${p.path}`;
@@ -979,9 +993,9 @@ export default class HoursPlugin extends Plugin {
 	private async nudgeSuggestion(day: Day, past: Day[]): Promise<Suggestion | null> {
 		const now = this.store.nowPoint();
 		const rows = this.store.rowMap();
-		const plan = await this.readPlan(now.date).catch(() => [] as PlanItem[]);
-		const at = planAt(plan, now.minute);
-		const planned = at && !at.item.done && (at.now || at.item.start - now.minute <= 15) ? { path: at.item.path, start: at.item.start } : null;
+		const today = await this.planNow();
+		const at = planAt(today.plan, today.now.minute);
+		const planned = at && !at.item.done && (at.now || at.item.start - today.now.minute <= 15) ? { path: at.item.path, start: at.item.start } : null;
 		const wk = weekStartOf(now.date, this.weekStart()), mo = monthStartOf(now.date);
 		const goals = goalsProgress(rows, day, [...past.filter((x) => x.date >= wk), day], [...past.filter((x) => x.date >= mo), day], { off: this.isDayOff, weekStart: this.weekStart() })
 			.filter((g) => g.goal.atLeast && g.goal.per === "day" && !g.reached && !rows.get(g.path.toLowerCase())?.archived)
@@ -1166,9 +1180,11 @@ export default class HoursPlugin extends Plugin {
 		const today = store.today();
 		const rows = store.rowMap();
 		const history = await store.calendarDays(addDays(today, -READ_DAYS), today).catch(() => [] as Day[]);
+		// The floor offer looks at the paths with daily tasks and the one thing's path (the phone: the path page open).
+		const focus = (await oneThingOn(this, today).catch(() => null))?.path || null;
 		const clock = { isOff: (p: string) => isOffPath(p, rows), isSet: (p: string) => typeof rows.get(keyOf(p))?.offClock === "boolean" };
 		const off = (p: string) => clock.isOff(p);
-		const cands = candidates({ today, days: history, s, rows, clock, shortGone: this.prefs.shortGone, missed, reviewDay: day, weekStart: weekStartDay(s), alongside: (p) => isAlongside(p, rows), extra: pyramidEvidence({ today, tasks: store.tasks, rows, weekStart: weekStartDay(s), offClock: off, declined: (id) => hasDeclined(s, id) }) });
+		const cands = candidates({ today, days: history, s, rows, clock, shortGone: this.prefs.shortGone, missed, reviewDay: day, weekStart: weekStartDay(s), alongside: (p) => isAlongside(p, rows), extra: pyramidEvidence({ today, tasks: store.tasks, rows, weekStart: weekStartDay(s), offClock: off, declined: (id) => hasDeclined(s, id), focus }) });
 		const pk = pick(this.prefs.learned, cands, {
 			date: today,
 			trackedDays: trackedDays(history, s, today, off),
@@ -2031,6 +2047,16 @@ export default class HoursPlugin extends Plugin {
 		this.addCommand({ id: "stop", name: "Stop", checkCallback: whileRunning(() => void this.stopNow()) });
 		this.addCommand({ id: "one-thing", name: "Set the one thing", callback: () => void askOneThing(this, this.store.today()) });
 		this.addCommand({ id: "add-daily-task", name: "Add daily task", callback: () => void addDailyTask(this) });
+		this.addCommand({ id: "move-path-to-aim", name: "Move a path to an aim", callback: () => void pickPathForAim(this) });
+		this.addCommand({
+			id: "move-task-to-path",
+			name: "Move a daily task to a path",
+			checkCallback: (checking) => {
+				if (!this.store.tasks.length) return false;
+				if (!checking) void moveTask(this);
+				return true;
+			},
+		});
 		this.addCommand({
 			id: "stop-alongside",
 			name: "Stop a path that runs alongside",

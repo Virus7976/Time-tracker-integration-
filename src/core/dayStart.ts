@@ -148,3 +148,34 @@ function one(date: string, all: DayEntry[], start: number, lnow: Now | undefined
 function offKeysOf(all: DayEntry[], k: string): boolean {
 	return all.some((e) => e.off === true && e.shown.toLowerCase() === k);
 }
+
+/**
+ * An entry as a moment of its logical day: 00:30 on the 14th is the 13th at 1470 with a 04:00 start. For what
+ * compares a running entry with the minute now (a goal's ping), so both count from the same midnight.
+ */
+export function logicalEntry<T extends { date: string; start: number; until: number }>(e: T, start: number): T {
+	if (start <= 0) return e;
+	const date = logicalDateOf(e, start);
+	if (date === e.date) return e;
+	const off = offsetOf(date, e);
+	return { ...e, date, start: e.start + off, until: e.until + off };
+}
+
+/**
+ * A logical day's plan in its own minutes: a block written before the day start ("01:00-02:00" in the plan of a
+ * day that starts at 04:00) is the small hours after it, so it moves past 1440. With 00:00 the plan comes back.
+ */
+export function liftPlan<T extends { start: number; end: number }>(plan: T[], start: number): T[] {
+	if (start <= 0) return plan;
+	return plan.map((p) => (p.start < start ? { ...p, start: p.start + DAY, end: p.end + DAY } : p));
+}
+
+/**
+ * A logical day with every entry counted from the day's own midnight ([logicalEntry]), so a lifted plan block
+ * ([liftPlan]) and the small-hours entry that kept it line up. Only for comparing minutes; an edit needs the
+ * entries as they are. With 00:00 the day comes back.
+ */
+export function inOwnMinutes(day: Day, start: number): Day {
+	if (start <= 0) return day;
+	return { ...day, entries: day.entries.map((e) => logicalEntry(e, start)) };
+}

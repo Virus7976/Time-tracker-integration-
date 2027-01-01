@@ -1078,3 +1078,4 @@ a.tag.hours-tag-coloured,
 .hours-aims { margin-block-end: var(--size-4-4); }
 .hours-aim-name { font-weight: var(--font-semibold); }
 .hours-aim-task .tree-item-inner { color: var(--text-muted); }
+.hours-aim-becoming .tree-item-inner { color: var(--text-muted); font-style: italic; }

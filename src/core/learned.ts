@@ -667,7 +667,7 @@ function mix(days: Day[], offClock: (path: string) => boolean): Map<string, numb
 	const by = new Map<string, number>();
 	for (const d of days) for (const e of d.entries) if (!offClock(e.shown) && e.min > 0) by.set(topOf(e.shown), (by.get(topOf(e.shown)) ?? 0) + e.min);
 	const total = [...by.values()].reduce((a, b) => a + b, 0);
-	return total <= 0 ? new Map() : new Map([...by].map(([k, v]) => [k, v / total]));
+	return total <= 0 ? new Map<string, number>() : new Map<string, number>([...by].map(([k, v]) => [k, v / total]));
 }
 
 function distance(a: Map<string, number>, b: Map<string, number>): number {

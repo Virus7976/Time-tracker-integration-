@@ -9,7 +9,8 @@
  */
 import { alongsideLine, isAlongside } from "./core/alongside";
 import { pathTagTotals, recentNotes } from "./core/details";
-import { nextStep } from "./core/aims";
+import { stepLine } from "./core/pyramidView";
+import { addStep, moveTask, setBecoming, toggleAimStep } from "./pyramid";
 import { isUnder } from "./core/paths";
 import { isOffEntry } from "./core/offClock";
 import { AbstractInputSuggest, Component, ItemView, Menu, Notice, prepareFuzzySearch, setIcon, setTooltip, type App, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
@@ -701,8 +702,10 @@ export class ReviewView extends ItemView {
 	}
 
 	/**
-	 * The pyramid's top: each aim with when it is by and its next step, the paths under it with their time here, and
-	 * the daily tasks on those paths. A path row opens the diary for it.
+	 * The pyramid's top: each aim with when it is by, its next step and who it makes you (Becoming), its steps to
+	 * tick, the paths under it with their time here, and the daily tasks on those paths. Every row is a tree row
+	 * Sidebar Jump stops on: Enter opens a path in the diary or ticks a step; the menu key moves a path to another
+	 * aim or a task to another path.
 	 */
 	private aimsTree(rolled: Map<string, number>) {
 		const store = this.plugin.store;
@@ -710,27 +713,61 @@ export class ReviewView extends ItemView {
 		if (!aims.length) return;
 		const rows = store.rowMap();
 		const box = this.body.createDiv({ cls: "hours-aims" });
+		const menuAt = (el: HTMLElement) => {
+			const r = el.getBoundingClientRect();
+			return { x: r.left + 40, y: r.bottom };
+		};
 		for (const a of aims) {
-			const next = nextStep(a);
-			const head = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self hours-aim-head" });
+			const head = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self hours-aim-head", attr: { "data-hours-focus": `aim-${a.name}`, "data-sidebar-jump-label": a.name } });
 			const inner = head.createDiv({ cls: "tree-item-inner" });
 			setIcon(inner.createSpan({ cls: "hours-focus-icon" }), "mountain");
 			inner.createSpan({ cls: "hours-aim-name", text: a.name });
-			const flair = [a.by ? `By ${a.by}` : "", next ? `Step ${next[0]} of ${next[1]}: ${next[2].text}` : ""].filter(Boolean).join(" · ");
+			const flair = [a.by ? `By ${a.by}` : "", stepLine(a) ?? ""].filter(Boolean).join(" · ");
 			if (flair) head.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: flair });
+			const aimMenu = (at: { x: number; y: number }) => {
+				const m = new Menu();
+				m.addItem((i) => i.setTitle(a.becoming ? "Change Becoming…" : "Becoming…").setIcon("sprout").onClick(() => void setBecoming(this.plugin, a)));
+				if (a.paths.length) m.addItem((i) => i.setTitle("Add step…").setIcon("milestone").onClick(() => void addStep(this.plugin, a.paths[0])));
+				m.showAtPosition(at);
+				return m;
+			};
+			clickable(head, `${a.name}${flair ? `, ${flair}` : ""}. Enter for Becoming and steps.`, () => aimMenu(menuAt(head)));
+			onMenu(head, aimMenu);
 			const kids = box.createDiv({ cls: "tree-item-children" });
+			if (a.becoming.trim()) {
+				const b = kids.createDiv({ cls: "tree-item hours-aim-becoming" }).createDiv({ cls: "tree-item-self" });
+				b.createDiv({ cls: "tree-item-inner", text: a.becoming.trim() });
+			}
+			a.steps.forEach((step, i) => {
+				const sr = kids.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self hours-focus-row hours-aim-step" + (step.done ? " is-done" : ""), attr: { "data-hours-focus": `aim-step-${a.name}-${i}`, "data-sidebar-jump-label": step.text } });
+				const si = sr.createDiv({ cls: "tree-item-inner" });
+				const cb = si.createEl("input", { cls: "task-list-item-checkbox", attr: { type: "checkbox", tabindex: "-1", "aria-hidden": "true" } });
+				cb.checked = step.done;
+				cb.addEventListener("click", (ev) => ev.preventDefault());
+				si.createSpan({ text: step.text });
+				clickable(sr, `Step ${i + 1} of ${a.steps.length}: ${step.text}. ${step.done ? "Done. Enter undoes it." : "Enter ticks it."}`, () => void toggleAimStep(this.plugin, a, i));
+			});
 			for (const p of a.paths) {
-				const tr = kids.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable" });
+				const tr = kids.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self", attr: { "data-hours-focus": `aim-path-${keyOf(p)}`, "data-sidebar-jump-label": p } });
 				const pi = tr.createDiv({ cls: "tree-item-inner" });
 				dot(pi, p, rows);
 				pi.createSpan({ text: p });
 				tr.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: duration(rolled.get(p.toLowerCase()) ?? 0) });
 				clickable(tr, `Show ${p} in the diary`, () => this.showPath(p));
+				onMenu(tr, (at) => this.pathMenu(p, at));
 				for (const t of store.tasks.filter((x) => x.path && isUnder(x.path, p))) {
-					const tt = kids.createDiv({ cls: "tree-item hours-aim-task" }).createDiv({ cls: "tree-item-self" });
+					const tt = kids.createDiv({ cls: "tree-item hours-aim-task" }).createDiv({ cls: "tree-item-self", attr: { "data-hours-focus": `aim-task-${t.name}`, "data-sidebar-jump-label": t.name } });
 					const ti = tt.createDiv({ cls: "tree-item-inner" });
 					setIcon(ti.createSpan({ cls: "hours-focus-icon" }), "list-checks");
 					ti.createSpan({ text: t.name });
+					const taskMenu = (at: { x: number; y: number }) => {
+						const m = new Menu();
+						m.addItem((i) => i.setTitle("Move to path…").setIcon("folder-input").onClick(() => void moveTask(this.plugin, t)));
+						m.showAtPosition(at);
+						return m;
+					};
+					clickable(tt, `Daily task ${t.name}, on ${t.path}. Enter moves it to another path.`, () => void moveTask(this.plugin, t));
+					onMenu(tt, taskMenu);
 				}
 			}
 		}

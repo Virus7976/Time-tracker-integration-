@@ -115,3 +115,29 @@ test("day start: the store's today and days follow day-starts; notes keep calend
 	c.set("2027-03-14 04:10");
 	assert.equal(s.today(), "2027-03-14");
 });
+
+test("day start: a goal ping and the plan after midnight use the logical day", async () => {
+	const { inOwnMinutes, liftPlan, logicalEntry } = await import("../src/core/dayStart");
+	const { nextPing } = await import("../src/core/goals");
+	// Read 23:00-00:00 on the 13th, then Read again from 00:30 on the 14th, still running: one logical day, the 13th.
+	const cal = days([d1, d2], [e(d1, "a", hm(23), hm(24), "Read"), e(d2, "b", hm(0, 30), null, "Read")], { date: d2, minute: hm(0, 40) });
+	const [lday] = logicalDays(cal, d1, d1, four, { date: d2, minute: hm(0, 40) });
+	const run = lday.entries.find((x) => x.running)!;
+	assert.equal(run.date, d2, "the entry keeps its own date for edits");
+	const lrun = logicalEntry(run, four);
+	assert.deepEqual([lrun.date, lrun.start], [d1, 1440 + 30]);
+	const rows = new Map([["read", { path: "Read", colour: "", goal: "2h day", keywords: [], aliases: [], archived: false }]]);
+	const ping = nextPing(lrun, rows, lday)!;
+	// An hour done before midnight, an hour left from 00:30: 01:30, which is 1530 of the 13th.
+	assert.equal(ping.at, 1440 + 90);
+	assert.equal(logicalPoint({ date: d2, minute: 90 }, four).minute, ping.at);
+	// Without the lift the run is in the wrong day and never pings.
+	assert.equal(nextPing(run, rows, lday), null);
+	// A block written "00:30-01:30" in the 13th's plan is the small hours after it.
+	const plan = liftPlan([{ start: hm(0, 30), end: hm(1, 30), path: "Read" }, { start: hm(9), end: hm(10), path: "Work" }], four);
+	assert.deepEqual(plan.map((p) => p.start), [1470, hm(9)]);
+	const own = inOwnMinutes(lday, four);
+	assert.equal(own.entries.find((x) => x.id === "b")!.start, 1470, "lines up with the lifted block");
+	assert.deepEqual(liftPlan(plan, 0), plan);
+	assert.equal(logicalEntry(run, 0), run);
+});
