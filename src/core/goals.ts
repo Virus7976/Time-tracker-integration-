@@ -3,6 +3,7 @@
  * The same reading as the phone (obsitime data/Goals.kt), so one cell means one thing on both. Pure.
  */
 import type { Day, DayEntry } from "./day";
+import { isOffEntry, isOffPath } from "./offClock";
 import { cleanPath, isUnder, keyOf, leafOf, parentOf, type PathRow } from "./paths";
 import { addDays, duration, parseYmd, weekStartOf } from "./time";
 
@@ -146,9 +147,12 @@ export interface GoalPing {
  */
 export function nextPing(run: DayEntry, rows: Map<string, PathRow>, today: Day): GoalPing | null {
 	if (run.date !== today.date) return null;
+	// Off the clock (Sleep): never a goal notice while it runs.
+	if (isOffEntry(run, rows)) return null;
 	const found = goalFor(run.shown, rows);
 	if (!found || found.goal.per !== "day" || !countsOn(found.goal, today.date)) return null;
-	const others = today.entries.filter((e) => e.id !== run.id && isUnder(e.shown, found.path)).reduce((s, e) => s + e.min, 0);
+	const goalOff = isOffPath(found.path, rows);
+	const others = today.entries.filter((e) => e.id !== run.id && isUnder(e.shown, found.path) && (goalOff || !isOffEntry(e, rows))).reduce((s, e) => s + e.min, 0);
 	const left = found.goal.minutes - others;
 	if (left <= 0) return null;
 	return { path: found.path, at: run.start + left, limit: !found.goal.atLeast, target: found.goal.minutes };

@@ -4,6 +4,7 @@ import type { KeyName } from "./core/day";
 import { cleanDevice } from "./core/doc";
 import { templatePath } from "./core/daily";
 import { keyOf } from "./core/paths";
+import { isOffPath } from "./core/offClock";
 import { pathStats, statLine, type PathStat } from "./core/pathStats";
 import { SHARED_PATH, type Shared, type StorageMode } from "./core/shared";
 import { WAITING_PATH } from "./core/store";
@@ -13,6 +14,8 @@ import { confirm } from "./ui";
 import type HoursPlugin from "./main";
 import { memberDesc, otherMembers } from "./obsiFamily";
 import { saveSwitcher } from "./winSwitcher";
+import { AFTER_CHOICES, SOUND_AFTER_CHOICES } from "./core/nudge";
+import { playChime } from "./chime";
 
 const MODES: Record<StorageMode, string> = { "daily-note": "Daily notes", month: "One file per month", year: "One file per year" };
 const KEYS: [KeyName, string, string][] = [
@@ -68,6 +71,11 @@ export class HoursSettingTab extends PluginSettingTab {
 			case "weekStart": return String(p.weekStart);
 			case "reflectSeconds": return String(p.reflectSeconds);
 			case "planOpensIn": return p.planOpensIn;
+			case "nudge": return p.nudge;
+			case "nudgeAfter": return String(p.nudgeAfter);
+			case "nudgeSoundAfter": return String(p.nudgeSoundAfter);
+			case "nudgeVolume": return p.nudgeVolume;
+			case "nudgePlain": return p.nudgePlain;
 			case "rateAt": return s.rateAt;
 			case "askMode": return s.ask.startsWith("over-") ? "over" : s.ask;
 			case "askMin": return Number(/\d+/.exec(s.ask)?.[0] ?? 10);
@@ -110,6 +118,30 @@ export class HoursSettingTab extends PluginSettingTab {
 				return;
 			case "rateAt":
 				await this.set("rateAt", String(value));
+				return;
+			case "nudge":
+				p.nudge = value === "notice" || value === "sound" ? value : "off";
+				await this.plugin.savePrefs();
+				this.refreshDomState();
+				return;
+			case "nudgeAfter":
+				p.nudgeAfter = AFTER_CHOICES.includes(Number(value)) ? Number(value) : 20;
+				await this.plugin.savePrefs();
+				return;
+			case "nudgeSoundAfter":
+				p.nudgeSoundAfter = SOUND_AFTER_CHOICES.includes(Number(value)) ? Number(value) : 5;
+				await this.plugin.savePrefs();
+				return;
+			case "nudgeVolume":
+				p.nudgeVolume = Math.max(0, Math.min(100, Math.round(Number(value)) || 0));
+				this.later(key, 400, () => {
+					void this.plugin.savePrefs();
+					playChime(p.nudgeVolume);
+				});
+				return;
+			case "nudgePlain":
+				p.nudgePlain = value === true;
+				await this.plugin.savePrefs();
 				return;
 			case "storage":
 				await this.changeMode(value as StorageMode);
@@ -194,6 +226,21 @@ export class HoursSettingTab extends PluginSettingTab {
 					{ name: "Plan today opens in", desc: "The list: move with j and k, l goes to the day, gi or / to search. The search box: start typing a path at once.", control: { type: "dropdown", key: "planOpensIn", options: { list: "The list", search: "The search box" } } },
 					{ name: "Rate the day from", desc: "\"Rate the day\" shows in Today, and a note asks, from this time. On the phone too. The command works at any time.", control: { type: "dropdown", key: "rateAt", options: Object.fromEntries([16, 17, 18, 19, 20, 21, 22, 23].map((h) => [`${h}:00`, `${h}:00`])) } },
 					{ name: "Rating box stays for", desc: "In Today and in the corner. It waits while you type.", control: { type: "dropdown", key: "reflectSeconds", options: { "15": "15 seconds", "30": "30 seconds", "60": "1 minute", "120": "2 minutes" } } },
+				],
+			},
+			{
+				type: "group",
+				heading: "Reminders",
+				items: [
+					{
+						name: "When nothing is tracked",
+						desc: "A notice while you use Obsidian and no timer runs, with what to start: the plan block now, a goal still open, or what you usually do at this hour. Never while a timer runs on any device, while you are away, on a day off, or outside the awake hours set on the phone.",
+						control: { type: "dropdown", key: "nudge", options: { off: "Off", notice: "Notice", sound: "Notice, then a soft sound" } },
+					},
+					{ name: "After", desc: "Minutes with nothing running before it shows, and between notices.", visible: () => this.plugin.prefs.nudge !== "off", control: { type: "dropdown", key: "nudgeAfter", options: Object.fromEntries(AFTER_CHOICES.map((m) => [String(m), `${m} minutes`])) } },
+					{ name: "Sound after", desc: "If the notice is left alone this long, one soft sound plays. Once, never a loop.", visible: () => this.plugin.prefs.nudge === "sound", control: { type: "dropdown", key: "nudgeSoundAfter", options: Object.fromEntries(SOUND_AFTER_CHOICES.map((m) => [String(m), `${m} minutes`])) } },
+					{ name: "Volume", desc: "Plays the sound as you change it.", visible: () => this.plugin.prefs.nudge === "sound", control: { type: "slider", key: "nudgeVolume", min: 0, max: 100, step: 5 } },
+					{ name: "Plain wording", desc: "Always \"Nothing tracked since 14:10.\" Off: the wording changes each time, so it still catches your eye.", visible: () => this.plugin.prefs.nudge !== "off", control: { type: "toggle", key: "nudgePlain" } },
 				],
 			},
 			{
@@ -314,7 +361,7 @@ export class HoursSettingTab extends PluginSettingTab {
 				const row = this.store.row(path);
 				const goal = parseGoal(row.goal);
 				const stat = this.stats ? statLine(this.stats.get(keyOf(path)), today) : "";
-				const desc = [stat, goal ? `Goal: ${goalWords(goal)}` : "", row.archived ? "Archived" : "", row.aliases.length ? `Was: ${row.aliases.join(", ")}` : ""].filter(Boolean).join(" · ");
+				const desc = [stat, goal ? `Goal: ${goalWords(goal)}` : "", isOffPath(path, this.store.rowMap()) ? "Off the clock" : "", row.archived ? "Archived" : "", row.aliases.length ? `Was: ${row.aliases.join(", ")}` : ""].filter(Boolean).join(" · ");
 				return {
 					name: path,
 					id: `path:${keyOf(path)}`,
@@ -354,6 +401,12 @@ export class HoursSettingTab extends PluginSettingTab {
 								.setTooltip(row.archived ? "Show in the picker again" : "Archive: hide from the picker, keep its history")
 								.onClick(() => void this.plugin.archivePath(path, !row.archived).then(() => this.update())),
 						);
+						st.addExtraButton((b) => {
+							const off = isOffPath(path, this.store.rowMap());
+							b.setIcon(off ? "bed" : "bed-single")
+								.setTooltip(off ? "Off the clock: fills the day but never counts. Click to count it again" : "Off the clock: fills the day but never counts in totals, goals or reviews")
+								.onClick(() => void this.plugin.setOffClock(path, !off).then(() => this.update()));
+						});
 					},
 				};
 			});

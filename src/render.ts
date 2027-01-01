@@ -2,6 +2,7 @@
 import { setIcon, setTooltip } from "obsidian";
 import type { Day, DayEntry, Gap } from "./core/day";
 import { dragPlan, snapMinute, type Edge } from "./core/drag";
+import { isOffEntry } from "./core/offClock";
 import { colourOf, leafOf, parentOf, segments, type PathRow } from "./core/paths";
 import type { RatingScale } from "./core/shared";
 import { DAY, daysBetween, duration, hhmm } from "./core/time";
@@ -123,7 +124,7 @@ export function dayBar(parent: HTMLElement, day: Day, o: BarOptions): HTMLElemen
 	const blocks = new Map<string, HTMLElement>();
 	const block = (e: DayEntry, s: number, t: number, own: boolean) => {
 		if (t <= s) return;
-		const b = bar.createDiv({ cls: "hours-bar-block" + (e.running ? " is-running" : "") + (o.dim?.(e) ? " is-dim" : "") });
+		const b = bar.createDiv({ cls: "hours-bar-block" + (e.running ? " is-running" : "") + (o.dim?.(e) ? " is-dim" : "") + (isOffEntry(e, o.rows) ? " is-off" : "") });
 		b.setCssStyles({ left: pct(s), width: pct(t - s) });
 		paintPath(b, e.shown, o.rows);
 		setTooltip(b, `${e.shown} · ${rangeText(e)} · ${duration(e.min)}`);

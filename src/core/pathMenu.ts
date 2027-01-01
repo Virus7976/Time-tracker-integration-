@@ -3,12 +3,14 @@
  * entry's menu and Review's path rows all build from this list, so the same action sits in the same place.
  */
 
-export type PathAction = "start" | "show" | "colour" | "goal" | "rename" | "archive";
+export type PathAction = "start" | "show" | "colour" | "goal" | "rename" | "archive" | "offClock";
 
 export interface PathMenuItem {
 	id: PathAction;
 	title: string;
 	icon: string;
+	/** A switch item: shows a tick when on. */
+	checked?: boolean;
 }
 
 export interface PathMenuContext {
@@ -18,6 +20,8 @@ export interface PathMenuContext {
 	inReview: boolean;
 	hasGoal: boolean;
 	archived: boolean;
+	/** Off the clock now (Sleep): given, the menu ends with the switch for it. */
+	offClock?: boolean;
 }
 
 export function pathMenuItems(c: PathMenuContext): PathMenuItem[] {
@@ -30,5 +34,6 @@ export function pathMenuItems(c: PathMenuContext): PathMenuItem[] {
 		{ id: "rename", title: "Rename path everywhere…", icon: "pencil-line" },
 		{ id: "archive", title: c.archived ? "Show in the picker again" : "Archive", icon: c.archived ? "archive-restore" : "archive" },
 	);
+	if (c.offClock !== undefined) out.push({ id: "offClock", title: "Off the clock", icon: "bed", checked: c.offClock });
 	return out;
 }

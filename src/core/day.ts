@@ -10,6 +10,7 @@
 import type { DocEntry } from "./doc";
 import { Aliases, ancestors, slug, atDepth } from "./paths";
 import { DAY, daysBetween, roundTo } from "./time";
+import { hasOffTag } from "./offClock";
 
 export interface Now {
 	date: string;
@@ -26,6 +27,8 @@ export interface DayEntry extends DocEntry {
 	running: boolean;
 	/** Minutes, until - start. */
 	min: number;
+	/** Off the clock (offClock.ts): shown on the day, left out of its totals. Set when the day was built with [BuildInput.offPath]. */
+	off?: boolean;
 }
 
 export interface Gap {
@@ -53,6 +56,11 @@ export interface Day {
 	bad: number;
 	/** Entries from earlier days that run into this one (a night's sleep). */
 	spill: DayEntry[];
+	/**
+	 * Keys in [rolled] that are off-the-clock paths (Sleep): there so a goal on Sleep sees its minutes, left out of
+	 * lists of where time went ([sumDays] drops them).
+	 */
+	off?: Set<string>;
 }
 
 /** Absolute minutes from a fixed day, so entries on different days compare. */
@@ -64,6 +72,11 @@ export interface BuildInput {
 	aliases?: Aliases;
 	now?: Now;
 	bad?: Map<string, number>;
+	/**
+	 * Off the clock (offClock.ts): paths whose time fills the day but never counts. Their entries (and any with
+	 * #off) stay in the day and cover it, but leave the total, the ratings and every path that counts.
+	 */
+	offPath?: (path: string) => boolean;
 }
 
 /** Works out the end of every entry. Returns them sorted by start. */
@@ -100,18 +113,26 @@ function buildOne(date: string, all: DayEntry[], input: BuildInput): Day {
 	const entries = all.filter((e) => e.date === date);
 	const rolled = new Map<string, number>();
 	const names = new Map<string, string>();
+	const offKeys = new Set<string>();
 	let total = 0, good = 0, rated = 0, ratingSum = 0;
 	for (const e of entries) {
-		total += e.min;
-		if (e.rating !== null) {
-			rated += e.min;
-			ratingSum += e.rating * e.min;
-			if (e.rating >= 4) good += e.min;
+		const off = !!input.offPath && (input.offPath(e.shown) || hasOffTag(e.note));
+		if (input.offPath) e.off = off;
+		if (!off) {
+			total += e.min;
+			if (e.rating !== null) {
+				rated += e.min;
+				ratingSum += e.rating * e.min;
+				if (e.rating >= 4) good += e.min;
+			}
 		}
 		for (const p of ancestors(e.shown)) {
 			const k = p.toLowerCase();
-			rolled.set(k, (rolled.get(k) ?? 0) + e.min);
 			if (!names.has(k)) names.set(k, p);
+			// Off the clock: only toward paths that are off the clock themselves (Sleep, not Life above it).
+			if (off && !input.offPath!(p)) continue;
+			if (off) offKeys.add(k);
+			rolled.set(k, (rolled.get(k) ?? 0) + e.min);
 		}
 	}
 	// Covered stretches of this day, including spill-over from earlier days.
@@ -152,6 +173,7 @@ function buildOne(date: string, all: DayEntry[], input: BuildInput): Day {
 		names,
 		bad: input.bad?.get(date) ?? 0,
 		spill: all.filter((e) => e.date < date && e.until - daysBetween(e.date, date) * DAY > 0),
+		...(offKeys.size ? { off: offKeys } : {}),
 	};
 }
 
@@ -165,10 +187,10 @@ export function sumDays(days: Day[]): { total: number; good: number; rated: numb
 		total += d.total;
 		good += d.good;
 		untracked += d.untracked;
-		for (const [k, v] of d.rolled) rolled.set(k, (rolled.get(k) ?? 0) + v);
+		for (const [k, v] of d.rolled) if (!d.off?.has(k)) rolled.set(k, (rolled.get(k) ?? 0) + v);
 		for (const [k, v] of d.names) if (!names.has(k)) names.set(k, v);
 		for (const e of d.entries) {
-			if (e.rating === null) continue;
+			if (e.rating === null || e.off) continue;
 			rated += e.min;
 			sum += e.rating * e.min;
 			for (const p of ancestors(e.shown)) {

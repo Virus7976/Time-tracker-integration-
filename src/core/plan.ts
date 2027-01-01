@@ -214,9 +214,11 @@ export interface PlanScore {
 }
 
 /** How the day went against the plan: minutes planned and minutes kept, all and critical only. */
-export function planScore(plan: PlanItem[], day: Day | null): PlanScore {
+export function planScore(plan: PlanItem[], day: Day | null, offPath?: (path: string) => boolean): PlanScore {
 	const s: PlanScore = { planned: 0, done: 0, critical: 0, criticalDone: 0 };
 	for (const p of plan) {
+		// Off the clock (a Sleep block): on the plan, never in how much of it was kept.
+		if (offPath?.(p.path)) continue;
 		const len = p.end - p.start;
 		const d = Math.min(len, doneMinutes(p, day));
 		s.planned += len;

@@ -23,6 +23,7 @@ import { badLinesRow, dayMenu, editEntry, entryMenu, entryRow, fillGap, gapRow, 
 import { tagChips, tagMenu } from "./tags";
 import type HoursPlugin from "./main";
 import { doneMinutes, planAt, planScore, type PlanItem } from "./core/plan";
+import { isOffPath } from "./core/offClock";
 import { DAY } from "./core/time";
 
 export const TODAY_VIEW = "hours-today";
@@ -514,7 +515,7 @@ export class TodayView extends ItemView {
 		const plan = this.plan;
 		const isToday = day.date === this.plugin.store.nowPoint().date;
 		if (!isToday) return;
-		const s = planScore(plan, day);
+		const s = planScore(plan, day, (p) => isOffPath(p, rows));
 		const flair = !plan.length ? " " : s.critical ? `${duration(s.criticalDone)} of ${duration(s.critical)} critical` : `${duration(s.done)} of ${duration(s.planned)}`;
 		const box = this.section(parent, "plan", "Plan", flair, (at) => {
 			const m = new Menu();

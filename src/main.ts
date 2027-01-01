@@ -4,7 +4,7 @@ import type { DailyConfig } from "./core/daily";
 import { buildDays, type Day, type DayEntry } from "./core/day";
 import { cleanDevice, type DocEntry } from "./core/doc";
 import type { Edge } from "./core/drag";
-import { formatGoal, goalFor, goalWords, nextPing, parseGoal, pingText } from "./core/goals";
+import { formatGoal, goalFor, goalsProgress, goalWords, nextPing, parseGoal, pingText } from "./core/goals";
 import { findOverlaps, joinOf, joinRefusal, keepTrims, samePath, type Joined, type Overlap, type Trim } from "./core/overlaps";
 import { shiftEdit, shiftWords } from "./core/bulk";
 import { dueSlot, learnUsual, lengthWords, longAfter, usualEnd, usualLength, usualWhy, WEEKS, type UsualLength } from "./core/usual";
@@ -14,11 +14,12 @@ import { filterDay } from "./core/blockOptions";
 import { blockSource, dayLines, keepFor, spanOf, summaryTitle, withDays, type InsertPick } from "./core/insert";
 import { FindPicker, InsertPicker, putBlock } from "./insert";
 import { askAfter, rateMinute, SHARED_PATH } from "./core/shared";
+import { isOffEntry, isOffPath, switchFor } from "./core/offClock";
 import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
 import { mayHaveConflict } from "./core/conflict";
 import { addTag, tagsOf } from "./core/tags";
 import { TimeStore, WAITING_PATH, type Started, type Was } from "./core/store";
-import { addDays, clock, DAY, dayName, duration, hhmm, minuteOf, ymd } from "./core/time";
+import { addDays, clock, DAY, dayName, duration, hhmm, minuteOf, monthStartOf, weekStartOf, ymd } from "./core/time";
 import { DEFAULT_REVIEW, fitReview, type ReviewRange, type ReviewTab } from "./core/remember";
 import { HoursApi } from "./api";
 import { HoursBlock } from "./block";
@@ -39,6 +40,8 @@ import { rangeText } from "./render";
 import { countKey, countTarget, doneMinutes, onlyPlanChanged, parseCount, parsePlan, planAt, planScore, writePlan, type PlanItem } from "./core/plan";
 import { RateModal, type DayRating } from "./rateModal";
 import { CountPicker, PlanModal } from "./planModal";
+import { DEFAULT_NUDGE, fitNudge, isAwake, nudgeDue, NUDGE_SHOWS_MS, pickPhrase, pickSuggestion, remember, soundDue, type NudgeFacts, type NudgePrefs, type Suggestion } from "./core/nudge";
+import { playChime } from "./chime";
 
 /** A change to several entries under way, for its one Undo: each entry as it was, what it added, what it stopped. */
 interface Fix {
@@ -48,7 +51,7 @@ interface Fix {
 	closed: Set<string>;
 }
 
-export interface Prefs {
+export interface Prefs extends NudgePrefs {
 	/** This device's region name. */
 	device: string;
 	statusBar: boolean;
@@ -67,7 +70,7 @@ export interface Prefs {
 	reviewRange: ReviewRange;
 }
 
-export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, planOpensIn: "list", weekStart: 1, syncAfterTimer: true, switcherPath: "", ...DEFAULT_REVIEW };
+export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, planOpensIn: "list", weekStart: 1, syncAfterTimer: true, switcherPath: "", ...DEFAULT_REVIEW, ...DEFAULT_NUDGE };
 
 function fitPrefs(raw: unknown): Prefs {
 	const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -80,6 +83,7 @@ function fitPrefs(raw: unknown): Prefs {
 		syncAfterTimer: typeof o["syncAfterTimer"] === "boolean" ? o["syncAfterTimer"] : DEFAULT_PREFS.syncAfterTimer,
 		switcherPath: typeof o["switcherPath"] === "string" ? o["switcherPath"] : DEFAULT_PREFS.switcherPath,
 		...fitReview(o),
+		...fitNudge(o),
 	};
 }
 
@@ -138,6 +142,17 @@ export default class HoursPlugin extends Plugin {
 	private longAsked = new Set<string>();
 	/** Today's overlaps, as of the last refresh, for the command that joins them. */
 	todayOverlaps: Overlap[] = [];
+	/** The last key, click, scroll or focus in any Obsidian window: "at the computer". */
+	private lastActive = Date.now();
+	/** Since when nothing has run here: Obsidian opening, the last stop seen, or waking from sleep. */
+	private idleFrom = Date.now();
+	/** When the "Nothing tracked" check last ran: a long gap means the computer slept. */
+	private nudgeLastCheck = 0;
+	private nudgeBusy = false;
+	/** The "Nothing tracked" notice on screen: when it showed, and whether its one sound has played. */
+	private nudgeLive: { notice: Notice; at: number; played: boolean } | null = null;
+	/** The last "Nothing tracked" notice (ms), answered or not. */
+	private nudgeLast = 0;
 
 	/** A store on this vault. Every write it makes asks for a sync (after the usual quiet wait). */
 	private makeStore(): TimeStore {
@@ -198,6 +213,10 @@ export default class HoursPlugin extends Plugin {
 		this.app.workspace.onLayoutReady(() => window.setTimeout(() => void this.watchPlan(), 5000));
 		this.settingTab = new HoursSettingTab(this.app, this);
 		this.addSettingTab(this.settingTab);
+		// "Nothing tracked": input in any Obsidian window counts as being at the computer. Checked every half minute.
+		this.watchActivity(activeDocument);
+		this.registerEvent(this.app.workspace.on("window-open", (w) => this.watchActivity(w.doc)));
+		this.registerInterval(window.setInterval(() => void this.checkNudge(), 30000));
 		this.register(() => {
 			for (const t of this.pendingFiles.values()) window.clearTimeout(t);
 			window.clearInterval(this.ticker);
@@ -366,11 +385,15 @@ export default class HoursPlugin extends Plugin {
 	async refresh() {
 		if (!this.ready) return;
 		await this.reloadConfig();
+		const was = this.running;
 		try {
 			this.running = await this.store.running();
 		} catch {
 			this.running = null;
 		}
+		// A stop on any device starts the "Nothing tracked" wait again; a start takes its notice away.
+		if (was && !this.running) this.idleFrom = Date.now();
+		if (this.running) this.endNudge();
 		this.todayOverlaps = await this.store.day(this.store.nowPoint().date).then(findOverlaps).catch(() => []);
 		this.updateTicker();
 		this.drawStatus();
@@ -636,7 +659,7 @@ export default class HoursPlugin extends Plugin {
 	}
 
 	private tellPlanDone(plan: PlanItem[], day: Day | null) {
-		const s = planScore(plan, day);
+		const s = planScore(plan, day, (p) => isOffPath(p, this.store.rowMap()));
 		const pct = s.planned ? Math.round((s.done / s.planned) * 100) : 0;
 		this.notes.show(
 			s.planned ? `Time to rate the day: ${duration(s.done)} of ${duration(s.planned)} of the plan kept (${pct}%).` : "Time to rate the day.",
@@ -723,7 +746,8 @@ export default class HoursPlugin extends Plugin {
 		}
 		const u = await this.runUsual(run);
 		const ran = this.elapsed(run) / 60000;
-		const long = !!u && ran >= longAfter(u);
+		// Off the clock (Sleep): a long night is the point, so never "Still on Sleep?".
+		const long = !!u && ran >= longAfter(u) && !isOffEntry(run, this.store.rowMap());
 		if (long !== this.runLong) {
 			this.runLong = long;
 			this.statusEl.toggleClass("is-long", long);
@@ -769,6 +793,156 @@ export default class HoursPlugin extends Plugin {
 		const raw = this.app.loadLocalStorage(ALIVE_KEY) as string | null;
 		const alive = raw ? Number(raw) : 0;
 		if (alive > 0 && Date.now() - alive > AWAY_MS) this.cameBack(alive, Date.now(), "Closed");
+	}
+
+	// ------------------------------------------------------------ Nothing tracked
+
+	/** Key, click, scroll, touch and focus in a window's document mark the person as here. Cheap: a time only. */
+	private watchActivity(doc: Document) {
+		const seen = () => {
+			this.lastActive = Date.now();
+		};
+		this.registerDomEvent(doc, "keydown", seen, { capture: true, passive: true });
+		this.registerDomEvent(doc, "pointerdown", seen, { capture: true, passive: true });
+		this.registerDomEvent(doc, "wheel", seen, { capture: true, passive: true });
+		this.registerDomEvent(doc, "touchstart", seen, { capture: true, passive: true });
+		this.registerDomEvent(doc, "focusin", seen, { capture: true, passive: true });
+		// A moving mouse counts too, at most every 15 seconds.
+		this.registerDomEvent(doc, "pointermove", () => { if (Date.now() - this.lastActive > 15000) seen(); }, { passive: true });
+		const win = doc.defaultView;
+		if (win) this.registerDomEvent(win, "focus", seen);
+	}
+
+	private endNudge() {
+		if (!this.nudgeLive) return;
+		this.nudgeLive.notice.hide();
+		this.nudgeLive = null;
+	}
+
+	/**
+	 * Every half minute: may "Nothing tracked since 14:10." show? Cheap facts first (no file read); only when they
+	 * all say yes are today's note (written by the phone too) and the past weeks read. Never throws.
+	 */
+	private async checkNudge() {
+		const now = Date.now();
+		// The check itself missed many minutes: the computer slept. That is away, not untracked time.
+		if (this.nudgeLastCheck && now - this.nudgeLastCheck > AWAY_MS) {
+			this.lastActive = 0;
+			this.idleFrom = now;
+		}
+		this.nudgeLastCheck = now;
+		if (!this.ready || this.nudgeBusy || Platform.isMobile) return;
+		this.nudgeBusy = true;
+		try {
+			await this.chimeIfIgnored(now);
+			const date = this.store.nowPoint().date;
+			const minute = this.store.nowPoint().minute;
+			const facts: NudgeFacts = {
+				now,
+				mode: this.prefs.nudge,
+				after: this.prefs.nudgeAfter,
+				running: !!this.running,
+				everTracked: true,
+				lastActive: this.lastActive,
+				idleSince: this.idleFrom,
+				lastShown: this.nudgeLast,
+				snoozeUntil: this.prefs.nudgeSnooze,
+				dayOff: this.store.shared.daysOff.includes(date),
+				awake: isAwake(this.store.shared.awake, minute),
+				otherNotice: !!this.notes.current() || !!this.nudgeLive,
+			};
+			if (nudgeDue(facts) !== "show") return;
+			// Now the truth from the vault: a timer started on the phone, the last entry's end, ever tracked at all.
+			const running = await this.store.running().catch(() => null);
+			if (running) {
+				this.running = running;
+				this.refreshSoon();
+				return;
+			}
+			const day = await this.store.day(date).catch(() => null);
+			const past = await this.pastDays().catch(() => [] as Day[]);
+			const entries = day?.entries ?? [];
+			const lastEnd = entries.reduce((m, e) => Math.max(m, e.until), -1);
+			const [y, mo, d] = date.split("-").map(Number);
+			const lastEndMs = lastEnd >= 0 ? new Date(y, mo - 1, d, 0, Math.min(lastEnd, DAY)).getTime() : 0;
+			const full: NudgeFacts = { ...facts, everTracked: entries.length > 0 || past.some((x) => x.entries.length > 0), idleSince: Math.max(this.idleFrom, lastEndMs) };
+			if (nudgeDue(full) !== "show") return;
+			const suggestion = day ? await this.nudgeSuggestion(day, past).catch(() => null) : null;
+			const sinceMs = lastEndMs > 0 ? lastEndMs : this.idleFrom;
+			const phrase = pickPhrase({ since: minuteOf(new Date(sinceMs)), idle: (now - full.idleSince) / 60000, today: day?.total ?? 0, suggestion }, this.prefs.nudgeRecent, this.prefs.nudgePlain);
+			this.showNudge(phrase.text, suggestion);
+			this.prefs.nudgeRecent = remember(this.prefs.nudgeRecent, phrase.index);
+			await this.savePrefs();
+		} catch {
+			// A vault read failed: no reminder this time, never an error.
+		} finally {
+			this.nudgeBusy = false;
+		}
+	}
+
+	/** What the Start button offers: the plan block now, then a day goal still open, then the usual habit now. */
+	private async nudgeSuggestion(day: Day, past: Day[]): Promise<Suggestion | null> {
+		const now = this.store.nowPoint();
+		const rows = this.store.rowMap();
+		const plan = await this.readPlan(now.date).catch(() => [] as PlanItem[]);
+		const at = planAt(plan, now.minute);
+		const planned = at && !at.item.done && (at.now || at.item.start - now.minute <= 15) ? { path: at.item.path, start: at.item.start } : null;
+		const wk = weekStartOf(now.date, this.prefs.weekStart), mo = monthStartOf(now.date);
+		const goals = goalsProgress(rows, day, [...past.filter((x) => x.date >= wk), day], [...past.filter((x) => x.date >= mo), day])
+			.filter((g) => g.goal.atLeast && g.goal.per === "day" && !g.reached && !rows.get(g.path.toLowerCase())?.archived)
+			.map((g) => ({ path: g.path, left: g.target - g.done }));
+		const slot = dueSlot(learnUsual(past, now.date, rows), now.minute, day, null);
+		const usual = slot ? { path: slot.path, why: `usually ${hhmm(slot.minute)}` } : null;
+		return pickSuggestion({ planned, goals, usual });
+	}
+
+	private showNudge(text: string, s: Suggestion | null) {
+		const off = async () => {
+			const was = this.prefs.nudge;
+			this.prefs.nudge = "off";
+			await this.savePrefs();
+			this.settingTab.update();
+			this.notes.show("Reminders off. Settings › Hours › Reminders turns them on again.", [{ label: "Undo", run: () => void this.setNudgeMode(was) }], 8000);
+		};
+		const notice = this.notes.show(
+			text,
+			[
+				...(s ? [{ label: `Start ${s.path}`, run: () => void this.startPath(s.path, 0, { undo: true }) }] : []),
+				{ label: "Switch…", run: () => this.pick() },
+				{ label: "Not now (1h)", run: () => void this.snoozeNudge(60) },
+				{ label: "Turn off", run: () => void off() },
+			],
+			NUDGE_SHOWS_MS,
+		);
+		this.nudgeLive = { notice, at: Date.now(), played: false };
+		this.nudgeLast = Date.now();
+	}
+
+	async setNudgeMode(mode: NudgePrefs["nudge"]) {
+		this.prefs.nudge = mode;
+		await this.savePrefs();
+		this.settingTab.update();
+	}
+
+	private async snoozeNudge(minutes: number) {
+		this.prefs.nudgeSnooze = Date.now() + minutes * 60000;
+		await this.savePrefs();
+	}
+
+	/** The one soft sound, when the notice has been left alone long enough. Then it is done: no loop. */
+	private async chimeIfIgnored(now: number) {
+		const live = this.nudgeLive;
+		if (!live) return;
+		const stillShowing = this.notes.current()?.notice === live.notice;
+		if (!stillShowing) {
+			this.nudgeLive = null;
+			return;
+		}
+		if (!soundDue({ now, mode: this.prefs.nudge, shownAt: live.at, soundAfter: this.prefs.nudgeSoundAfter, stillShowing, played: live.played, running: !!this.running })) return;
+		// Last look at the vault: the phone may have started a timer since.
+		if (await this.store.running().catch(() => null)) return this.endNudge();
+		live.played = true;
+		playChime(this.prefs.nudgeVolume);
 	}
 
 	private drawStatusTime() {
@@ -1239,12 +1413,13 @@ export default class HoursPlugin extends Plugin {
 		const store = this.store;
 		const now = store.nowPoint();
 		// Kept while no file changed and the minute is the same (what runs counts up to now).
-		const key = `${store.logStamp()}\n${now.date} ${now.minute}\n${store.rows.length}`;
+		const key = `${store.logStamp()}\n${now.date} ${now.minute}\n${store.rows.length}\n${store.rows.map((r) => r.offClock ?? "").join()}`;
 		if (this.allDaysCache?.key === key) return [...this.allDaysCache.days];
 		// Archives too, each entry once; every file parsed once while it stays the same (see everyEntry).
 		const entries = await store.everyEntry();
 		const dates = [...new Set(entries.map((e) => e.date))].sort();
-		const days = buildDays(dates, { entries, aliases: store.aliases, now });
+		const rows = store.rowMap();
+		const days = buildDays(dates, { entries, aliases: store.aliases, now, offPath: (p) => isOffPath(p, rows) });
 		this.allDaysCache = { key, days };
 		return [...days];
 	}
@@ -1264,6 +1439,17 @@ export default class HoursPlugin extends Plugin {
 		this.undoNotice(archived ? `Archived ${path}. It is out of the picker.` : `${path} is in the picker again.`, async () => {
 			await this.store.saveRow({ ...this.store.row(path), archived: before.archived });
 			// Settings' Paths list shows the archive state too: redraw it, or its button stays on the undone state.
+			this.settingTab.update();
+		});
+	}
+
+	/** Sets a path Off the clock (fills the day, never counts) or back to counting, with Undo. */
+	async setOffClock(path: string, off: boolean) {
+		const before = this.store.row(path);
+		await this.store.saveRow({ ...before, offClock: switchFor(path, off, this.store.rowMap()) });
+		this.changed();
+		this.undoNotice(off ? `${path} is off the clock: it fills the day but never counts.` : `${path} counts again.`, async () => {
+			await this.store.saveRow({ ...this.store.row(path), offClock: before.offClock ?? null });
 			this.settingTab.update();
 		});
 	}
@@ -1352,6 +1538,8 @@ export default class HoursPlugin extends Plugin {
 	maybeReflect(e: DayEntry, started: { id: string; ms: number } | null = this.startedAt, stopped = false) {
 		const ran = started && started.id === e.id ? Date.now() - started.ms : null;
 		if (!worthAsking(e.min, askAfter(this.store.shared.ask), ran)) return;
+		// Off the clock (Sleep): no "How was it?" when it ends.
+		if (isOffEntry(e, this.store.rowMap())) return;
 		// With Today in view, it asks there, under what runs; the floating box is for when it is out of sight.
 		const today = this.todayShown();
 		if (today) {
@@ -1412,17 +1600,17 @@ export default class HoursPlugin extends Plugin {
 		const today = this.store.nowPoint().date;
 		const off = !this.store.shared.daysOff.includes(today);
 		await this.store.setDayOff(today, off);
-		new Notice(off ? "Today is a day off. ObsiTime on your phone sends no reminders today." : "Today is a normal day again.");
+		new Notice(off ? "Today is a day off: no reminders today, here or on your phone." : "Today is a normal day again.");
 		this.changed();
 	}
 
 	/**
-	 * Days off only quiet the reminders of the ObsiTime phone app; the plugin sends none. So the command shows
-	 * only once another device uses this vault, or to undo a day off set before.
+	 * Days off quiet reminders: the phone's, and "Nothing tracked" here. So the command shows once there is a
+	 * reminder to quiet (another device, or this one's turned on), or to undo a day off set before.
 	 */
 	canDayOff(): boolean {
 		const s = this.store.shared;
-		return Object.keys(s.devices).some((d) => cleanDevice(d) !== this.store.device) || s.daysOff.includes(this.store.nowPoint().date);
+		return this.prefs.nudge !== "off" || Object.keys(s.devices).some((d) => cleanDevice(d) !== this.store.device) || s.daysOff.includes(this.store.nowPoint().date);
 	}
 
 	async mergeCopies() {
@@ -1504,7 +1692,7 @@ export default class HoursPlugin extends Plugin {
 		// Offered only when they apply, and nothing else reaches them.
 		this.addCommand({
 			id: "day-off",
-			name: "Toggle phone reminders for today",
+			name: "Toggle reminders for today",
 			checkCallback: (checking) => {
 				if (!this.ready || !this.canDayOff()) return false;
 				if (!checking) void this.toggleDayOff();

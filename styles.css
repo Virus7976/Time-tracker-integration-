@@ -703,6 +703,8 @@ body:not(.is-grabbing) .hours-review .bases-tbody .bases-tr.is-clickable:hover {
 
 /* A tag filter: other entries fade in both lines. */
 .hours-bar-block.is-dim { opacity: 0.18; }
+/* Off the clock (Sleep): there, but quieter than the day. */
+.hours-bar-block.is-off:not(.is-dim) { opacity: 0.45; }
 
 /* ---------------------------------------------------------------- Tag filter and the Tags section */
 

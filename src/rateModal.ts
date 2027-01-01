@@ -5,6 +5,7 @@
  */
 import { Modal, Notice, setIcon } from "obsidian";
 import { doneMinutes, planScore, type PlanItem } from "./core/plan";
+import { isOffPath } from "./core/offClock";
 import { addDays, duration, hhmm, parseYmd } from "./core/time";
 import { dot, ratingChoices, ratingLabel } from "./render";
 import type HoursPlugin from "./main";
@@ -37,12 +38,14 @@ export class RateModal extends Modal {
 		const today = store.nowPoint().date;
 		const name = this.date === today ? "today" : (parseYmd(this.date)?.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" }) ?? this.date);
 		this.modalEl.addClass("hours-rate");
+		// 1 to 5 rate the day: Sidebar Jump leaves the number keys to this window.
+		this.modalEl.setAttr("data-sidebar-jump-own-keys", "digits");
 		this.setTitle(`Rate ${name}`);
 		const el = this.contentEl;
 		el.empty();
 
 		// How it went: plan kept, critical kept, tracked, counts. One line each, like a settings list.
-		const s = planScore(plan, day);
+		const s = planScore(plan, day, (p) => isOffPath(p, store.rowMap()));
 		const pct = s.planned ? Math.round((s.done / s.planned) * 100) : null;
 		const facts = el.createDiv({ cls: "hours-rate-facts" });
 		const fact = (label: string, value: string) => {

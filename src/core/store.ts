@@ -15,6 +15,7 @@ import { fmRange, keysOf, readFrontmatter, removeKey, setKey, yamlText } from ".
 import { type Entry, formatLine, newId } from "./line";
 import { Aliases, cleanPath, isUnder, keyOf, normColour, type PathRow } from "./paths";
 import { DEFAULT_SHARED, SHARED_PATH, emptyRow, newSharedFile, readRows, readShared, removeRow, setRow, setShared, totalsWriterOf, type Shared, type StorageMode } from "./shared";
+import { isOffPath, offerable } from "./offClock";
 import { checkWrite, isRefusal } from "./safety";
 import { Lines } from "./text";
 import { addDays, DAY, daysBetween, minuteOf, ymd } from "./time";
@@ -667,8 +668,12 @@ export class TimeStore {
 		return out;
 	}
 
-	/** Builds days from..to (with the day before and after read too, for spill-over and open entries). */
-	async days(from: string, to: string): Promise<Day[]> {
+	/**
+	 * Builds days from..to (with the day before and after read too, for spill-over and open entries). Off-the-clock
+	 * time (Sleep) is left out of their totals; [raw] keeps it in, for the daily note's front matter totals, which
+	 * the phone writes the same way.
+	 */
+	async days(from: string, to: string, raw = false): Promise<Day[]> {
 		const dates: string[] = [];
 		for (let i = 0; i <= daysBetween(from, to); i++) dates.push(addDays(from, i));
 		const all: DocEntry[] = [];
@@ -681,7 +686,8 @@ export class TimeStore {
 			all.push(...results[i].entries);
 			bad.set(d, results[i].bad);
 		});
-		return buildDays(dates, { entries: all, aliases: this.aliases, now: this.nowPoint(), bad });
+		const rows = this.rowMap();
+		return buildDays(dates, { entries: all, aliases: this.aliases, now: this.nowPoint(), bad, ...(raw ? {} : { offPath: (p: string) => isOffPath(p, rows) }) });
 	}
 
 	async day(date: string): Promise<Day> {
@@ -739,7 +745,9 @@ export class TimeStore {
 				score.set(k, s);
 			}
 		}
-		return [...score.values()].sort((a, b) => b.n - a.n || a.last - b.last).slice(0, limit).map((s) => s.path);
+		// Off the clock (Sleep) only near the night: never the first chip at noon.
+		const rows = this.rowMap();
+		return [...score.values()].filter((s) => offerable(s.path, now.minute, rows, this.shared.awake)).sort((a, b) => b.n - a.n || a.last - b.last).slice(0, limit).map((s) => s.path);
 	}
 
 	/**
@@ -1064,7 +1072,7 @@ export class TimeStore {
 		const path = this.dailyPathFor(date);
 		const text = await this.io.read(path);
 		if (text === null) return false;
-		const day = await this.day(date);
+		const [day] = await this.days(date, date, true);
 		const o = { prefix: this.shared.keyPrefix, keys: this.shared.keys, depth: this.shared.keyDepth, rounding: this.shared.rounding };
 		const values = keyValues(day, o);
 		// Entries kept in a month or year file: the daily note gets no totals, and its old ones go.

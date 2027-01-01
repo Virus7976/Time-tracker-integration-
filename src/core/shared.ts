@@ -200,7 +200,12 @@ export function newSharedFile(s: Shared = DEFAULT_SHARED): string {
 // ---------------------------------------------------------------- The path table
 
 const TABLE_HEAD = ["Path", "Colour", "Goal", "Keywords", "Old names"];
-const COLS: Record<string, keyof PathRow> = { path: "path", colour: "colour", color: "colour", goal: "goal", keywords: "keywords", "old names": "aliases", archived: "archived" };
+const COLS: Record<string, keyof PathRow> = {
+	path: "path", colour: "colour", color: "colour", goal: "goal", keywords: "keywords", "old names": "aliases", archived: "archived",
+	"off the clock": "offClock", "off-the-clock": "offClock", "off clock": "offClock", "off-clock": "offClock", offclock: "offClock",
+};
+/** The Off the clock column's name, as the phone writes it too. */
+const OFF_CLOCK_HEAD = "Off the clock";
 
 function cells(line: string): string[] {
 	let t = line.trim();
@@ -252,6 +257,7 @@ function rowOf(line: string, cols: (keyof PathRow | null)[]): PathRow | null {
 		else if (k === "keywords") r.keywords = v.split(/[\s,]+/).filter(Boolean);
 		else if (k === "aliases") r.aliases = v.split(/\s*[,;]\s*/).map(cleanPath).filter(Boolean);
 		else if (k === "archived") r.archived = /^(yes|true|x|archived|✓)$/i.test(v);
+		else if (k === "offClock") r.offClock = /^(yes|true|on|x|off|✓)$/i.test(v) ? true : /^(no|false|counts?)$/i.test(v) ? false : null;
 	});
 	return r.path ? r : null;
 }
@@ -283,6 +289,8 @@ function rowText(r: PathRow, cols: (keyof PathRow | null)[], old: string[]): str
 			case "keywords": return esc(r.keywords.join(" "));
 			case "aliases": return esc(r.aliases.join(", "));
 			case "archived": return r.archived ? "yes" : "";
+			// Undefined: the row came from somewhere that does not know the column; the cell stays as it was.
+			case "offClock": return r.offClock === undefined ? (old[i] ?? "") : r.offClock === true ? "yes" : r.offClock === false ? "no" : "";
 			default: return old[i] ?? "";
 		}
 	});
@@ -307,6 +315,12 @@ export function setRow(l: Lines, row: PathRow): void {
 	if (row.archived && !t.cols.includes("archived")) {
 		l.lines[t.head] = l.lines[t.head].replace(/\s*\|?\s*$/, "") + " | Archived |";
 		l.lines[t.head + 1] = l.lines[t.head + 1].replace(/\s*\|?\s*$/, "") + " | -------- |";
+		for (let i = t.first; i <= t.last; i++) l.lines[i] = l.lines[i].replace(/\s*\|?\s*$/, "") + " |  |";
+		t = findTable(l)!;
+	}
+	if (typeof row.offClock === "boolean" && !t.cols.includes("offClock")) {
+		l.lines[t.head] = l.lines[t.head].replace(/\s*\|?\s*$/, "") + ` | ${OFF_CLOCK_HEAD} |`;
+		l.lines[t.head + 1] = l.lines[t.head + 1].replace(/\s*\|?\s*$/, "") + " | --- |";
 		for (let i = t.first; i <= t.last; i++) l.lines[i] = l.lines[i].replace(/\s*\|?\s*$/, "") + " |  |";
 		t = findTable(l)!;
 	}

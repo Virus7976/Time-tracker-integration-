@@ -77,6 +77,10 @@ export class PlanModal extends Modal {
 		const el = this.modalEl;
 		el.empty();
 		el.className = "prompt hours-plan";
+		// The plan has its own keys (j, k, h, l, gg, G, x, c, J, K and the rest): Sidebar Jump leaves them alone.
+		// Esc still steps back one thing at a time, here.
+		this.containerEl.setAttr("data-sidebar-jump-own-keys", "");
+		el.setAttr("data-sidebar-jump-own-keys", "");
 		const store = this.plugin.store;
 		const now = store.nowPoint();
 		this.date = this.forDate ?? now.date;

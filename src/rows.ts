@@ -3,6 +3,7 @@ import { Keymap, MarkdownRenderer, Menu, Notice, setIcon, type Component } from 
 import type { DayEntry, Gap } from "./core/day";
 import { formatLine } from "./core/line";
 import { joinOf, keepTrims, samePath, trimWords, type Overlap } from "./core/overlaps";
+import { isOffPath } from "./core/offClock";
 import { isUnder, keyOf } from "./core/paths";
 import { pathMenuItems, type PathAction } from "./core/pathMenu";
 import { tagsOf } from "./core/tags";
@@ -142,6 +143,7 @@ export function addPathItems(
 	o: { start?: () => void; show?: () => void; back?: HTMLElement | null } = {},
 ): void {
 	const row = plugin.store.row(path);
+	const off = isOffPath(path, plugin.store.rowMap());
 	const go: Record<PathAction, () => void> = {
 		start: () => o.start?.(),
 		show: () => (o.show ? o.show() : void plugin.reviewPath(path)),
@@ -149,9 +151,13 @@ export function addPathItems(
 		goal: () => void plugin.setGoal(path),
 		rename: () => renamePath(plugin, path),
 		archive: () => void plugin.archivePath(path, !row.archived),
+		offClock: () => void plugin.setOffClock(path, !off),
 	};
-	for (const it of pathMenuItems({ start: !!o.start, inReview: !!o.show, hasGoal: !!row.goal, archived: row.archived }))
-		m.addItem((i) => i.setTitle(it.title).setIcon(it.icon).onClick(go[it.id]));
+	for (const it of pathMenuItems({ start: !!o.start, inReview: !!o.show, hasGoal: !!row.goal, archived: row.archived, offClock: off }))
+		m.addItem((i) => {
+			i.setTitle(it.title).setIcon(it.icon).onClick(go[it.id]);
+			if (it.checked !== undefined) i.setChecked(it.checked);
+		});
 }
 
 /** A path's menu (a Recent row): start it, see it, change it. `onStart` runs just before it starts. */

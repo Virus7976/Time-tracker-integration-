@@ -61,6 +61,11 @@ export interface PathRow {
 	/** Old names that now count as this path. */
 	aliases: string[];
 	archived: boolean;
+	/**
+	 * Off the clock (see offClock.ts): true = fills the day but never counts, false = counts, null = follow the
+	 * parent. Undefined keeps whatever the file says when the row is written.
+	 */
+	offClock?: boolean | null;
 }
 
 /** Resolves old names to new ones. A rename of a parent carries its children ("Old/Sub" → "New/Sub"). */

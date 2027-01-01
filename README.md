@@ -110,7 +110,7 @@ How it avoids merge conflicts: [obsi-core/docs/gitsync.md](https://github.com/Vi
 | **Rate the day…** | Rates today. When yesterday is not rated, Plan today offers it first. |
 | **Insert tracked time…** | One list of what to put in the note: today, yesterday, this or last week or month (that day, week or month in a daily note), any path, any tag, a date you type like `2026-12-01` or `2026-12`, or a search for anything you type. Enter writes it as plain text; Shift+Enter puts in a live `hours` block that keeps up as you track. A path, a tag or a search covers the last 30 days and its text lists the days, each a link to its daily note. A search's text covers all time; its block, the last year. |
 | **Find when…** | Search every entry ever, the same search as Review: words, `#tags`, `path:`, `after:` and the rest. Newest first. Enter opens that day in Review, Ctrl+Enter (Cmd+Enter) its daily note, and Shift+Enter puts a link to that daily note at the cursor. |
-| **Toggle phone reminders for today** | Only with the ObsiTime phone app: it sends no reminders today. Run it again to undo. |
+| **Toggle reminders for today** | A day off: no reminders today, from the ObsiTime phone app or from "When nothing is tracked" here. Run it again to undo. |
 | **Merge entries from conflict copies** | Brings entries back from sync conflict copies, then moves the copies to the trash. Only offered when there are copies. |
 
 Everything else is a button, a row or a menu, so the keyboard reaches it without a command (Sidebar Jump walks to it; the Menu key or Shift+F10 opens a row's menu):
@@ -273,7 +273,7 @@ Give each device its own name in **Settings → Hours → Device name**. Each de
 
 ## ObsiTime on your phone (optional)
 
-Hours needs nothing else. If you also use the ObsiTime app on your Android phone, it writes the same lines in the same vault and reads the same settings file. Then you can track on the phone and read it back here. The phone also sends reminders; the **Toggle phone reminders for today** command quiets them for a day. The plugin itself sends no reminders.
+Hours needs nothing else. If you also use the ObsiTime app on your Android phone, it writes the same lines in the same vault and reads the same settings file. Then you can track on the phone and read it back here. The phone also sends reminders; the **Toggle reminders for today** command quiets them, and the plugin's own, for a day.
 
 ## Paths
 
@@ -311,6 +311,7 @@ await hours.overlaps("2026-12-18");     // entries that claim the same minutes
 | Weeks start on | Monday or Sunday. |
 | Timer in the status bar | On or off. |
 | After a stop | Rating scale (Bad · OK · Good, stars or off), when to ask, how long the box stays. |
+| Reminders | **When nothing is tracked**: Off (default), Notice, or Notice then a soft sound. After 20 minutes (you pick) with no timer on any device while you use Obsidian, a notice says "Nothing tracked since 14:10." with **Start** (the plan block now, a goal still open, or what you usually do at this hour), **Switch…**, **Not now (1h)** and **Turn off**. It goes by itself after 10 minutes; the sound plays once if you leave it. Never while you are away, on a day off, or outside the phone's awake hours. The wording changes each time unless **Plain wording** is on. |
 | Storage | See above. |
 | Totals in the daily note | See above. |
 | Paths | See above. |

@@ -1,5 +1,24 @@
 # What's new
 
+## Unreleased
+
+**Off the clock.** Sleep and naps fill the day without counting. A path named Sleep or Nap is off the clock until you switch it; any path can be switched from its menu (Off the clock) or Settings › Paths. Tag one entry #off for just that entry.
+
+- Off-the-clock time still shows on the day bar (quieter) and still covers the day, so it is never a gap. It stays out of totals, Review, summaries, goals (a goal on Sleep itself still counts it), plan kept and Rate the day.
+- While it runs: no "Still on Sleep?", no goal notice, and no "How was it?" when it ends. Recents only offer it near the night.
+- Saved as an "Off the clock" column in the path table, shared with ObsiTime on the phone. Older versions keep the column when they save a row. The daily note's front matter totals are unchanged.
+
+**A reminder when nothing is tracked.** Settings › Hours › Reminders › When nothing is tracked: Off, Notice, or Notice then a soft sound. Off unless you turn it on.
+
+- After 20 minutes (10 to 60, you pick) with no timer running while you use Obsidian, a notice says "Nothing tracked since 14:10."
+- Its buttons: **Start** what fits now (the block planned now, else a goal still open today, else what you usually start at this hour), **Switch…**, **Not now (1h)** and **Turn off** (with Undo).
+- Never while a timer runs on any device, the phone included. Never while you are away from the computer, on a day off, outside the awake hours set on the phone, or over another Hours notice. Never if you have not tracked anything yet.
+- The wording changes each time and never repeats one of the last four, so it still catches your eye. **Plain wording** keeps it the same.
+- Left alone, one soft sound plays after a few minutes (you pick), once. Volume in Settings. The notice goes by itself after 10 minutes.
+- Like every Hours notice, Sidebar Jump reaches its buttons.
+- The day off command is now **Toggle reminders for today**: it quiets this reminder too. Hotkeys set on it keep working.
+- "How was it?": the faces are one row with Sidebar Jump on. h and l (or the arrows) move along them and stop at the ends, Enter or its number picks, Esc skips, j and k move on. The number keys pick a face, never a Sidebar Jump count. Rate the day keeps 1 to 5 the same way, and the plan window keeps its own j, k, h, l and the rest.
+
 ## 0.9.0 (31 Dec 2026)
 
 **A shorter command list.** 13 commands instead of 46: the ones you repeat or bind a key to. Everything else is a button, a row or a menu the keyboard already reaches.

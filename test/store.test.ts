@@ -62,7 +62,10 @@ test("an entry running past midnight ends with +1 in the day it started", async 
 	assert.ok(v.get("Daily/2026-12-19.md")!.includes(`- 23:12 – 06:48+1 **Body/Sleep** ^${r.entry.id}`));
 	assert.ok(v.get("Daily/2026-12-20.md")!.includes("- 06:48 – **Body/Eating**"));
 	const d = await s.day("2026-12-19");
-	assert.equal(d.total, 456);
+	// Sleep is off the clock: its minutes stay on the day it started (Sleep's own row), out of the total.
+	assert.equal(d.rolled.get("body/sleep"), 456);
+	assert.equal(d.total, 0);
+	assert.equal((await s.days("2026-12-19", "2026-12-19", true))[0].total, 456);
 });
 
 test("another device's running entry: our start closes it without touching its lines; stop ends it in place", async () => {

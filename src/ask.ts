@@ -55,7 +55,8 @@ export class Ask {
 		// In Today the box is a tree item: Sidebar Jump stops on the buttons of a tree item, so j and k reach
 		// the faces, Tag and Done (h and l move along the faces).
 		const inline = (o.cls ?? "").includes("hours-ask-inline");
-		const box = parent.createDiv({ cls: (inline ? "tree-item " : "") + "hours-ask" + (o.cls ? " " + o.cls : ""), attr: { role: "group", "aria-label": `How was ${e.shown}?` } });
+		// The number keys pick a face from anywhere in the box: Sidebar Jump leaves them to it (no 3j count here).
+		const box = parent.createDiv({ cls: (inline ? "tree-item " : "") + "hours-ask" + (o.cls ? " " + o.cls : ""), attr: { role: "group", "aria-label": `How was ${e.shown}?`, ...(scale !== "off" ? { "data-sidebar-jump-own-keys": "digits" } : {}) } });
 		this.el = box;
 		box.addEventListener("mouseenter", () => (this.hovered = true));
 		box.addEventListener("mouseleave", () => (this.hovered = false));
@@ -82,8 +83,9 @@ export class Ask {
 		});
 
 		if (scale !== "off") {
-			// One row of equal choices: Sidebar Jump stops on it once, then moves along it.
-			const row = box.createDiv({ cls: "hours-ask-faces", attr: { role: "radiogroup", "aria-label": "How was it?", "data-sidebar-jump-step": "", "data-sidebar-jump-row": "" } });
+			// One row of equal choices: j and k stop on it once. The row keeps its own keys: h and l (and the arrows)
+			// move along the faces, Enter or a number picks one, Esc skips. Sidebar Jump moves on with j and k.
+			const row = box.createDiv({ cls: "hours-ask-faces", attr: { role: "radiogroup", "aria-label": "How was it?", "data-sidebar-jump-row": "", "data-sidebar-jump-own-keys": "digits h l Enter ArrowLeft ArrowRight" } });
 			const now = choiceFor(e.rating, scale);
 			for (const [value, label, ic] of ratingChoices(scale)) {
 				const b = row.createEl("button", { cls: "hours-ask-face" + (now === value ? " is-active" : ""), attr: { role: "radio", "aria-label": label, "aria-checked": String(now === value), "data-hours-focus": `ask-${value}` } });
@@ -104,15 +106,23 @@ export class Ask {
 				ev.stopPropagation();
 				this.pick(choice[0], face);
 			});
-			// Left and right move along the faces; up and down leave them, as from any row.
+			// h / l and left / right move along the faces, and stop at the ends; up, down, j and k leave them, as from
+			// any row. On the row itself (where Sidebar Jump puts its cursor), they go in, on the chosen face.
 			row.addEventListener("keydown", (ev) => {
+				if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
+				const step = ev.key === "ArrowRight" || ev.key === "l" ? 1 : ev.key === "ArrowLeft" || ev.key === "h" ? -1 : 0;
 				const i = this.faces.indexOf(ev.target as HTMLButtonElement);
-				if (i < 0) return;
-				const step = ev.key === "ArrowRight" ? 1 : ev.key === "ArrowLeft" ? -1 : 0;
+				if (i < 0) {
+					if (ev.target !== row || (!step && ev.key !== "Enter")) return;
+					ev.preventDefault();
+					ev.stopPropagation();
+					(this.faces.find((f) => f.hasClass("is-active")) ?? this.faces[0])?.focus();
+					return;
+				}
 				if (!step) return;
 				ev.preventDefault();
 				ev.stopPropagation();
-				this.faces[(i + step + this.faces.length) % this.faces.length].focus();
+				this.faces[Math.max(0, Math.min(this.faces.length - 1, i + step))].focus();
 			});
 		}
 
