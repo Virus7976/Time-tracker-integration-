@@ -17,6 +17,7 @@ import { askAfter, breakAfterMinutes, isAwakeAt, isDayOff, rateMinute, rateOf, r
 import { breakDueAt, spansOf, stretchStart } from "./core/breakNudge";
 import { offDayWords, weekdayName, weekEnd } from "./core/weekRules";
 import { startMinute } from "./core/dayStart";
+import { rateWords, roundStep } from "./core/money";
 import { isOffEntry, isOffPath, switchFor } from "./core/offClock";
 import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
 import { mayHaveConflict } from "./core/conflict";
@@ -1451,7 +1452,7 @@ export default class HoursPlugin extends Plugin {
 			const g = parseGoal(r.goal);
 			return g && (g.per !== "month" || month) ? [{ path: r.path, goal: g }] : [];
 		});
-		let text = summaryMarkdown(days, { title: summaryTitle(p, today, ws), ratings: this.store.shared.rating !== "off", goals, today, weekStart: ws, off: this.isDayOff });
+		let text = summaryMarkdown(days, { title: summaryTitle(p, today, ws), ratings: this.store.shared.rating !== "off", goals, today, weekStart: ws, off: this.isDayOff, step: roundStep(this.store.shared, "export"), rows: this.store.rowMap() });
 		if (keep) text = withDays(text, dayLines(days, (d) => this.dayLink(d, ctx.file?.path ?? "")));
 		putBlock(editor, text);
 	}
@@ -1532,7 +1533,7 @@ export default class HoursPlugin extends Plugin {
 			return;
 		}
 		await this.store.saveRow({ ...row, path: row.path || path, rate });
-		new Notice(rate !== null ? `${path}: ${rateText(rate)} an hour.` : `No rate for ${path}.`);
+		new Notice(rate !== null ? `${path}: ${rateWords(rate)}.` : `No rate for ${path}.`);
 		this.changed();
 	}
 

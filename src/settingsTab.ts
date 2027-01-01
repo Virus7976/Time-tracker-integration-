@@ -165,6 +165,7 @@ export class HoursSettingTab extends PluginSettingTab {
 			case "keyDepth":
 			case "rounding":
 				await this.set(key, Number(value));
+				this.refreshDomState();
 				return;
 			case "dayStarts": {
 				if (value !== "other") {
@@ -183,6 +184,10 @@ export class HoursSettingTab extends PluginSettingTab {
 				return;
 			case "minEntry":
 				await this.set("minEntry", Number(value));
+				return;
+			case "roundingScope":
+				await this.set("roundingScope", value === "review" || value === "export" || value === "all" ? value : "totals");
+				await this.store.updateTotals([this.store.today()]);
 				return;
 			case "awake": {
 				this.later(key, 900, () => {
@@ -344,7 +349,8 @@ export class HoursSettingTab extends PluginSettingTab {
 					{ name: "Key prefix", desc: "time-total, time-school and so on.", visible: () => daily() && s().totals, control: { type: "text", key: "keyPrefix", placeholder: "time-" } },
 					...KEYS.map(([k, name, desc]): SettingDefinition => ({ name, desc, visible: () => daily() && s().totals, control: { type: "toggle", key: `key.${k}` } })),
 					{ name: "Path depth", desc: "1: time-school. 2: also time-school-math.", visible: () => daily() && s().totals, control: { type: "dropdown", key: "keyDepth", options: { "1": "1", "2": "2", "3": "3", "4": "4" } } },
-					{ name: "Round to", desc: "Only the totals written here. Entries keep the exact minute.", visible: () => daily() && s().totals, control: { type: "dropdown", key: "rounding", options: { "1": "1 minute", "5": "5 minutes", "15": "15 minutes" } } },
+					{ name: "Round to", desc: "Entries always keep the exact minute.", control: { type: "dropdown", key: "rounding", options: { "1": "1 minute", "5": "5 minutes", "15": "15 minutes" } } },
+					{ name: "Round in", desc: "Where the rounding applies. Reviews, the summaries you insert, the totals here, or all. On the phone too.", visible: () => s().rounding > 1, control: { type: "dropdown", key: "roundingScope", options: { totals: "Totals in the daily note", review: "Review", export: "Summaries and exports", all: "Everywhere" } } },
 				],
 			},
 			{

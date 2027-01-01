@@ -14,7 +14,13 @@ import { newestFirst, sumDays, type Day, type DayEntry } from "./core/day";
 import { goalHits, goalStreak, goalWords, hitsWords, parseGoal, progressOver, streakWords } from "./core/goals";
 import { findOverlaps, overlapWords, samePath, type Overlap } from "./core/overlaps";
 import { keyOf, segments } from "./core/paths";
-import { addDays, duration, shownTime, isYmd, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
+import { roundTo } from "./core/time";
+import { amount, byPath, formatMoney, moneyAny, roundStep } from "./core/money";
+import { addDays, duration as exactDuration, shownTime, isYmd, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
+
+/** The rounding step Review shows times at, set at each draw. */
+let reviewStep = 1;
+const duration = (m: number) => exactDuration(roundTo(m, reviewStep));
 import { FILTER_HINTS, isEmptySearch, matchesSearch, parseSearch, pathQuery, searchesAllTime, STATES } from "./core/query";
 import { pathYear } from "./core/year";
 import { openingReview, type ReviewRange, type ReviewTab } from "./core/remember";
@@ -407,6 +413,8 @@ export class ReviewView extends ItemView {
 	}
 
 	async draw() {
+		// Review rounds as "review" (`rounding-scope`); the notes keep every exact minute.
+		reviewStep = roundStep(this.plugin.store.shared, "review");
 		const gen = ++this.drawGen;
 		this.app.workspace.requestSaveLayout();
 		const [tab, tabLabel, tabIcon] = TABS.find(([t]) => t === this.tab)!;
@@ -658,10 +666,14 @@ export class ReviewView extends ItemView {
 			this.nothing(filtering);
 			return;
 		}
-		this.showCount(`${duration(s.total)} tracked`);
+		const rowsMap = this.plugin.store.rowMap();
+		// Money only when some path has a Rate.
+		const money = moneyAny(rowsMap.values()) ? amount(byPath(days, rowsMap), rowsMap, reviewStep) : 0;
+		this.showCount(`${duration(s.total)} tracked${money > 0 ? ` · ${formatMoney(money)} earned` : ""}`);
 		if (!filtering) void this.compare(days, from, to, s.total, gen);
 		totalsTree(this.body, s.rolled, s.names, {
-			rows: this.plugin.store.rowMap(),
+			step: reviewStep,
+			rows: rowsMap,
 			ratings: s.ratings,
 			scale: this.plugin.store.shared.rating,
 			open: 1,

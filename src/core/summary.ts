@@ -5,7 +5,9 @@
 import { sumDays, type Day } from "./day";
 import { segments } from "./paths";
 import { tagsOf } from "./tags";
-import { duration } from "./time";
+import { duration as exactDuration, roundTo } from "./time";
+import { amount, byPath, formatMoney, moneyAny } from "./money";
+import type { PathRow } from "./paths";
 import { goalHits, goalWords, hitsWords, progressOver, type Goal } from "./goals";
 
 export interface SummaryOptions {
@@ -21,6 +23,10 @@ export interface SummaryOptions {
 	weekStart?: number;
 	/** Days off: they pause goals. */
 	off?: (date: string) => boolean;
+	/** Round times to this many minutes (`rounding` when `rounding-scope` covers export). */
+	step?: number;
+	/** The path table: money shows when a path has a Rate. */
+	rows?: Map<string, PathRow>;
 }
 
 /** Minutes per tag over days, most first. */
@@ -38,9 +44,15 @@ export function tagMinutes(days: Day[]): { tag: string; min: number }[] {
 }
 
 export function summaryMarkdown(days: Day[], o: SummaryOptions): string {
+	const step = o.step ?? 1;
+	const duration = (m: number) => exactDuration(roundTo(m, step));
 	const sum = sumDays(days);
 	if (!sum.total) return `**${o.title}:** nothing.\n`;
 	const head = [`**${o.title}:** ${duration(sum.total)}`];
+	if (o.rows && moneyAny(o.rows.values())) {
+		const money = amount(byPath(days, o.rows), o.rows, step);
+		if (money > 0) head.push(`${formatMoney(money)} earned`);
+	}
 	if (o.ratings && sum.good) head.push(`Good ${duration(sum.good)}`);
 	if (sum.untracked) head.push(`${duration(sum.untracked)} not tracked`);
 	const lines = [head.join(" · ")];

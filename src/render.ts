@@ -5,7 +5,7 @@ import { dragPlan, snapMinute, type Edge } from "./core/drag";
 import { isOffEntry } from "./core/offClock";
 import { colourOf, leafOf, parentOf, segments, type PathRow } from "./core/paths";
 import type { RatingScale } from "./core/shared";
-import { DAY, daysBetween, duration, shownTime } from "./core/time";
+import { DAY, daysBetween, duration, roundTo, shownTime } from "./core/time";
 
 /** Obsidian's palette, for paths with no colour of their own (picked by the top segment). */
 const PALETTE = ["blue", "green", "orange", "purple", "cyan", "pink", "yellow", "red"];
@@ -284,6 +284,8 @@ export function moodBar(parent: HTMLElement, day: Day, o: { scale: RatingScale; 
 
 export interface TotalsOptions {
 	rows: Map<string, PathRow>;
+	/** Round times to this many minutes (Review: `rounding` when `rounding-scope` covers it). */
+	step?: number;
 	/** Average rating per path key (sum, minutes), to show next to each. */
 	ratings?: Map<string, { sum: number; min: number }>;
 	scale: RatingScale;
@@ -320,7 +322,7 @@ export function totalsTree(parent: HTMLElement, rolled: Map<string, number>, nam
 			const r = o.ratings?.get(c);
 			if (r && r.min > 0 && o.scale !== "off") inner.createSpan({ cls: "hours-total-rating", text: `★${(Math.round((r.sum / r.min) * 10) / 10).toFixed(1)}` });
 			const flair = self.createDiv({ cls: "tree-item-flair-outer" });
-			flair.createSpan({ cls: "tree-item-flair", text: duration(rolled.get(c) ?? 0) });
+			flair.createSpan({ cls: "tree-item-flair", text: duration(roundTo(rolled.get(c) ?? 0, o.step ?? 1)) });
 			const meter = item.createDiv({ cls: "hours-meter" });
 			const fill = meter.createDiv({ cls: "hours-meter-fill" });
 			fill.setCssStyles({ width: `${Math.round(((rolled.get(c) ?? 0) / top) * 100)}%` });
