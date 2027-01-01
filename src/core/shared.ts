@@ -274,8 +274,8 @@ export function askAfter(ask: string): number {
 
 /** A setting's value as written: break-after 0 is "off". */
 function valueOf<K extends keyof Shared>(field: K, value: Shared[K]): string | number | boolean | string[] | Record<string, string> {
-	if (field === "breakAfter") return (value as number) > 0 ? (value as number) : "off";
-	return value as string | number | boolean | string[] | Record<string, string>;
+	if (field === "breakAfter") return (value as number) > 0 ? value : "off";
+	return value;
 }
 
 /**
@@ -294,6 +294,7 @@ export function setShared<K extends keyof Shared>(l: Lines, field: K, value: Sha
 		}
 		return changed;
 	}
+	// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- tsc needs it: K is a type parameter
 	return setKey(l, KEY_OF[field as Exclude<keyof Shared, "awakeDays">], yamlText(valueOf(field, value)));
 }
 
