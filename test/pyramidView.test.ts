@@ -68,3 +68,13 @@ test("path menu: Steps edits the funnel, Add aim step only with an aim", () => {
 	assert.ok(setSteps(l, "Job hunt", []), "empty takes them away");
 	assert.equal(readSteps(l.toString()).size, 0);
 });
+
+test("pyramid view: a step's due date leaves its words; the aim line stays short", async () => {
+	const { stepParts, aimFlair } = await import("../src/core/pyramidView");
+	assert.deepEqual(stepParts("Apply to the U of A 📅 2027-02-01"), { text: "Apply to the U of A", due: "2027-02-01" });
+	assert.deepEqual(stepParts("Apply [due:: 2027-02-01]"), { text: "Apply", due: "2027-02-01" });
+	assert.deepEqual(stepParts("Visit campus"), { text: "Visit campus", due: null });
+	const a = aim("Engineering", { by: "2027-09-01", steps: [{ text: "Math", done: true }, { text: "Apply 📅 2027-02-01", done: false }] });
+	assert.equal(aimFlair(a), "By 2027-09-01 · Step 2 of 2");
+	assert.equal(stepLine(a), "Step 2 of 2: Apply");
+});

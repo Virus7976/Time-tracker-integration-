@@ -59,7 +59,7 @@ export function changedAims(before: Aim[], after: Aim[]): Aim[] {
 /** "Step 2 of 3: Apply to the U of A", or null with no steps left. */
 export function stepLine(a: Aim): string | null {
 	const n = nextStep(a);
-	return n ? `Step ${n[0]} of ${n[1]}: ${n[2].text}` : null;
+	return n ? `Step ${n[0]} of ${n[1]}: ${stepParts(n[2].text).text}` : null;
 }
 
 /**
@@ -75,4 +75,16 @@ export function becomingLine(aims: Aim[], rating: number | null): { text: string
 /** The aim a path is under now, by name, or "" (for a picker's "Its aim now"). */
 export function aimNameOf(aims: Aim[], path: string): string {
 	return aimOf(aims, path)?.name ?? "";
+}
+
+/** A step's words for the screen and its due date: "Apply 📅 2027-02-01" → { text: "Apply", due: "2027-02-01" }. */
+export function stepParts(text: string): { text: string; due: string | null } {
+	const m = /\s*(?:📅|\[due::\s*)\s*(\d{4}-\d{2}-\d{2})\]?/u.exec(text);
+	return m ? { text: (text.slice(0, m.index) + text.slice(m.index + m[0].length)).trim(), due: m[1] } : { text: text.trim(), due: null };
+}
+
+/** The aim row's short line: "By 2027-09-01 · Step 2 of 3". The steps themselves are rows under it. */
+export function aimFlair(a: Aim): string {
+	const n = nextStep(a);
+	return [a.by ? `By ${a.by}` : "", n ? `Step ${n[0]} of ${n[1]}` : ""].filter(Boolean).join(" · ");
 }

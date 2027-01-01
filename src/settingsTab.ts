@@ -269,10 +269,15 @@ export class HoursSettingTab extends PluginSettingTab {
 						render: (setting) => {
 							const draw = () => {
 								setting.setDesc(`Usual times, suggestions and setup tips learn only from today on. Your entries stay as they are. On the phone too. Now: ${freshWords(this.store.shared.learnFrom)}.`);
+								// Start fresh becomes Undo in the same place: the keyboard stays on it, so Enter again undoes.
+								const had = setting.controlEl.contains(activeDocument.activeElement);
 								setting.controlEl.empty();
 								if (canUndoFresh(this.plugin.prefs.freshSetAt, Date.now())) setting.addButton((b) => b.setButtonText("Undo").onClick(() => void this.plugin.undoFreshStart().then(draw)));
 								else setting.addButton((b) => b.setButtonText("Start fresh").onClick(() => void this.plugin.freshStart().then(draw)));
+								if (had && drawn) setting.controlEl.querySelector("button")?.focus();
+								drawn = true;
 							};
+							let drawn = false;
 							draw();
 						},
 					},

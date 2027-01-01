@@ -81,7 +81,8 @@ export function pickOne<T>(app: App, o: { placeholder: string; choices: Choice<T
 							.map((c) => ({ c, m: prepareFuzzySearch(t)(c.label + (c.detail ? " " + c.detail : "")) }))
 							.filter((x) => x.m)
 							.sort((a, b) => b.m!.score - a.m!.score);
-				return extra ? [{ c: extra, m: null }, ...list] : list;
+				// What you have comes first when it matches ("home/clea" picks Home/Cleaning); the typed one is last.
+				return extra ? [...list, { c: extra, m: null }] : list;
 			}
 			renderSuggestion(x: { c: Choice<T>; m: SearchResult | null }, el: HTMLElement) {
 				const title = el.createDiv({ cls: "suggestion-title" });

@@ -9,7 +9,7 @@
  */
 import { alongsideLine, isAlongside } from "./core/alongside";
 import { pathTagTotals, recentNotes } from "./core/details";
-import { stepLine } from "./core/pyramidView";
+import { aimFlair, stepLine, stepParts } from "./core/pyramidView";
 import { addStep, moveTask, setBecoming, toggleAimStep } from "./pyramid";
 import { isUnder } from "./core/paths";
 import { isOffEntry } from "./core/offClock";
@@ -457,6 +457,9 @@ export class ReviewView extends ItemView {
 		// Totals are worked out again from what is left, so Where it went and Worth it count only what fits. Gaps
 		// keep the day's own gaps (a filtered day has none).
 		if (filtering) days = tab === "gaps" ? days.map((d) => ({ ...d, entries: d.entries.filter(fits) })).filter((d) => d.entries.length) : days.map((d) => filterDay(d, fits)).filter((d) => d.entries.length || own);
+		// The row that had the keyboard keeps it through the redraw (a ticked step, a moved path), as in Today.
+		const act = this.body.doc.activeElement;
+		const had = act && this.body.contains(act) ? act.getAttribute("data-hours-focus") : null;
 		this.body.empty();
 		this.removeChild(this.part);
 		this.part = this.addChild(new Component());
@@ -468,6 +471,7 @@ export class ReviewView extends ItemView {
 		else if (tab === "gaps") this.gaps(days, filtering);
 		else if (tab === "year") this.year(days, from);
 		else await this.goals(days, gen);
+		if (had && gen === this.drawGen) this.body.querySelector<HTMLElement>(`[data-hours-focus="${CSS.escape(had)}"]`)?.focus({ preventScroll: true });
 	}
 
 	/** An empty view: what is missing, and the one step that fills it when there is one. */
@@ -722,7 +726,7 @@ export class ReviewView extends ItemView {
 			const inner = head.createDiv({ cls: "tree-item-inner" });
 			setIcon(inner.createSpan({ cls: "hours-focus-icon" }), "mountain");
 			inner.createSpan({ cls: "hours-aim-name", text: a.name });
-			const flair = [a.by ? `By ${a.by}` : "", stepLine(a) ?? ""].filter(Boolean).join(" · ");
+			const flair = aimFlair(a);
 			if (flair) head.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: flair });
 			const aimMenu = (at: { x: number; y: number }) => {
 				const m = new Menu();
@@ -731,7 +735,8 @@ export class ReviewView extends ItemView {
 				m.showAtPosition(at);
 				return m;
 			};
-			clickable(head, `${a.name}${flair ? `, ${flair}` : ""}. Enter for Becoming and steps.`, () => aimMenu(menuAt(head)));
+			const next = stepLine(a);
+			clickable(head, `${a.name}${flair ? `, ${flair}` : ""}${next ? `. ${next}` : ""}. Enter for Becoming and steps.`, () => aimMenu(menuAt(head)));
 			onMenu(head, aimMenu);
 			const kids = box.createDiv({ cls: "tree-item-children" });
 			if (a.becoming.trim()) {
@@ -744,8 +749,10 @@ export class ReviewView extends ItemView {
 				const cb = si.createEl("input", { cls: "task-list-item-checkbox", attr: { type: "checkbox", tabindex: "-1", "aria-hidden": "true" } });
 				cb.checked = step.done;
 				cb.addEventListener("click", (ev) => ev.preventDefault());
-				si.createSpan({ text: step.text });
-				clickable(sr, `Step ${i + 1} of ${a.steps.length}: ${step.text}. ${step.done ? "Done. Enter undoes it." : "Enter ticks it."}`, () => void toggleAimStep(this.plugin, a, i));
+				const sp = stepParts(step.text);
+				si.createSpan({ text: sp.text });
+				if (sp.due && !step.done) sr.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: `Due ${sp.due}` });
+				clickable(sr, `Step ${i + 1} of ${a.steps.length}: ${sp.text}${sp.due ? `, due ${sp.due}` : ""}. ${step.done ? "Done. Enter undoes it." : "Enter ticks it."}`, () => void toggleAimStep(this.plugin, a, i));
 			});
 			for (const p of a.paths) {
 				const tr = kids.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self", attr: { "data-hours-focus": `aim-path-${keyOf(p)}`, "data-sidebar-jump-label": p } });
