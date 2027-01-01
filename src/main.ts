@@ -20,7 +20,10 @@ import { offDayWords, weekdayName, weekEnd } from "./core/weekRules";
 import { startMinute } from "./core/dayStart";
 import { rateWords, roundStep } from "./core/money";
 import { askAtStop, detailsModeOf } from "./core/details";
-import { acceptSetting, ALONGSIDE_KIND, answer, ASK_KIND, candidates, canUndoFresh, COUNTS_FOR, DAYS_OFF, EMPTY_MEMORY, firstUse, GOAL_KIND, MIN_ENTRY_SHORT, NO, OFF_CLOCK_KIND, pick, READ_DAYS, REMOVED, shift, shownElsewhere, trackedDays, YES, memoryOf, type LearnedMemory, type MissedBlock, type SetupOffer } from "./core/learned";
+import { pyramidEvidence, taskFor } from "./core/pyramidOffers";
+import { addDailyTask, askOneThing } from "./pyramid";
+import { removeTask, setTask } from "./core/dailyTasks";
+import { acceptSetting, ALONGSIDE_KIND, DAILY_TASK_KIND, FLOOR_KIND, answer, ASK_KIND, candidates, canUndoFresh, COUNTS_FOR, DAYS_OFF, EMPTY_MEMORY, firstUse, GOAL_KIND, MIN_ENTRY_SHORT, NO, OFF_CLOCK_KIND, pick, READ_DAYS, REMOVED, shift, shownElsewhere, trackedDays, YES, memoryOf, type LearnedMemory, type MissedBlock, type SetupOffer } from "./core/learned";
 import { isOffEntry, isOffPath, switchFor } from "./core/offClock";
 import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
 import { mayHaveConflict } from "./core/conflict";
@@ -1165,7 +1168,7 @@ export default class HoursPlugin extends Plugin {
 		const history = await store.calendarDays(addDays(today, -READ_DAYS), today).catch(() => [] as Day[]);
 		const clock = { isOff: (p: string) => isOffPath(p, rows), isSet: (p: string) => typeof rows.get(keyOf(p))?.offClock === "boolean" };
 		const off = (p: string) => clock.isOff(p);
-		const cands = candidates({ today, days: history, s, rows, clock, shortGone: this.prefs.shortGone, missed, reviewDay: day, weekStart: weekStartDay(s), alongside: (p) => isAlongside(p, rows) });
+		const cands = candidates({ today, days: history, s, rows, clock, shortGone: this.prefs.shortGone, missed, reviewDay: day, weekStart: weekStartDay(s), alongside: (p) => isAlongside(p, rows), extra: pyramidEvidence({ today, tasks: store.tasks, rows, weekStart: weekStartDay(s), offClock: off, declined: (id) => hasDeclined(s, id) }) });
 		const pk = pick(this.prefs.learned, cands, {
 			date: today,
 			trackedDays: trackedDays(history, s, today, off),
@@ -1219,6 +1222,12 @@ export default class HoursPlugin extends Plugin {
 			case DAYS_OFF:
 				await store.addDaysOff(addDays(today, 1), o.target ?? today);
 				break;
+			case DAILY_TASK_KIND:
+				await store.editSharedText((t) => setTask(t, taskFor(o)));
+				break;
+			case FLOOR_KIND:
+				await store.saveRow({ ...before!, goal: o.target ?? "" });
+				break;
 			default: {
 				const set = acceptSetting(o, store.shared);
 				for (const [k, v] of Object.entries(set ?? {})) await store.setSetting(k as keyof Shared, v as never);
@@ -1228,7 +1237,8 @@ export default class HoursPlugin extends Plugin {
 		this.undoNotice("Set.", async () => {
 			this.prefs.learned = answer(this.prefs.learned, o.id, REMOVED, today);
 			await this.savePrefs();
-			if (before) await store.saveRow(before);
+			if (o.kind === DAILY_TASK_KIND) await store.editSharedText((t) => removeTask(t, taskFor(o).name));
+			else if (before) await store.saveRow(before);
 			else
 				for (const k of ["awake", "awakeDays", "minEntry", "breakAfter", "dayStarts", "learnFrom", "daysOff"] as const)
 					if (JSON.stringify(store.shared[k]) !== JSON.stringify(shared[k])) await store.setSetting(k, shared[k] as never);
@@ -2019,6 +2029,8 @@ export default class HoursPlugin extends Plugin {
 		};
 		this.addCommand({ id: "switch", name: "Switch…", callback: () => this.pick() });
 		this.addCommand({ id: "stop", name: "Stop", checkCallback: whileRunning(() => void this.stopNow()) });
+		this.addCommand({ id: "one-thing", name: "Set the one thing", callback: () => void askOneThing(this, this.store.today()) });
+		this.addCommand({ id: "add-daily-task", name: "Add daily task", callback: () => void addDailyTask(this) });
 		this.addCommand({
 			id: "stop-alongside",
 			name: "Stop a path that runs alongside",

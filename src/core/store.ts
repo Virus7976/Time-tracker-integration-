@@ -20,6 +20,8 @@ import { addRange } from "./weekRules";
 import { logicalDays, logicalPoint, startMinute } from "./dayStart";
 import { checkWrite, isRefusal } from "./safety";
 import { Lines } from "./text";
+import { parse as parseTasks, type DailyTask } from "./dailyTasks";
+import { parse as parseAims, type Aim } from "./aims";
 import { addDays, DAY, daysBetween, minuteOf, ymd } from "./time";
 
 export interface Io {
@@ -264,6 +266,9 @@ export class TimeStore {
 		this.sharedExists = text !== null;
 		this.shared = text === null ? { ...DEFAULT_SHARED } : readShared(text);
 		this.rows = text === null ? [] : readRows(text);
+		this.sharedText = text ?? "";
+		this.tasks = text === null ? [] : parseTasks(text);
+		this.aims = text === null ? [] : parseAims(text);
 		this.aliases = new Aliases(this.rows);
 		// Once a session, when the vault is set up: the file that lets git merge time files by itself.
 		if (text !== null && !this.attributesChecked) {
@@ -273,6 +278,33 @@ export class TimeStore {
 	}
 
 	private attributesChecked = false;
+	/** The settings note as last read, its `## Daily tasks` and its `## Aims`. */
+	sharedText = "";
+	tasks: DailyTask[] = [];
+	aims: Aim[] = [];
+
+	/** Changes the settings note as text (its tasks and aims sections); made when missing. */
+	async editSharedText(fn: (text: string) => string): Promise<void> {
+		await this.editShared((l) => {
+			const next = fn(l.toString());
+			const n = new Lines(next);
+			l.lines = n.lines;
+			l.ends = n.ends;
+		});
+	}
+
+	/** The daily note of a date as text, or null when there is none. */
+	async noteText(date: string): Promise<string | null> {
+		return this.io.read(this.dailyPathFor(date));
+	}
+
+	/** Changes a date's daily note as text, making it from the template when missing. False when it cannot be made. */
+	async editNote(date: string, fn: (text: string) => string): Promise<boolean> {
+		const path = await this.ensureDaily(date);
+		if (!path) return false;
+		await this.serial(() => this.io.process(path, fn));
+		return true;
+	}
 	/** The settings file was there at the last read. */
 	sharedExists = false;
 

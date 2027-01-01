@@ -9,6 +9,8 @@
  */
 import { alongsideLine, isAlongside } from "./core/alongside";
 import { pathTagTotals, recentNotes } from "./core/details";
+import { nextStep } from "./core/aims";
+import { isUnder } from "./core/paths";
 import { isOffEntry } from "./core/offClock";
 import { AbstractInputSuggest, Component, ItemView, Menu, Notice, prepareFuzzySearch, setIcon, setTooltip, type App, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { filterDay } from "./core/blockOptions";
@@ -685,6 +687,7 @@ export class ReviewView extends ItemView {
 		const along = alongsideLine(days, (p) => isAlongside(p, rowsMap));
 		this.showCount(`${duration(s.total)} tracked${money > 0 ? ` · ${formatMoney(money)} earned` : ""}${along ? ` · ${along}` : ""}`);
 		if (!filtering) void this.compare(days, from, to, s.total, gen);
+		this.aimsTree(s.rolled);
 		totalsTree(this.body, s.rolled, s.names, {
 			step: reviewStep,
 			rows: rowsMap,
@@ -695,6 +698,42 @@ export class ReviewView extends ItemView {
 			onMenu: (p, at) => this.pathMenu(p, at),
 		});
 		this.tagTotals(days);
+	}
+
+	/**
+	 * The pyramid's top: each aim with when it is by and its next step, the paths under it with their time here, and
+	 * the daily tasks on those paths. A path row opens the diary for it.
+	 */
+	private aimsTree(rolled: Map<string, number>) {
+		const store = this.plugin.store;
+		const aims = store.aims;
+		if (!aims.length) return;
+		const rows = store.rowMap();
+		const box = this.body.createDiv({ cls: "hours-aims" });
+		for (const a of aims) {
+			const next = nextStep(a);
+			const head = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self hours-aim-head" });
+			const inner = head.createDiv({ cls: "tree-item-inner" });
+			setIcon(inner.createSpan({ cls: "hours-focus-icon" }), "mountain");
+			inner.createSpan({ cls: "hours-aim-name", text: a.name });
+			const flair = [a.by ? `By ${a.by}` : "", next ? `Step ${next[0]} of ${next[1]}: ${next[2].text}` : ""].filter(Boolean).join(" · ");
+			if (flair) head.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: flair });
+			const kids = box.createDiv({ cls: "tree-item-children" });
+			for (const p of a.paths) {
+				const tr = kids.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable" });
+				const pi = tr.createDiv({ cls: "tree-item-inner" });
+				dot(pi, p, rows);
+				pi.createSpan({ text: p });
+				tr.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: duration(rolled.get(p.toLowerCase()) ?? 0) });
+				clickable(tr, `Show ${p} in the diary`, () => this.showPath(p));
+				for (const t of store.tasks.filter((x) => x.path && isUnder(x.path, p))) {
+					const tt = kids.createDiv({ cls: "tree-item hours-aim-task" }).createDiv({ cls: "tree-item-self" });
+					const ti = tt.createDiv({ cls: "tree-item-inner" });
+					setIcon(ti.createSpan({ cls: "hours-focus-icon" }), "list-checks");
+					ti.createSpan({ text: t.name });
+				}
+			}
+		}
 	}
 
 	/** Time per tag, most first, with how it went. A row opens the diary searched for that tag. */

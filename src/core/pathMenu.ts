@@ -3,7 +3,7 @@
  * entry's menu and Review's path rows all build from this list, so the same action sits in the same place.
  */
 
-export type PathAction = "start" | "show" | "colour" | "goal" | "rename" | "archive" | "offClock" | "countsFor" | "rate" | "alongside" | "ask";
+export type PathAction = "start" | "show" | "colour" | "goal" | "rename" | "archive" | "offClock" | "countsFor" | "rate" | "alongside" | "ask" | "aim" | "dailyTask" | "steps";
 
 export interface PathMenuItem {
 	id: PathAction;
@@ -24,6 +24,8 @@ export interface PathMenuContext {
 	offClock?: boolean;
 	/** Given: the setup items (Counts for, Rate, Alongside, Always ask) follow, with these states. */
 	setup?: { countsFor: string[]; rate: number | null; alongside: boolean; ask: boolean };
+	/** Given: the pyramid items (Set aim, Add daily task, Steps), with the path's aim now ("" for none). */
+	aim?: string;
 }
 
 export function pathMenuItems(c: PathMenuContext): PathMenuItem[] {
@@ -33,6 +35,13 @@ export function pathMenuItems(c: PathMenuContext): PathMenuItem[] {
 		{ id: "show", title: c.inReview ? "Show in diary" : "Show in Review", icon: "notebook-text" },
 		{ id: "colour", title: "Colour…", icon: "palette" },
 		{ id: "goal", title: c.hasGoal ? "Change goal…" : "Set goal…", icon: "target" },
+		...(c.aim !== undefined
+			? [
+					{ id: "aim" as const, title: c.aim ? `Aim: ${c.aim}…` : "Set aim…", icon: "mountain" },
+					{ id: "dailyTask" as const, title: "Add daily task…", icon: "list-checks" },
+					...(c.aim ? [{ id: "steps" as const, title: "Add step…", icon: "milestone" }] : []),
+				]
+			: []),
 		{ id: "rename", title: "Rename path everywhere…", icon: "pencil-line" },
 		{ id: "archive", title: c.archived ? "Show in the picker again" : "Archive", icon: c.archived ? "archive-restore" : "archive" },
 	);

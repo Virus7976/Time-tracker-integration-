@@ -1064,3 +1064,17 @@ a.tag.hours-tag-coloured,
 .hours-rate .hours-rate-key { color: var(--text-faint); font-size: var(--font-ui-smaller); margin-left: 2px; }
 .is-mobile .hours-rate .hours-rate-key { display: none; }
 .hours-plan-rate .tree-item-inner { color: var(--text-muted); }
+
+/* Focus in Today: the one thing, Try next, daily tasks, funnel counts. */
+.hours-focus-icon { display: inline-flex; margin-inline-end: var(--size-4-2); color: var(--text-muted); }
+.hours-focus-icon svg { width: var(--icon-xs); height: var(--icon-xs); }
+.hours-focus-empty { color: var(--text-faint); }
+.hours-focus-row .task-list-item-checkbox { margin-inline-end: var(--size-4-2); pointer-events: none; }
+.hours-focus-row.is-done .tree-item-inner > span:last-child { color: var(--text-faint); text-decoration: line-through; }
+.hours-funnel-step { padding-inline: 2px; border-radius: var(--radius-s); }
+.hours-funnel-step:hover, .hours-funnel-step:focus-visible { background: var(--background-modifier-hover); }
+.hours-funnel-sep { color: var(--text-faint); }
+.hours-rate-chips { display: flex; flex-wrap: wrap; gap: var(--size-4-2); margin-block: var(--size-4-2); }
+.hours-aims { margin-block-end: var(--size-4-4); }
+.hours-aim-name { font-weight: var(--font-semibold); }
+.hours-aim-task .tree-item-inner { color: var(--text-muted); }

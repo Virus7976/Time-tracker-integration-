@@ -14,6 +14,8 @@ import { addDays, daysBetween, hhmm, parseYmd } from "../src/core/time";
 import type { DocEntry } from "../src/core/doc";
 import type { Day } from "../src/core/day";
 import { days as buildFixtureDays, e, hm } from "./fixtures";
+import { FLOOR_MIN, FLOOR_WEEKS, HABIT_DAYS, HABIT_MIN, HABIT_WINDOW, partOf, pyramidEvidence, taskFor, weekStartOf } from "../src/core/pyramidOffers";
+import type { DailyTask } from "../src/core/dailyTasks";
 
 // ------------------------------------------------------------ Kotlin's Random(seed)
 
@@ -254,6 +256,7 @@ function replay(p: Persona, policy: Policy, seed = 7): Run {
 
 	let s: Shared = { ...DEFAULT_SHARED, declinedOffers: [] };
 	let rows = new Map<string, PathRow>();
+	let tasks: DailyTask[] = [];
 	let mem: L.LearnedMemory = L.EMPTY_MEMORY;
 	const shown: Shown[] = [];
 	const removeAt = new Map<number, string>();
@@ -280,7 +283,7 @@ function replay(p: Persona, policy: Policy, seed = 7): Run {
 		const off = (x: string) => clock.isOff(x);
 		const tracked = L.trackedDays(history, s, today, off);
 		if (quietUntil < 0 && tracked >= L.QUIET_TRACKED_DAYS && i >= L.QUIET_DAYS) quietUntil = i;
-		const cands = L.candidates({ today, days: history, s, rows, clock, time: hhmm });
+		const cands = L.candidates({ today, days: history, s, rows, clock, time: hhmm, extra: pyramidEvidence({ today, tasks, rows, weekStart: 1, offClock: off, declined: (x) => hasDeclined(s, x) }) });
 		const t: L.Today = { date: today, trackedDays: tracked, firstUse: START, learnFrom: s.learnFrom, lowDay: ans.nextDouble() < 0.08, shift: L.shift(history, s, today, off) };
 		const before = mem;
 		const pk = L.pick(mem, cands, t, (x) => hasDeclined(s, x));
@@ -311,6 +314,12 @@ function replay(p: Persona, policy: Policy, seed = 7): Run {
 					break;
 				case L.ALONGSIDE_KIND:
 					put({ ...row(o.path!), alongside: true });
+					break;
+				case L.DAILY_TASK_KIND:
+					tasks = [...tasks, taskFor(o)];
+					break;
+				case L.FLOOR_KIND:
+					put({ ...row(o.path!), goal: o.target ?? "" });
 					break;
 				default: {
 					const set = L.acceptSetting(o, s);
@@ -406,6 +415,30 @@ function evidenceTrue(o: L.SetupOffer, raw: Map<string, DocEntry[]>, today: stri
 			for (let b = 1; b <= 14; b++)
 				if ((raw.get(addDays(today, -b)) ?? []).some((x) => x.end !== null && !isSleep(x.path) && x.start >= hm(12) && x.end - 1440 > 60 && x.end - 1440 <= 240)) nights++;
 			return o.days >= 3 && o.days <= nights;
+		}
+		case L.DAILY_TASK_KIND: {
+			const part = (["mornings", "afternoons", "evenings"] as const).find((w) => o.text.includes(` ${w}.`))!;
+			let hits = 0;
+			for (let b = 1; b <= HABIT_WINDOW; b++) {
+				const list = (raw.get(addDays(today, -b)) ?? []).filter((x) => keyOf(x.path) === key);
+				if (list.length && list.reduce((t, x) => t + (x.end ?? x.start) - x.start, 0) >= HABIT_MIN && partOf(Math.min(...list.map((x) => x.start))) === part) hits++;
+			}
+			return n >= HABIT_DAYS && n <= hits;
+		}
+		case L.FLOOR_KIND: {
+			const m = /(?:(\d+)h)?\s*(?:(\d+)m)?/g;
+			let claimed = 0;
+			for (const x of o.text.matchAll(m)) if (x[1] || x[2]) {
+				claimed = Number(x[1] ?? 0) * 60 + Number(x[2] ?? 0);
+				break;
+			}
+			const weekFrom = weekStartOf(today, 1);
+			const weeks: number[] = [];
+			for (let w = 1; w <= FLOOR_WEEKS; w++) {
+				const all = Array.from({ length: 7 }, (_, i) => addDays(weekFrom, -(7 * w - i))).flatMap((d) => raw.get(d) ?? []);
+				if (all.length) weeks.push(all.filter((x) => isUnder(x.path, key)).reduce((t, x) => t + (x.end ?? x.start) - x.start, 0));
+			}
+			return weeks.length === FLOOR_WEEKS && claimed >= FLOOR_MIN && claimed <= Math.min(...weeks);
 		}
 		case L.ALONGSIDE_KIND: {
 			const other = keyOf(o.target ?? "");

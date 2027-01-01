@@ -1,4 +1,6 @@
 /** An entry row and a gap row (Obsidian tree items), the same in the panel, the code block and Review. */
+import { addDailyTask, addStep, setAim } from "./pyramid";
+import { aimOf } from "./core/aims";
 import { Keymap, MarkdownRenderer, Menu, Notice, setIcon, type Component } from "obsidian";
 import type { DayEntry, Gap } from "./core/day";
 import { formatLine } from "./core/line";
@@ -156,9 +158,12 @@ export function addPathItems(
 		rate: () => void plugin.setRate(path),
 		alongside: () => void plugin.setRowFlag(path, "alongside", !row.alongside),
 		ask: () => void plugin.setRowFlag(path, "ask", !row.ask),
+		aim: () => void setAim(plugin, path),
+		dailyTask: () => void addDailyTask(plugin, path),
+		steps: () => void addStep(plugin, path),
 	};
 	const setup = { countsFor: row.countsFor ?? [], rate: row.rate ?? null, alongside: !!row.alongside, ask: !!row.ask };
-	for (const it of pathMenuItems({ start: !!o.start, inReview: !!o.show, hasGoal: !!row.goal, archived: row.archived, offClock: off, setup }))
+	for (const it of pathMenuItems({ start: !!o.start, inReview: !!o.show, hasGoal: !!row.goal, archived: row.archived, offClock: off, setup, aim: aimOf(plugin.store.aims, path)?.name ?? "" }))
 		m.addItem((i) => {
 			i.setTitle(it.title).setIcon(it.icon).onClick(go[it.id]);
 			if (it.checked !== undefined) i.setChecked(it.checked);

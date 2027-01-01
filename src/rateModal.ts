@@ -8,6 +8,9 @@ import { doneMinutes, planScore, type PlanItem } from "./core/plan";
 import { isOffPath } from "./core/offClock";
 import { detailsKey, detailsModeOf, keepRecent, mergeReply, missingDetails } from "./core/details";
 import type { MissedBlock } from "./core/learned";
+import { autoDone, IN_THE_WAY, isSet } from "./core/oneThing";
+import { key as taskKey } from "./core/dailyTasks";
+import { oneThingOn, saveOneThing, setTaskState, tasksOn, tryNext, type TaskNow } from "./pyramid";
 import { addDays, duration, shownTime, parseYmd } from "./core/time";
 import { dot, ratingChoices, ratingLabel } from "./render";
 import type HoursPlugin from "./main";
@@ -75,6 +78,76 @@ export class RateModal extends Modal {
 				dot(row, p.path, store.rowMap());
 				row.createSpan({ cls: "hours-rate-path", text: p.path });
 				row.createSpan({ cls: "hours-rate-kept", text: `${duration(kept)} of ${duration(len)}${p.critical ? " · critical" : ""}` });
+			}
+		}
+
+		// The one thing: Done, Partly or No; after No, what was in the way. Auto-done when its task was ticked or the
+		// critical blocks were kept.
+		const [one, tryLine, tasks] = await Promise.all([oneThingOn(this.plugin, this.date), tryNext(this.plugin, this.date), tasksOn(this.plugin, this.date).catch(() => [] as TaskNow[])]);
+		if (isSet(one)) {
+			const ticked = new Set(tasks.filter((t) => t.mark?.state === "done").map((t) => taskKey(t.task.name)));
+			const auto = autoDone(one, ticked, s.critical ? s.criticalDone / s.critical : null, false);
+			el.createDiv({ cls: "hours-rate-heading", text: `The one thing: ${one.text}` });
+			const row = el.createDiv({ cls: "hours-rate-choices hours-rate-one" });
+			const chips = el.createDiv({ cls: "hours-rate-chips" });
+			let cur = one;
+			const drawChips = () => {
+				chips.empty();
+				if (cur.done !== "no") return;
+				for (const w of IN_THE_WAY) {
+					const c = chips.createEl("button", { cls: cur.inTheWay === w.id ? "mod-cta" : "", text: w.label });
+					c.addEventListener("click", () => {
+						cur = { ...cur, inTheWay: cur.inTheWay === w.id ? "" : w.id };
+						void saveOneThing(this.plugin, this.date, cur);
+						drawChips();
+					});
+				}
+			};
+			const btns: HTMLButtonElement[] = [];
+			for (const [v, label] of [["yes", "Done"], ["partly", "Partly"], ["no", "No"]] as const) {
+				const b = row.createEl("button", { cls: (cur.done ?? auto) === v ? "mod-cta" : "", text: label });
+				btns.push(b);
+				b.addEventListener("click", () => {
+					cur = { ...cur, done: v, inTheWay: v === "no" ? cur.inTheWay : "" };
+					for (const x of btns) x.toggleClass("mod-cta", x === b);
+					void saveOneThing(this.plugin, this.date, cur);
+					drawChips();
+				});
+			}
+			drawChips();
+		}
+		// Try next: yesterday's improve line. Kept it, or drop it.
+		if (tryLine) {
+			const row = el.createDiv({ cls: "hours-rate-offer setting-item" });
+			row.createDiv({ cls: "setting-item-info" }).createDiv({ cls: "setting-item-name", text: `Tried it? ${tryLine}` });
+			const ctl = row.createDiv({ cls: "setting-item-control" });
+			for (const [v, label] of [["drop", "Drop"], ["kept", "Kept it"]] as const) {
+				const b = ctl.createEl("button", { cls: one.tried === v ? "mod-cta" : "", text: label });
+				b.addEventListener("click", () => {
+					for (const x of Array.from(ctl.querySelectorAll("button"))) x.toggleClass("mod-cta", x === b);
+					void oneThingOn(this.plugin, this.date).then((o) => saveOneThing(this.plugin, this.date, { ...o, tried: v }));
+				});
+			}
+		}
+		// Daily tasks still open: tick late, or Not today. No streak words.
+		const open = tasks.filter((t) => t.mark?.state !== "done" && t.mark?.state !== "skipped");
+		if (tasks.length) {
+			el.createDiv({ cls: "hours-rate-heading", text: `Tasks ${tasks.length - open.length} of ${tasks.length}` });
+			const list = el.createDiv({ cls: "hours-rate-blocks" });
+			for (const t of open) {
+				const row = list.createDiv({ cls: "hours-rate-block" });
+				if (t.task.path) dot(row, t.task.path, store.rowMap());
+				row.createSpan({ cls: "hours-rate-path", text: t.task.name });
+				const tick = row.createEl("button", { text: "Done" });
+				const skip = row.createEl("button", { text: "Not today" });
+				tick.addEventListener("click", () => {
+					row.remove();
+					void setTaskState(this.plugin, t.task, "tick", this.date);
+				});
+				skip.addEventListener("click", () => {
+					row.remove();
+					void setTaskState(this.plugin, t.task, "skip", this.date);
+				});
 			}
 		}
 

@@ -7,6 +7,8 @@
  * it?" for what just ended, then the rest (recents, today's bar and entries, tags). A redraw rebuilds the
  * first and last; the question keeps its own box, so what is typed there and its time-out live through it.
  */
+import { askOneThing, bumpStep, funnelsOn, oneThingOn, setTaskState, tasksOn, tryNext, type TaskNow } from "./pyramid";
+import { oneThing, type OneThing } from "./core/oneThing";
 import { isAlongside, runMinutes } from "./core/alongside";
 import { rateMinute } from "./core/shared";
 import { Component, ItemView, Menu, setIcon, type WorkspaceLeaf } from "obsidian";
@@ -80,6 +82,11 @@ export class TodayView extends ItemView {
 	/** Today's plan and counts, read with each draw. */
 	private plan: PlanItem[] = [];
 	private counts: { path: string; key: string; done: number; target: number }[] = [];
+	/** The pyramid's part of today: the one thing, Try next, daily tasks and funnel counts. */
+	private one: OneThing = oneThing();
+	private tryLine: string | null = null;
+	private tasks: TaskNow[] = [];
+	private funnels: { path: string; steps: string[]; values: number[] }[] = [];
 	private rating: number | null = null;
 
 	constructor(
@@ -262,6 +269,12 @@ export class TodayView extends ItemView {
 			let r: { rating: number | null } | null;
 			[this.plan, this.counts, r] = await Promise.all([this.plugin.readPlan(today).catch(() => []), this.plugin.counts(today).catch(() => []), this.plugin.dayRating(today).catch(() => null)]);
 			this.rating = r?.rating ?? null;
+			[this.one, this.tryLine, this.tasks, this.funnels] = await Promise.all([
+				oneThingOn(this.plugin, today).catch(() => oneThing()),
+				tryNext(this.plugin, today).catch(() => null),
+				tasksOn(this.plugin, today).catch(() => [] as TaskNow[]),
+				funnelsOn(this.plugin, today).catch(() => []),
+			]);
 			this.render(days[0], recents);
 		} finally {
 			this.drawing = false;
@@ -269,6 +282,94 @@ export class TodayView extends ItemView {
 				this.again = false;
 				void this.draw();
 			}
+		}
+	}
+
+	/**
+	 * Today's focus: the one thing (click to set it), Try next (yesterday's first improve line), the daily tasks due
+	 * (Enter or a click ticks, the menu says Not today; a task on the running path first) and funnel counts (a step's
+	 * click adds one, its menu takes one off). Rows like a file tree, so j and k reach each.
+	 */
+	private focusSection(parent: HTMLElement, date: string, running: string | null) {
+		const rows = this.plugin.store.rowMap();
+		const open = this.tasks.filter((t) => t.mark?.state !== "done" && t.mark?.state !== "skipped");
+		const done = this.tasks.length - open.length;
+		const box = this.section(parent, "focus", "Focus", this.tasks.length ? `${done} of ${this.tasks.length}` : "");
+		const row = (focus: string, label: string, go: () => void, menu?: (at: { x: number; y: number }) => void) => {
+			const el = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-focus-row", attr: { tabindex: "0", role: "button", "aria-label": label, "data-hours-focus": focus, "data-sidebar-jump-row": "", "data-sidebar-jump-label": label } });
+			el.addEventListener("click", go);
+			el.addEventListener("keydown", (ev) => {
+				if (ev.key === "Enter" || ev.key === " ") {
+					ev.preventDefault();
+					go();
+				}
+			});
+			if (menu) onMenu(el, menu);
+			return el;
+		};
+		// The one thing.
+		const o = this.one;
+		const one = row("one-thing", o.text ? `The one thing: ${o.text}. Enter changes it.` : "Set the one thing", () => void askOneThing(this.plugin, date));
+		const oi = one.createDiv({ cls: "tree-item-inner" });
+		setIcon(oi.createSpan({ cls: "hours-focus-icon" }), "star");
+		oi.createSpan({ text: o.text || "The one thing…", cls: o.text ? "" : "hours-focus-empty" });
+		if (o.done) one.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: o.done === "yes" ? "Done" : o.done === "partly" ? "Partly" : "Not done" });
+		// Try next.
+		if (this.tryLine) {
+			const t = row("try-next", `Try next: ${this.tryLine}. Enter opens Rate the day.`, () => this.plugin.openRate());
+			const ti = t.createDiv({ cls: "tree-item-inner" });
+			setIcon(ti.createSpan({ cls: "hours-focus-icon" }), "flask-conical");
+			ti.createSpan({ text: `Try next: ${this.tryLine}` });
+		}
+		// Daily tasks: the running path's first, then the rest; done ones after.
+		const sorted = [...this.tasks].sort((a, b) => Number(isDoneish(a)) - Number(isDoneish(b)) || Number(!onPath(b, running)) - Number(!onPath(a, running)));
+		for (const t of sorted) {
+			const state = t.mark?.state ?? "open";
+			const label = `${t.task.name}${t.task.path ? `, ${t.task.path}` : ""}. ${state === "done" ? "Done. Enter undoes it." : state === "skipped" ? "Not today. Enter undoes it." : "Enter ticks it."}`;
+			const el = row(
+				`task-${t.task.name}`,
+				label,
+				() => void setTaskState(this.plugin, t.task, state === "open" ? "tick" : "untick", date),
+				(at) => {
+					const m = new Menu();
+					if (state !== "skipped") m.addItem((i) => i.setTitle("Not today").setIcon("circle-slash").onClick(() => void setTaskState(this.plugin, t.task, "skip", date)));
+					if (t.task.path) m.addItem((i) => i.setTitle(`Start ${t.task.path}`).setIcon("play").onClick(() => void this.plugin.startPath(t.task.path, 0, { undo: true })));
+					m.showAtPosition(at);
+				},
+			);
+			if (state !== "open") el.addClass("is-done");
+			const inner = el.createDiv({ cls: "tree-item-inner" });
+			const box2 = inner.createEl("input", { cls: "task-list-item-checkbox", attr: { type: "checkbox", tabindex: "-1", "aria-hidden": "true" } });
+			box2.checked = state === "done";
+			box2.addEventListener("click", (ev) => ev.preventDefault());
+			if (t.task.path) dot(inner, t.task.path, rows);
+			inner.createSpan({ text: t.task.name });
+		}
+		// Funnel counts: "Dials 42 › Pitches 9 › Booked 1"; a step's click adds one.
+		for (const f of this.funnels) {
+			const el = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self hours-focus-row hours-funnel" });
+			const inner = el.createDiv({ cls: "tree-item-inner" });
+			dot(inner, f.path, rows);
+			f.steps.forEach((s, i) => {
+				if (i) inner.createSpan({ cls: "hours-funnel-sep", text: " › " });
+				const b = inner.createSpan({ cls: "hours-funnel-step is-clickable", text: `${s} ${f.values[i] ?? 0}`, attr: { role: "button", tabindex: "0", "aria-label": `${f.path} ${s}: ${f.values[i] ?? 0}. Enter adds one.`, "data-hours-focus": `funnel-${f.path}-${s}` } });
+				const bump = (by: number) => void bumpStep(this.plugin, date, f.path, s, by);
+				b.addEventListener("click", () => bump(1));
+				b.addEventListener("keydown", (ev) => {
+					if (ev.key === "Enter" || ev.key === " ") {
+						ev.preventDefault();
+						bump(1);
+					} else if (ev.key === "Backspace" || ev.key === "Delete") {
+						ev.preventDefault();
+						bump(-1);
+					}
+				});
+				onMenu(b, (at) => {
+					const m = new Menu();
+					m.addItem((i) => i.setTitle("Take one off").setIcon("minus").onClick(() => bump(-1)));
+					m.showAtPosition(at);
+				});
+			});
 		}
 	}
 
@@ -835,6 +936,7 @@ export class TodayView extends ItemView {
 
 		// Slot 3. Recents: one tap switches (with Undo in a notice).
 		const b = this.restEl;
+		this.focusSection(b, day.date, run?.shown ?? null);
 		this.planSection(b, day, rows);
 		const list = recents.filter((p) => !run || keyOf(p) !== keyOf(run.shown)).slice(0, 5);
 		if (list.length) {
@@ -934,4 +1036,12 @@ function noteRow(parent: HTMLElement): HTMLElement {
 		if (input && ev.target !== input) input.focus();
 	});
 	return row;
+}
+
+function isDoneish(t: TaskNow): boolean {
+	return t.mark?.state === "done" || t.mark?.state === "skipped";
+}
+
+function onPath(t: TaskNow, running: string | null): boolean {
+	return !!running && !!t.task.path && keyOf(t.task.path) === keyOf(running);
 }
