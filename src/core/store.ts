@@ -18,7 +18,7 @@ import { DEFAULT_SHARED, SHARED_PATH, awakeOn, emptyRow, logicalDate, minKeep, n
 import { isOffPath, offerable } from "./offClock";
 import { addRange } from "./weekRules";
 import { logicalDays, logicalPoint, startMinute } from "./dayStart";
-import { checkWrite, isRefusal } from "./safety";
+import { checkWrite, isRefusal, UnsafeWriteError } from "./safety";
 import { Lines } from "./text";
 import { parse as parseTasks, type DailyTask } from "./dailyTasks";
 import { parse as parseAims, type Aim } from "./aims";
@@ -27,8 +27,8 @@ import { addDays, DAY, daysBetween, minuteOf, ymd } from "./time";
 export interface Io {
 	/** The text of a file, or null when it does not exist. */
 	read(path: string): Promise<string | null>;
-	/** Changes an existing file from a fresh read. */
-	process(path: string, fn: (text: string) => string): Promise<void>;
+	/** Changes an existing file from a fresh read. `allowed` (old, new), when given, is the check in place of keep-their-text. */
+	process(path: string, fn: (text: string) => string, allowed?: (old: string, next: string) => boolean): Promise<void>;
 	/** Makes a file (and its folders). */
 	create(path: string, text: string): Promise<void>;
 	/** Markdown files at or under a folder ("" = the whole vault). */
@@ -162,6 +162,7 @@ export class TimeStore {
 	 * its encoding is checked). Front matter keys count as ours only with our prefix. A refused write is logged
 	 * (no Notice: the caller decides what the person sees) and throws, with the file as it was.
 	 */
+	/** The vault, with every write checked; process may take its own check in place of the keep-their-text one. */
 	private io: Required<Omit<Io, "readHidden" | "createHidden" | "writeHidden">>;
 	private memo: Memo;
 
@@ -174,7 +175,7 @@ export class TimeStore {
 				if (t !== null) this.noteRead(path, t);
 				return t;
 			},
-			process: async (path, fn) => {
+			process: async (path, fn, allowed?: (old: string, next: string) => boolean) => {
 				let merged = -1;
 				let memo: Before | null = null;
 				try {
@@ -184,7 +185,11 @@ export class TimeStore {
 						merged = r ? r.entries : -1;
 						this.lastMerge = merged;
 						const next = fn(r ? r.text : t);
-						checkWrite(path, t, next, path === SHARED_PATH ? null : (k) => this.ownKey(k));
+						// A write with its own check (a task tick, the one thing's keys) may change only what that check allows.
+						if (allowed && next !== t) {
+							checkWrite(path, t, next, null);
+							if (!allowed(t, next)) throw new UnsafeWriteError(`Hours did not change ${path}: the change would have touched your own text.`);
+						} else checkWrite(path, t, next, path === SHARED_PATH ? null : (k) => this.ownKey(k));
 						if (this.tracked(path)) {
 							// A change from outside since the last look (a pull) is now taken in: the merged lines are
 							// what both devices share. Our own change moves only `mine`.
@@ -193,7 +198,7 @@ export class TimeStore {
 							memo = { base: outside || !m ? timeLines(r ? r.text : t) : m.base, mine: timeLines(next) };
 						}
 						return next;
-					});
+					}, allowed);
 					if (memo) this.memo.set(path, memo);
 					if (merged >= 0) this.env.onConflictMerged?.(path, merged);
 				} catch (e) {
@@ -298,11 +303,15 @@ export class TimeStore {
 		return this.io.read(this.dailyPathFor(date));
 	}
 
-	/** Changes a date's daily note as text, making it from the template when missing. False when it cannot be made. */
-	async editNote(date: string, fn: (text: string) => string): Promise<boolean> {
+	/**
+	 * Changes a date's daily note as text, making it from the template when missing. False when it cannot be made.
+	 * `allowed` (old, new) is the check for this kind of change (onlyTaskLinesChanged, onlyKeysChanged), as the phone's
+	 * NoteEdit; without it only Hours' own lines and number keys may change.
+	 */
+	async editNote(date: string, fn: (text: string) => string, allowed?: (old: string, next: string) => boolean): Promise<boolean> {
 		const path = await this.ensureDaily(date);
 		if (!path) return false;
-		await this.serial(() => this.io.process(path, fn));
+		await this.serial(() => this.io.process(path, fn, allowed));
 		return true;
 	}
 	/** The settings file was there at the last read. */

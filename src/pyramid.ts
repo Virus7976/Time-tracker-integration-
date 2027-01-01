@@ -7,12 +7,13 @@
 import { Notice } from "obsidian";
 import { aim, aimOf, editStep, nextStep, setAim as writeAim, type Aim } from "./core/aims";
 import { dailyTask, dueOn, key as taskKey, setTask, type DailyTask } from "./core/dailyTasks";
-import { add as addCount, readSteps, setSteps, splitSteps, values as countValues } from "./core/funnel";
-import { oneThing, read as readOneThing, write as writeOneThing, type OneThing } from "./core/oneThing";
+import { add as addCount, readSteps, setSteps, splitSteps, stepKey, values as countValues } from "./core/funnel";
+import { onlyKeysChanged } from "./core/frontmatter";
+import { KEYS as ONE_THING_KEYS, oneThing, read as readOneThing, write as writeOneThing, type OneThing } from "./core/oneThing";
 import { cleanPath, isUnder, keyOf, leafOf } from "./core/paths";
 import { changedAims, movePath, oneThingSuggestions } from "./core/pyramidView";
 import { emptyRow, isDayOff, weekStartDay } from "./core/shared";
-import { apply, EMOJI, fromTasksPlugin, read as readMarks, type TaskFormat, type TaskMark, type TaskOp } from "./core/taskBlock";
+import { apply, EMOJI, fromTasksPlugin, onlyTaskLinesChanged, read as readMarks, type TaskFormat, type TaskMark, type TaskOp } from "./core/taskBlock";
 import { addDays, weekStartOf } from "./core/time";
 import { askText, pickOne, type Choice } from "./ui";
 import type HoursPlugin from "./main";
@@ -48,13 +49,23 @@ export async function setTaskState(plugin: HoursPlugin, task: DailyTask, op: Tas
 	const store = plugin.store;
 	const fmt = await taskFormat(plugin);
 	const due = dueOn(store.tasks, date, (d) => isDayOff(store.shared, d));
-	const ok = await store.editNote(date, (t) => apply(t, task, op, date, fmt, due.length ? due : [task]));
+	// What it was, so Undo puts back exactly that (a done task unticked by mistake is done again).
+	const was = readMarks((await store.noteText(date).catch(() => null)) ?? "", [task], fmt).get(taskKey(task.name))?.state ?? "open";
+	let ok: boolean;
+	try {
+		// Only the task lines may change, as on the phone (TaskBlock.onlyTaskLinesChanged).
+		ok = await store.editNote(date, (t) => apply(t, task, op, date, fmt, due.length ? due : [task]), onlyTaskLinesChanged);
+	} catch (e) {
+		new Notice(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
+		return;
+	}
 	if (!ok) {
 		new Notice("No daily note for that day, and it could not be made.");
 		return;
 	}
 	plugin.changed();
-	if (undo) plugin.undoNotice(op === "tick" ? `Done: ${task.name}.` : op === "skip" ? `Not today: ${task.name}.` : `Not done: ${task.name}.`, () => setTaskState(plugin, task, "untick", date, false));
+	const back: TaskOp = was === "done" ? "tick" : was === "skipped" ? "skip" : "untick";
+	if (undo && back !== op) plugin.undoNotice(op === "tick" ? `Done: ${task.name}.` : op === "skip" ? `Not today: ${task.name}.` : `Not done: ${task.name}.`, () => setTaskState(plugin, task, back, date, false));
 }
 
 /** Adds a daily task, on a path or not. */
@@ -203,9 +214,17 @@ export async function oneThingOn(plugin: HoursPlugin, date: string): Promise<One
 }
 
 export async function saveOneThing(plugin: HoursPlugin, date: string, o: OneThing): Promise<void> {
-	await plugin.store.editNote(date, (t) => writeOneThing(t, o));
+	try {
+		// Only the one thing's own keys may change (the phone's DayNote.onlyKeysChanged with OneThings.KEYS).
+		await plugin.store.editNote(date, (t) => writeOneThing(t, o), (a, b) => onlyKeysChanged(a, b, ONE_THING_KEYS_SET));
+	} catch (e) {
+		new Notice(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
+		return;
+	}
 	plugin.changed();
 }
+
+const ONE_THING_KEYS_SET = new Set(ONE_THING_KEYS);
 
 type OneChoice = { kind: "set"; text: string; path: string } | { kind: "done" } | { kind: "clear" };
 
@@ -233,7 +252,7 @@ export async function askOneThing(plugin: HoursPlugin, date: string): Promise<vo
 		choices.push({ label: was.text, detail: "The one thing now", value: { kind: "set", text: was.text, path: was.path } });
 		if (isToday) choices.push({ label: was.done === "yes" ? "Open it again" : "Mark done", value: { kind: "done" } });
 	}
-	for (const o of ideas) if (o.text.trim() && taskKey(o.text) !== taskKey(was.text)) choices.push({ label: o.text, detail: o.path && (leafOf(o.path) || o.path) !== o.text ? o.path : keyOf(o.text) === keyOf(yesterday.text) ? "Yesterday's, not done" : "Suggested", value: { kind: "set", text: o.text, path: o.path } });
+	for (const o of ideas) if (o.text.trim() && taskKey(o.text) !== taskKey(was.text)) choices.push({ label: o.text, detail: o.why, value: { kind: "set", text: o.text, path: o.path } });
 	if (was.text.trim()) choices.push({ label: "Clear", value: { kind: "clear" } });
 	const picked = await pickOne(plugin.app, {
 		placeholder: isToday ? "If one thing gets done, what would make it a good day?" : "Tomorrow's one thing",
@@ -246,7 +265,9 @@ export async function askOneThing(plugin: HoursPlugin, date: string): Promise<vo
 	if (picked.kind === "done") return saveOneThing(plugin, date, { ...was, done: was.done === "yes" ? null : "yes" });
 	const words = picked.text.trim();
 	const path = picked.path || pathFor(words) || (taskKey(words) === taskKey(was.text) ? was.path : "");
-	await saveOneThing(plugin, date, { ...was, text: words, path });
+	// A new one thing starts open; the same one keeps how it went.
+	const same = taskKey(words) === taskKey(was.text);
+	await saveOneThing(plugin, date, { ...was, text: words, path, ...(same ? {} : { done: null, inTheWay: "" }) });
 	// A path linked: its first block that day becomes critical, so the plan protects it.
 	if (path) {
 		const day = await plugin.readPlan(date).catch(() => []);
@@ -275,6 +296,11 @@ export async function funnelsOn(plugin: HoursPlugin, date: string): Promise<{ pa
 
 /** +1 (or -1) on one step of a path's funnel in a date's note. */
 export async function bumpStep(plugin: HoursPlugin, date: string, path: string, step: string, by: number): Promise<void> {
-	await plugin.store.editNote(date, (t) => addCount(t, path, step, by));
+	try {
+		await plugin.store.editNote(date, (t) => addCount(t, path, step, by), (a, b) => onlyKeysChanged(a, b, new Set([stepKey(path, step)])));
+	} catch (e) {
+		new Notice(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
+		return;
+	}
 	plugin.changed();
 }

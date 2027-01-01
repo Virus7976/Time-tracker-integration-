@@ -45,3 +45,39 @@ test("pyramid: tasks go into the settings note and ticks into the daily note", a
 	const note = v.get("Daily/2027-01-11.md")!;
 	assert.equal(read(note, [task]).get("make bed")?.state, "done");
 });
+
+test("pyramid: ticks, Not today, the one thing and funnel counts change notes that already hold them", async () => {
+	const { onlyTaskLinesChanged } = await import("../src/core/taskBlock");
+	const { onlyKeysChanged } = await import("../src/core/frontmatter");
+	const { KEYS, write: writeOne, oneThing } = await import("../src/core/oneThing");
+	const { add, stepKey } = await import("../src/core/funnel");
+	const day = "---\ntags: daily\none-thing: Finish the lab\njob-hunt-applied: 1\n---\n# Today\n- [ ] Call dentist 📅 2027-01-11 ⏫ #health ^dent1\n";
+	const v = new MemVault({ ".obsidian/daily-notes.json": DAILY_JSON, "Templates/Daily Note Template.md": "# Time\n", [SHARED_PATH]: "---\ntotals-writer: desk\n---\n\n## Paths\n", "Daily/2027-01-11.md": day });
+	const s = makeStore(v, new Clock("2027-01-11 09:00"));
+	await s.loadShared();
+	const bed = dailyTask("Make bed"), read2 = dailyTask("Read");
+	const due = [bed, read2];
+	const tick = (t: typeof bed, op: "tick" | "untick" | "skip") => s.editNote("2027-01-11", (x) => apply(x, t, op, "2027-01-11", undefined, due), onlyTaskLinesChanged);
+	await tick(bed, "tick");
+	// The block is there now: without the task check, changing its lines is refused as "your own text".
+	await assert.rejects(s.editNote("2027-01-11", (x) => apply(x, read2, "skip", "2027-01-11", undefined, due)));
+	await tick(read2, "skip");
+	await tick(bed, "untick");
+	await tick(bed, "tick");
+	const n = v.get("Daily/2027-01-11.md")!;
+	assert.equal(read(n, due).get("make bed")?.state, "done");
+	assert.equal(read(n, due).get("read")?.state, "skipped");
+	assert.ok(n.includes("- [ ] Call dentist 📅 2027-01-11 ⏫ #health ^dent1"), "the person's task keeps every field");
+	// The one thing changes from one text to another; only its keys.
+	const keys = new Set(KEYS);
+	await s.editNote("2027-01-11", (x) => writeOne(x, oneThing({ text: "Apply to the U of A", done: "partly" })), (a, b) => onlyKeysChanged(a, b, keys));
+	assert.match(v.get("Daily/2027-01-11.md")!, /one-thing: Apply to the U of A/);
+	// A funnel count goes from 1 to 2.
+	await s.editNote("2027-01-11", (x) => add(x, "Job hunt", "Applied", 1), (a, b) => onlyKeysChanged(a, b, new Set([stepKey("Job hunt", "Applied")])));
+	assert.match(v.get("Daily/2027-01-11.md")!, /job-hunt-applied: 2/);
+	// The check still refuses a change outside what it allows.
+	await assert.rejects(s.editNote("2027-01-11", (x) => x.replace("Call dentist", "Call mum"), onlyTaskLinesChanged));
+	assert.ok(onlyKeysChanged("---\na: 1\nb: x\n---\nbody\n", "---\na: 2\nb: x\n---\nbody\n", new Set(["a"])));
+	assert.ok(!onlyKeysChanged("---\na: 1\nb: x\n---\nbody\n", "---\na: 2\nb: y\n---\nbody\n", new Set(["a"])));
+	assert.ok(!onlyKeysChanged("---\na: 1\n---\nbody\n", "---\na: 2\n---\nbody!\n", new Set(["a"])));
+});

@@ -189,3 +189,20 @@ export function keysOf(l: Lines): string[] {
 	}
 	return out;
 }
+
+/**
+ * True when next differs from old only in the front matter keys given (added, changed or taken away): every other
+ * key keeps its value and every line after the front matter stays as it was. ObsiTime's DayNote.onlyKeysChanged.
+ */
+export function onlyKeysChanged(old: string, next: string, keys: Set<string>): boolean {
+	const body = (t: string) => {
+		const l = new Lines(t);
+		const r = fmRange(l);
+		return l.lines.slice(r === null ? 0 : r[1] + 1).join("\n");
+	};
+	const others = (t: string) => {
+		const f = readFrontmatter(t);
+		return JSON.stringify(Object.keys(f).filter((k) => !keys.has(k)).sort().map((k) => [k, f[k]]));
+	};
+	return body(old) === body(next) && others(old) === others(next);
+}

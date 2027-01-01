@@ -1,7 +1,7 @@
 import { moment, normalizePath, TFile, TFolder, type App } from "obsidian";
 import type { DateFormatter } from "./core/dateFormat";
 import { dailyConfig, type DailyConfig } from "./core/daily";
-import { checkWrite } from "./core/safety";
+import { checkWrite, UnsafeWriteError } from "./core/safety";
 import { RecentWrites } from "./core/ask";
 import { SHARED_PATH } from "./core/shared";
 import type { Before } from "./core/conflict";
@@ -46,7 +46,8 @@ export class VaultIo implements Io {
 		return f ? this.app.vault.cachedRead(f) : null;
 	}
 
-	async process(path: string, fn: (text: string) => string): Promise<void> {
+	/** `allowed` (old, new): the caller's own check for this kind of change, in place of the keep-their-text one. */
+	async process(path: string, fn: (text: string) => string, allowed?: (old: string, next: string) => boolean): Promise<void> {
 		const f = this.file(path);
 		if (!f) throw new Error(`Missing ${path}`);
 		const p = f.path;
@@ -55,7 +56,10 @@ export class VaultIo implements Io {
 		this.recent.mark(p, Date.now());
 		await this.app.vault.process(f, (t) => {
 			const next = fn(t);
-			checkWrite(p, t, next, p === SHARED_PATH ? null : undefined);
+			if (allowed && next !== t) {
+				checkWrite(p, t, next, null);
+				if (!allowed(t, next)) throw new UnsafeWriteError(`Hours did not change ${p}: the change would have touched your own text.`);
+			} else checkWrite(p, t, next, p === SHARED_PATH ? null : undefined);
 			changed = next !== t;
 			return next;
 		});
