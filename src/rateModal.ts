@@ -7,7 +7,7 @@ import { Modal, Notice, setIcon } from "obsidian";
 import { doneMinutes, planScore, type PlanItem } from "./core/plan";
 import { isOffPath } from "./core/offClock";
 import { detailsKey, detailsModeOf, keepRecent, mergeReply, missingDetails } from "./core/details";
-import type { MissedBlock } from "./core/learned";
+import { missedBlocks } from "./core/dayReview";
 import { autoDone, IN_THE_WAY, isSet } from "./core/oneThing";
 import { key as taskKey } from "./core/dailyTasks";
 import { oneThingOn, saveOneThing, setTaskState, tasksOn, tryNext, type TaskNow } from "./pyramid";
@@ -152,7 +152,9 @@ export class RateModal extends Modal {
 		}
 
 		// One setup offer at most, from what your days show: Yes sets it, Not now is a No (here and on the phone).
-		const missed: MissedBlock[] = plan.filter((p) => doneMinutes(p, day, store.rowMap()) * 2 < p.end - p.start).map((p) => ({ start: p.start, end: p.end, path: p.path }));
+		// Only a missed block (not kept, not moved, over by now) asks "Cleaning filled Daily tasks", as on the phone.
+		const rowMap = store.rowMap();
+		const missed = missedBlocks(plan, day, this.date === today ? store.todayPoint().minute : null, rowMap, (p) => isOffPath(p, rowMap));
 		const offer = this.date === today ? await this.plugin.setupOffer(day, missed).catch(() => null) : null;
 		if (offer) {
 			const row = el.createDiv({ cls: "hours-rate-offer setting-item" });
