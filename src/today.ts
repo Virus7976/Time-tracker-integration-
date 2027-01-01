@@ -7,6 +7,7 @@
  * it?" for what just ended, then the rest (recents, today's bar and entries, tags). A redraw rebuilds the
  * first and last; the question keeps its own box, so what is typed there and its time-out live through it.
  */
+import { isAlongside, runMinutes } from "./core/alongside";
 import { rateMinute } from "./core/shared";
 import { Component, ItemView, Menu, setIcon, type WorkspaceLeaf } from "obsidian";
 import { Ask, type AskEnd } from "./ask";
@@ -406,7 +407,7 @@ export class TodayView extends ItemView {
 	 * some. Click one for the fixes the phone offers: keep one whole, or join them.
 	 */
 	private overlapsSection(parent: HTMLElement, day: Day) {
-		const list = findOverlaps(day);
+		const list = findOverlaps(day, undefined, (p) => isAlongside(p, this.plugin.store.rowMap()));
 		if (!list.length) return;
 		const box = this.section(parent, "overlaps", "Overlaps", String(list.length));
 		for (const o of list) {
@@ -810,6 +811,23 @@ export class TodayView extends ItemView {
 				if (ev.key === "Enter" || ev.key === " ") {
 					ev.preventDefault();
 					go();
+				}
+			});
+		}
+		// Alongside paths: each its own row, with how long it has run. Enter or a click stops it.
+		const cal = store.nowPoint();
+		for (const a of this.plugin.prefs.alongRuns) {
+			const row = now.createDiv({ cls: "tree-item-self is-clickable hours-now-along", attr: { role: "button", tabindex: "0", "aria-label": `${a.path} alongside, ${duration(runMinutes(a, cal.date, cal.minute))}. Enter stops it.`, "data-hours-focus": `along-${a.path}`, "data-sidebar-jump-label": a.path, "data-sidebar-jump-row": "" } });
+			const inner = row.createDiv({ cls: "tree-item-inner" });
+			dot(inner, a.path, rows);
+			pathText(inner, a.path, "hours-now-path");
+			row.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: `${duration(runMinutes(a, cal.date, cal.minute))} · Stop` });
+			const stop = () => void this.plugin.stopAlongside(a.path);
+			row.addEventListener("click", stop);
+			row.addEventListener("keydown", (ev) => {
+				if (ev.key === "Enter" || ev.key === " ") {
+					ev.preventDefault();
+					stop();
 				}
 			});
 		}

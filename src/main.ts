@@ -13,7 +13,8 @@ import { summaryMarkdown } from "./core/summary";
 import { filterDay } from "./core/blockOptions";
 import { blockSource, dayLines, keepFor, spanOf, summaryTitle, withDays, type InsertPick } from "./core/insert";
 import { FindPicker, InsertPicker, putBlock } from "./insert";
-import { askAfter, breakAfterMinutes, isAwakeAt, isDayOff, rateMinute, rateOf, rateText, SHARED_PATH, weekStartDay } from "./core/shared";
+import { type AlongDone, type AlongRun, findRun, isAlongside, runMinutes, stopRun, writable } from "./core/alongside";
+import { askAfter, breakAfterMinutes, isAwakeAt, isDayOff, minKeep, rateMinute, rateOf, rateText, SHARED_PATH, weekStartDay } from "./core/shared";
 import { breakDueAt, spansOf, stretchStart } from "./core/breakNudge";
 import { offDayWords, weekdayName, weekEnd } from "./core/weekRules";
 import { startMinute } from "./core/dayStart";
@@ -68,6 +69,10 @@ export interface Prefs extends NudgePrefs {
 	weekStart: number;
 	/** The old weekStart has been moved into the shared settings. */
 	weekStartMoved: boolean;
+	/** Alongside paths running on this device (a podcast while you work): written when they stop. */
+	alongRuns: AlongRun[];
+	/** Finished alongside runs waiting for the running entry that started before them to end. */
+	alongDone: AlongDone[];
 	/** Commit and push with Obsidian Git after every change Hours makes. Does nothing without Obsidian Git. */
 	syncAfterTimer: boolean;
 	/** Where the Windows task switcher was last saved, so it can be kept up to date ("" = never saved). */
@@ -77,7 +82,7 @@ export interface Prefs extends NudgePrefs {
 	reviewRange: ReviewRange;
 }
 
-export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, planOpensIn: "list", weekStart: 1, weekStartMoved: false, syncAfterTimer: true, switcherPath: "", ...DEFAULT_REVIEW, ...DEFAULT_NUDGE };
+export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, planOpensIn: "list", weekStart: 1, weekStartMoved: false, alongRuns: [], alongDone: [], syncAfterTimer: true, switcherPath: "", ...DEFAULT_REVIEW, ...DEFAULT_NUDGE };
 
 function fitPrefs(raw: unknown): Prefs {
 	const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -88,6 +93,8 @@ function fitPrefs(raw: unknown): Prefs {
 		planOpensIn: o["planOpensIn"] === "search" ? "search" : "list",
 		weekStart: o["weekStart"] === 0 ? 0 : 1,
 		weekStartMoved: o["weekStartMoved"] === true,
+		alongRuns: Array.isArray(o["alongRuns"]) ? (o["alongRuns"] as AlongRun[]).filter((r) => r && typeof r.path === "string" && isYmd(String(r.date)) && Number.isFinite(r.start)) : [],
+		alongDone: Array.isArray(o["alongDone"]) ? (o["alongDone"] as AlongDone[]).filter((r) => r && typeof r.path === "string" && isYmd(String(r.date)) && r.end > r.start) : [],
 		syncAfterTimer: typeof o["syncAfterTimer"] === "boolean" ? o["syncAfterTimer"] : DEFAULT_PREFS.syncAfterTimer,
 		switcherPath: typeof o["switcherPath"] === "string" ? o["switcherPath"] : DEFAULT_PREFS.switcherPath,
 		...fitReview(o),
@@ -495,16 +502,23 @@ export default class HoursPlugin extends Plugin {
 
 	private drawStatus() {
 		const r = this.running;
-		if (!r || !this.prefs.statusBar) {
+		const along = this.prefs.alongRuns;
+		if ((!r && !along.length) || !this.prefs.statusBar) {
 			this.statusEl.hide();
 			return;
 		}
 		this.statusEl.empty();
 		this.statusEl.show();
+		if (!r) {
+			// Only alongside paths run: their names, and the right-click stops them.
+			this.statusEl.createSpan({ cls: "hours-status-path", text: along.map((a) => a.path).join(", ") });
+			this.statusEl.setAttr("aria-label", `${along.map((a) => a.path).join(", ")} alongside\nRight-click to stop.`);
+			return;
+		}
 		const d = this.statusEl.createSpan({ cls: "hours-dot hours-status-dot" });
 		paintPath(d, r.shown, this.store.rowMap());
 		void this.drawDayRing(d);
-		this.statusEl.createSpan({ cls: "hours-status-path", text: r.shown });
+		this.statusEl.createSpan({ cls: "hours-status-path", text: along.length ? `${r.shown} + ${along.map((a) => a.path).join(", ")}` : r.shown });
 		this.statusEl.createSpan({ cls: "hours-status-time" });
 		this.drawStatusTime();
 		this.statusEl.toggleClass("is-long", this.runLong);
@@ -523,7 +537,7 @@ export default class HoursPlugin extends Plugin {
 		if (now.date !== day.date) return null;
 		const cal = this.store.nowPoint();
 		if (!isAwakeAt(s, cal.date, cal.minute)) return null;
-		const from = stretchStart(spansOf(day, (e) => isOffEntry(e, rows), (p) => !!rows.get(keyOf(p))?.alongside), now.minute);
+		const from = stretchStart(spansOf(day, (e) => isOffEntry(e, rows), (p) => isAlongside(p, rows)), now.minute);
 		const due = breakDueAt(from, after);
 		if (from === null || due === null || now.minute < due) return null;
 		return `${duration(now.minute - from)} without a break`;
@@ -537,6 +551,8 @@ export default class HoursPlugin extends Plugin {
 		const u = this.usualRun?.key === `${r.id}|${r.shown}` ? this.usualRun.u : null;
 		const lines = [r.shown, `Since ${shownTime(r.start)}${u ? ` · ${lengthWords(u)}` : ""}${day ? ` · today ${duration(day.total)}` : ""}`];
 		if (this.runLong) lines.push("Longer than usual");
+		const cal = this.store.nowPoint();
+		for (const a of this.prefs.alongRuns) lines.push(`${a.path} alongside · ${duration(runMinutes(a, cal.date, cal.minute))}`);
 		// Break reminder: after `break-after` minutes tracking with no gap, in awake hours.
 		const brk = day ? this.breakLine(day) : null;
 		this.statusEl.querySelector(".hours-status-break")?.remove();
@@ -1026,6 +1042,8 @@ export default class HoursPlugin extends Plugin {
 	 * Starts a path, ending what runs. `undo`: a Notice offers to take it back for a few seconds.
 	 */
 	async startPath(path: string, ago = 0, o: { undo?: boolean } = {}) {
+		// Alongside: it runs with what runs, kept on this device until it stops.
+		if (isAlongside(path, this.store.rowMap())) return this.startAlongside(path, ago, o);
 		const before = this.startedAt;
 		this.reflecting = null;
 		const at = ago > 0 ? new Date(Date.now() - ago * 60000) : new Date();
@@ -1033,6 +1051,7 @@ export default class HoursPlugin extends Plugin {
 			const r = await this.store.start(path, at);
 			this.startedAt = ago > 0 ? null : { id: r.entry.id, ms: at.getTime() };
 			if (r.ended) this.maybeReflect(r.ended, before);
+			void this.flushAlongside();
 			if (o.undo) this.undoNotice(r.ended ? `Switched to ${r.entry.path}.` : `Started ${r.entry.path}.`, () => this.undoSwitch(r, before));
 		} catch (e) {
 			new Notice(`Could not start: ${e instanceof Error ? e.message : String(e)}`);
@@ -1058,10 +1077,74 @@ export default class HoursPlugin extends Plugin {
 		this.startedAt = before;
 	}
 
+	/** Starts an alongside path: what runs keeps running. */
+	async startAlongside(path: string, ago = 0, o: { undo?: boolean } = {}) {
+		const clean = cleanPath(path);
+		if (findRun(this.prefs.alongRuns, clean)) {
+			new Notice(`${clean} runs already.`);
+			return;
+		}
+		const at = new Date(Date.now() - Math.max(0, ago) * 60000);
+		const run: AlongRun = { path: clean, date: ymd(at), start: minuteOf(at) };
+		this.prefs.alongRuns = [...this.prefs.alongRuns, run];
+		await this.savePrefs();
+		this.changed();
+		if (o.undo)
+			this.undoNotice(`Started ${clean} alongside.`, async () => {
+				this.prefs.alongRuns = this.prefs.alongRuns.filter((r) => r !== run && keyOf(r.path) !== keyOf(clean));
+				await this.savePrefs();
+			});
+	}
+
+	/** Stops one alongside path: its entry is written with its own end (or waits for the run before it). */
+	async stopAlongside(path: string) {
+		const run = findRun(this.prefs.alongRuns, path);
+		if (!run) return;
+		const now = this.store.nowPoint();
+		this.prefs.alongRuns = this.prefs.alongRuns.filter((r) => r !== run);
+		const done = stopRun(run, now.date, now.minute, minKeep(this.store.shared));
+		if (done) this.prefs.alongDone = [...this.prefs.alongDone, done];
+		await this.savePrefs();
+		await this.flushAlongside();
+		new Notice(done ? `Stopped ${run.path} · ${duration(done.end - done.start)}.` : `Stopped ${run.path}. Too short to keep.`);
+		this.changed();
+	}
+
+	/** Writes finished alongside runs that may go in the notes now. */
+	async flushAlongside() {
+		if (!this.prefs.alongDone.length) return;
+		const run = await this.store.running().catch(() => null);
+		const left: AlongDone[] = [];
+		for (const d of this.prefs.alongDone) {
+			if (!writable(d, run?.date ?? null, run?.start ?? null)) {
+				left.push(d);
+				continue;
+			}
+			try {
+				await this.store.add(d.date, { start: d.start, end: d.end, path: d.path, rating: null, note: "" });
+			} catch {
+				left.push(d);
+			}
+		}
+		if (left.length === this.prefs.alongDone.length) return;
+		this.prefs.alongDone = left;
+		await this.savePrefs();
+	}
+
+	/** Stop for alongside paths: the one running, or a picker when there are more. */
+	async pickStopAlongside() {
+		const runs = this.prefs.alongRuns;
+		if (runs.length === 1) return this.stopAlongside(runs[0].path);
+		const now = this.store.nowPoint();
+		const path = await pickOne(this.app, { placeholder: "Stop which one?", enter: "stop it", choices: runs.map((r) => ({ label: r.path, detail: duration(runMinutes(r, now.date, now.minute)), value: r.path })) });
+		if (path) await this.stopAlongside(path);
+	}
+
 	async stopNow(at?: Date) {
 		const before = this.startedAt;
 		try {
 			const ended = await this.store.stop(at);
+			void this.flushAlongside();
 			if (ended) {
 				this.maybeReflect(ended, before, true);
 				this.undoNotice(`Stopped ${ended.shown} · ${duration(ended.min)}.`, async () => {
@@ -1578,6 +1661,9 @@ export default class HoursPlugin extends Plugin {
 			m.addItem((i) => i.setTitle("Add tag").setIcon("tag").onClick(() => void this.tagRunning()));
 			m.addSeparator();
 		}
+		// Alongside paths: each has its own Stop.
+		for (const a of this.prefs.alongRuns) m.addItem((i) => i.setTitle(`Stop ${a.path}`).setIcon("square").onClick(() => void this.stopAlongside(a.path)));
+		if (this.prefs.alongRuns.length) m.addSeparator();
 		m.addItem((i) => i.setTitle("Open today").setIcon("timer").onClick(() => void this.openToday()));
 		return m;
 	}
@@ -1796,6 +1882,15 @@ export default class HoursPlugin extends Plugin {
 		};
 		this.addCommand({ id: "switch", name: "Switch…", callback: () => this.pick() });
 		this.addCommand({ id: "stop", name: "Stop", checkCallback: whileRunning(() => void this.stopNow()) });
+		this.addCommand({
+			id: "stop-alongside",
+			name: "Stop a path that runs alongside",
+			checkCallback: (checking) => {
+				if (!this.prefs.alongRuns.length) return false;
+				if (!checking) void this.pickStopAlongside();
+				return true;
+			},
+		});
 		this.addCommand({ id: "note", name: "Add note", checkCallback: whileRunning(() => void this.noteRunning()) });
 		this.addCommand({ id: "tag", name: "Add tag", checkCallback: whileRunning(() => void this.tagRunning()) });
 		this.addCommand({ id: "resume", name: "Resume last", checkCallback: (checking) => {

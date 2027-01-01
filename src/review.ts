@@ -7,6 +7,7 @@
  * file groups (folding tree rows, a flair at the end); the list keeps to the note width when "Readable
  * line length" is on.
  */
+import { alongsideLine, isAlongside } from "./core/alongside";
 import { AbstractInputSuggest, Component, ItemView, Menu, Notice, prepareFuzzySearch, setIcon, setTooltip, type App, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { filterDay } from "./core/blockOptions";
 import { compareRanges, compareWords, priorName, priorOf, signed, type Range as Span } from "./core/compare";
@@ -669,7 +670,8 @@ export class ReviewView extends ItemView {
 		const rowsMap = this.plugin.store.rowMap();
 		// Money only when some path has a Rate.
 		const money = moneyAny(rowsMap.values()) ? amount(byPath(days, rowsMap), rowsMap, reviewStep) : 0;
-		this.showCount(`${duration(s.total)} tracked${money > 0 ? ` · ${formatMoney(money)} earned` : ""}`);
+		const along = alongsideLine(days, (p) => isAlongside(p, rowsMap));
+		this.showCount(`${duration(s.total)} tracked${money > 0 ? ` · ${formatMoney(money)} earned` : ""}${along ? ` · ${along}` : ""}`);
 		if (!filtering) void this.compare(days, from, to, s.total, gen);
 		totalsTree(this.body, s.rolled, s.names, {
 			step: reviewStep,
@@ -789,7 +791,7 @@ export class ReviewView extends ItemView {
 
 	/** Entries that claim the same minutes in these days, with the fixes; "Join all" when one stretch was tracked twice more than once. */
 	private overlaps(days: Day[]) {
-		const list: Overlap[] = days.flatMap((d) => findOverlaps(d));
+		const list: Overlap[] = days.flatMap((d) => findOverlaps(d, undefined, (p) => isAlongside(p, this.plugin.store.rowMap())));
 		if (!list.length) return;
 		const box = this.body.createDiv({ cls: "hours-overlaps" });
 		const table = box.createDiv({ cls: "hours-table hours-cols-gaps" }).createDiv({ cls: "bases-table-container" });

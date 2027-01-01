@@ -5,7 +5,7 @@
  */
 import type { Day, DayEntry } from "./day";
 import { keyOf, leafOf } from "./paths";
-import { hhmm } from "./time";
+import { DAY, daysBetween, hhmm } from "./time";
 
 export interface Overlap {
 	a: DayEntry;
@@ -25,15 +25,21 @@ export type Trim =
 	/** The kept one sits inside the other: it keeps up to cutFrom, and a copy runs again from cutTo. */
 	| { kind: "cut"; other: DayEntry; cutFrom: number; cutTo: number };
 
-/** Every pair of the day's own entries that share at least `min` minutes, earliest first. */
-export function findOverlaps(day: Day, min = MIN_OVERLAP): Overlap[] {
-	const es = day.entries.filter((e) => e.until > e.start).sort((x, y) => x.start - y.start || x.id.localeCompare(y.id));
+/**
+ * Every pair of the day's own entries that share at least `min` minutes, earliest first. A pair where either path runs
+ * alongside others (a podcast on the drive) is not an overlap; the same path twice still is. Entries of the next date (a day that starts at 04:00)
+ * compare in minutes of the day's own date.
+ */
+export function findOverlaps(day: Day, min = MIN_OVERLAP, alongside: (path: string) => boolean = () => false): Overlap[] {
+	const at = (e: DayEntry) => daysBetween(day.date, e.date) * DAY;
+	const es = day.entries.filter((e) => e.until > e.start).sort((x, y) => x.start + at(x) - (y.start + at(y)) || x.id.localeCompare(y.id));
 	const out: Overlap[] = [];
 	for (let i = 0; i < es.length; i++)
 		for (let j = i + 1; j < es.length; j++) {
 			const a = es[i], b = es[j];
-			if (b.start >= a.until) break;
-			const from = Math.max(a.start, b.start), to = Math.min(a.until, b.until);
+			if (b.start + at(b) >= a.until + at(a)) break;
+			if (keyOf(a.shown) !== keyOf(b.shown) && (alongside(a.shown) || alongside(b.shown))) continue;
+			const from = Math.max(a.start + at(a), b.start + at(b)), to = Math.min(a.until + at(a), b.until + at(b));
 			if (to - from >= min) out.push({ a, b, from, to });
 		}
 	return out;

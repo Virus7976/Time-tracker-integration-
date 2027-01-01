@@ -8,6 +8,7 @@
  *
  * Everything returned is plain data (numbers in minutes, dates as "YYYY-MM-DD").
  */
+import { isAlongside } from "./core/alongside";
 import { sumDays, type Day, type DayEntry } from "./core/day";
 import { goalsProgress, goalWords } from "./core/goals";
 import { findOverlaps } from "./core/overlaps";
@@ -140,6 +141,6 @@ export class HoursApi {
 	/** Entries of a day that claim the same minutes, as "HH:MM" from and to with both entries. */
 	async overlaps(date?: unknown): Promise<{ from: string; to: string; minutes: number; a: ApiEntry; b: ApiEntry }[]> {
 		const day = await this.plugin.store.day(toDate(date, this.today));
-		return findOverlaps(day).map((o) => ({ from: hhmm(o.from), to: hhmm(o.to), minutes: o.to - o.from, a: entryOut(o.a), b: entryOut(o.b) }));
+		return findOverlaps(day, undefined, (p) => isAlongside(p, this.plugin.store.rowMap())).map((o) => ({ from: hhmm(o.from), to: hhmm(o.to), minutes: o.to - o.from, a: entryOut(o.a), b: entryOut(o.b) }));
 	}
 }
