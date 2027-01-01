@@ -14,12 +14,13 @@ import { filterDay } from "./core/blockOptions";
 import { blockSource, dayLines, keepFor, spanOf, summaryTitle, withDays, type InsertPick } from "./core/insert";
 import { FindPicker, InsertPicker, putBlock } from "./insert";
 import { type AlongDone, type AlongRun, findRun, isAlongside, runMinutes, stopRun, writable } from "./core/alongside";
-import { askAfter, breakAfterMinutes, isAwakeAt, isDayOff, minKeep, rateMinute, rateOf, rateText, SHARED_PATH, weekStartDay } from "./core/shared";
+import { askAfter, breakAfterMinutes, declineOffer, hasDeclined, isAwakeAt, isDayOff, minKeep, rateMinute, type Shared, rateOf, rateText, SHARED_PATH, weekStartDay } from "./core/shared";
 import { breakDueAt, spansOf, stretchStart } from "./core/breakNudge";
 import { offDayWords, weekdayName, weekEnd } from "./core/weekRules";
 import { startMinute } from "./core/dayStart";
 import { rateWords, roundStep } from "./core/money";
 import { askAtStop, detailsModeOf } from "./core/details";
+import { acceptSetting, ALONGSIDE_KIND, answer, ASK_KIND, candidates, canUndoFresh, COUNTS_FOR, DAYS_OFF, EMPTY_MEMORY, firstUse, GOAL_KIND, MIN_ENTRY_SHORT, NO, OFF_CLOCK_KIND, pick, READ_DAYS, REMOVED, shift, shownElsewhere, trackedDays, YES, memoryOf, type LearnedMemory, type MissedBlock, type SetupOffer } from "./core/learned";
 import { isOffEntry, isOffPath, switchFor } from "./core/offClock";
 import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
 import { mayHaveConflict } from "./core/conflict";
@@ -76,6 +77,15 @@ export interface Prefs extends NudgePrefs {
 	alongDone: AlongDone[];
 	/** "date|id" of entries skipped in Add details (today's and yesterday's only). */
 	detailsSkipped: string[];
+	/** Setup tips: one offer now and then, in Rate the day, to set up what your days already show. */
+	setupTips: boolean;
+	/** The offer engine's memory (learned.ts). */
+	learned: LearnedMemory;
+	/** Dates of very short entries deleted by hand (the min-entry offer). */
+	shortGone: string[];
+	/** When Fresh start was set (ms), and the learn-from it replaced: it can be undone for a day. */
+	freshSetAt: number;
+	freshWas: string;
 	/** Commit and push with Obsidian Git after every change Hours makes. Does nothing without Obsidian Git. */
 	syncAfterTimer: boolean;
 	/** Where the Windows task switcher was last saved, so it can be kept up to date ("" = never saved). */
@@ -85,7 +95,7 @@ export interface Prefs extends NudgePrefs {
 	reviewRange: ReviewRange;
 }
 
-export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, planOpensIn: "list", weekStart: 1, weekStartMoved: false, alongRuns: [], alongDone: [], detailsSkipped: [], syncAfterTimer: true, switcherPath: "", ...DEFAULT_REVIEW, ...DEFAULT_NUDGE };
+export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, planOpensIn: "list", weekStart: 1, weekStartMoved: false, alongRuns: [], alongDone: [], detailsSkipped: [], setupTips: true, learned: EMPTY_MEMORY, shortGone: [], freshSetAt: 0, freshWas: "", syncAfterTimer: true, switcherPath: "", ...DEFAULT_REVIEW, ...DEFAULT_NUDGE };
 
 function fitPrefs(raw: unknown): Prefs {
 	const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -97,6 +107,11 @@ function fitPrefs(raw: unknown): Prefs {
 		weekStart: o["weekStart"] === 0 ? 0 : 1,
 		weekStartMoved: o["weekStartMoved"] === true,
 		alongRuns: Array.isArray(o["alongRuns"]) ? (o["alongRuns"] as AlongRun[]).filter((r) => r && typeof r.path === "string" && isYmd(String(r.date)) && Number.isFinite(r.start)) : [],
+		setupTips: o["setupTips"] !== false,
+		learned: memoryOf(o["learned"]),
+		shortGone: Array.isArray(o["shortGone"]) ? (o["shortGone"] as unknown[]).filter((d): d is string => typeof d === "string" && isYmd(d)).slice(-60) : [],
+		freshSetAt: typeof o["freshSetAt"] === "number" ? (o["freshSetAt"] as number) : 0,
+		freshWas: typeof o["freshWas"] === "string" ? (o["freshWas"] as string) : "",
 		detailsSkipped: Array.isArray(o["detailsSkipped"]) ? (o["detailsSkipped"] as unknown[]).filter((k): k is string => typeof k === "string") : [],
 		alongDone: Array.isArray(o["alongDone"]) ? (o["alongDone"] as AlongDone[]).filter((r) => r && typeof r.path === "string" && isYmd(String(r.date)) && r.end > r.start) : [],
 		syncAfterTimer: typeof o["syncAfterTimer"] === "boolean" ? o["syncAfterTimer"] : DEFAULT_PREFS.syncAfterTimer,
@@ -1135,6 +1150,110 @@ export default class HoursPlugin extends Plugin {
 		await this.savePrefs();
 	}
 
+	// ------------------------------------------------------------ Learned setup
+
+	/**
+	 * The one setup offer for today, or null, by every rule of learned.ts. Shown in Rate the day. `day` is the day
+	 * being rated, `missed` its plan blocks that were missed (for Counts for). Keeps the memory and writes the shared
+	 * `offer-shown`, so the phone shows none the same day.
+	 */
+	async setupOffer(day: Day | null, missed: MissedBlock[]): Promise<SetupOffer | null> {
+		const store = this.store;
+		const s = store.shared;
+		const today = store.today();
+		const rows = store.rowMap();
+		const history = await store.calendarDays(addDays(today, -READ_DAYS), today).catch(() => [] as Day[]);
+		const clock = { isOff: (p: string) => isOffPath(p, rows), isSet: (p: string) => typeof rows.get(keyOf(p))?.offClock === "boolean" };
+		const off = (p: string) => clock.isOff(p);
+		const cands = candidates({ today, days: history, s, rows, clock, shortGone: this.prefs.shortGone, missed, reviewDay: day, weekStart: weekStartDay(s), alongside: (p) => isAlongside(p, rows) });
+		const pk = pick(this.prefs.learned, cands, {
+			date: today,
+			trackedDays: trackedDays(history, s, today, off),
+			firstUse: firstUse(history, today),
+			tipsOn: this.prefs.setupTips,
+			learnFrom: s.learnFrom,
+			shift: shift(history, s, today, off),
+			elsewhere: shownElsewhere(s, this.prefs.learned, today),
+			lowDay: false,
+		}, (id) => hasDeclined(s, id));
+		this.prefs.learned = pk.memory;
+		await this.savePrefs();
+		let declined = s.declinedOffers;
+		for (const d of pk.decline) declined = declineOffer(declined, d);
+		if (declined !== s.declinedOffers) await store.setSetting("declinedOffers", declined);
+		if (pk.offer && s.offerShown !== today) await store.setSetting("offerShown", today);
+		return pk.offer;
+	}
+
+	/** The answer to a setup offer: Yes sets it (with Undo), Not now is a No here and on the phone. */
+	async answerOffer(o: SetupOffer, yes: boolean) {
+		const store = this.store;
+		const today = store.today();
+		if (!yes) {
+			this.prefs.learned = answer(this.prefs.learned, o.id, NO, today);
+			await this.savePrefs();
+			await store.setSetting("declinedOffers", declineOffer(store.shared.declinedOffers, o.id));
+			return;
+		}
+		this.prefs.learned = answer(this.prefs.learned, o.id, YES, today);
+		await this.savePrefs();
+		const path = o.path ?? "";
+		const before = path ? { ...store.row(path), path: store.row(path).path || path } : null;
+		const shared = { ...store.shared, awakeDays: { ...store.shared.awakeDays }, daysOff: [...store.shared.daysOff] };
+		switch (o.kind) {
+			case OFF_CLOCK_KIND:
+				await store.saveRow({ ...before!, offClock: true });
+				break;
+			case ASK_KIND:
+				await store.saveRow({ ...before!, ask: true });
+				break;
+			case GOAL_KIND:
+				await store.saveRow({ ...before!, goal: o.value ?? "" });
+				break;
+			case ALONGSIDE_KIND:
+				await store.saveRow({ ...before!, alongside: true });
+				break;
+			case COUNTS_FOR:
+				await store.saveRow({ ...before!, countsFor: [...(before!.countsFor ?? []), o.target ?? ""].filter(Boolean) });
+				break;
+			case DAYS_OFF:
+				await store.addDaysOff(addDays(today, 1), o.target ?? today);
+				break;
+			default: {
+				const set = acceptSetting(o, store.shared);
+				for (const [k, v] of Object.entries(set ?? {})) await store.setSetting(k as keyof Shared, v as never);
+			}
+		}
+		this.changed();
+		this.undoNotice("Set.", async () => {
+			this.prefs.learned = answer(this.prefs.learned, o.id, REMOVED, today);
+			await this.savePrefs();
+			if (before) await store.saveRow(before);
+			else
+				for (const k of ["awake", "awakeDays", "minEntry", "breakAfter", "dayStarts", "learnFrom", "daysOff"] as const)
+					if (JSON.stringify(store.shared[k]) !== JSON.stringify(shared[k])) await store.setSetting(k, shared[k] as never);
+			await store.setSetting("declinedOffers", declineOffer(store.shared.declinedOffers, o.id));
+		});
+	}
+
+	/** Fresh start: learning starts over from today (the time log is never touched). Undo for a day. */
+	async freshStart() {
+		const s = this.store.shared;
+		this.prefs.freshWas = s.learnFrom;
+		this.prefs.freshSetAt = Date.now();
+		await this.savePrefs();
+		await this.store.setSetting("learnFrom", this.store.today());
+		this.changed();
+	}
+
+	async undoFreshStart() {
+		if (!canUndoFresh(this.prefs.freshSetAt, Date.now())) return;
+		await this.store.setSetting("learnFrom", this.prefs.freshWas);
+		this.prefs.freshSetAt = 0;
+		await this.savePrefs();
+		this.changed();
+	}
+
 	/** Stop for alongside paths: the one running, or a picker when there are more. */
 	async pickStopAlongside() {
 		const runs = this.prefs.alongRuns;
@@ -1173,6 +1292,11 @@ export default class HoursPlugin extends Plugin {
 		if (ok !== "ok") return false;
 		try {
 			const was = await this.store.remove(e.date, e.id);
+			// A very short entry deleted by hand: evidence for "Keep 2 min and up?".
+			if (!e.running && e.min < MIN_ENTRY_SHORT) {
+				this.prefs.shortGone = [...this.prefs.shortGone, e.date].slice(-60);
+				void this.savePrefs();
+			}
 			this.changed();
 			// The exact line back, in the file it was in (an archive entry back in its "Imported from" file).
 			const day = dayName(e.date, today);

@@ -7,6 +7,7 @@ import { Modal, Notice, setIcon } from "obsidian";
 import { doneMinutes, planScore, type PlanItem } from "./core/plan";
 import { isOffPath } from "./core/offClock";
 import { detailsKey, detailsModeOf, keepRecent, mergeReply, missingDetails } from "./core/details";
+import type { MissedBlock } from "./core/learned";
 import { addDays, duration, shownTime, parseYmd } from "./core/time";
 import { dot, ratingChoices, ratingLabel } from "./render";
 import type HoursPlugin from "./main";
@@ -75,6 +76,23 @@ export class RateModal extends Modal {
 				row.createSpan({ cls: "hours-rate-path", text: p.path });
 				row.createSpan({ cls: "hours-rate-kept", text: `${duration(kept)} of ${duration(len)}${p.critical ? " · critical" : ""}` });
 			}
+		}
+
+		// One setup offer at most, from what your days show: Yes sets it, Not now is a No (here and on the phone).
+		const missed: MissedBlock[] = plan.filter((p) => doneMinutes(p, day, store.rowMap()) * 2 < p.end - p.start).map((p) => ({ start: p.start, end: p.end, path: p.path }));
+		const offer = this.date === today ? await this.plugin.setupOffer(day, missed).catch(() => null) : null;
+		if (offer) {
+			const row = el.createDiv({ cls: "hours-rate-offer setting-item" });
+			row.createDiv({ cls: "setting-item-info" }).createDiv({ cls: "setting-item-name", text: offer.text });
+			const ctl = row.createDiv({ cls: "setting-item-control" });
+			const no = ctl.createEl("button", { text: "Not now" });
+			const yes = ctl.createEl("button", { cls: "mod-cta", text: "Yes" });
+			const done = (y: boolean) => {
+				row.remove();
+				void this.plugin.answerOffer(offer, y).catch((err: unknown) => new Notice(`Could not save: ${err instanceof Error ? err.message : String(err)}`));
+			};
+			yes.addEventListener("click", () => done(true));
+			no.addEventListener("click", () => done(false));
 		}
 
 		// Add details (ask-details: evening): the longest entries with no note, each with a line for words and #tags.

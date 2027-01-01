@@ -9,6 +9,7 @@ import { pathStats, statLine, type PathStat } from "./core/pathStats";
 import { AWAKE_DAYS, awakeMinutes, SHARED_PATH, type Shared, type StorageMode, type Weekday } from "./core/shared";
 import { cleanDayStart, DAY_START_CHOICES, dayStartWords, startMinute } from "./core/dayStart";
 import { DETAILS_MODES, detailsModeOf } from "./core/details";
+import { canUndoFresh, freshWords } from "./core/learned";
 import { DAY, shownTime } from "./core/time";
 
 const DAY_NAMES: Record<Weekday, string> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
@@ -72,6 +73,7 @@ export class HoursSettingTab extends PluginSettingTab {
 		switch (key) {
 			case "device": return p.device;
 			case "statusBar": return p.statusBar;
+			case "setupTips": return p.setupTips;
 			case "syncAfterTimer": return p.syncAfterTimer;
 			case "weekStart": return s.weekStart;
 			case "reflectSeconds": return String(p.reflectSeconds);
@@ -103,6 +105,10 @@ export class HoursSettingTab extends PluginSettingTab {
 				this.later(key, 900, () => {
 					if (cleanDevice(String(value)) !== p.device) void this.plugin.setDevice(String(value)).then(() => this.update());
 				});
+				return;
+			case "setupTips":
+				p.setupTips = value === true;
+				await this.plugin.savePrefs();
 				return;
 			case "statusBar":
 				p.statusBar = value === true;
@@ -256,6 +262,20 @@ export class HoursSettingTab extends PluginSettingTab {
 				type: "group",
 				items: [
 					{ name: "Device name", desc: "This device's entries are kept under this name. If you track on more than one device, give each its own name.", control: { type: "text", key: "device", placeholder: "desk" } },
+					{ name: "Setup tips", desc: "Now and then, one question in Rate the day to set up what your days already show, like a goal you keep anyway. Never more than one a day, and it goes quiet if you say no.", control: { type: "toggle", key: "setupTips" } },
+					{
+						name: "Fresh start",
+						desc: "Usual times, suggestions and setup tips learn only from today on. Your entries stay as they are. On the phone too.",
+						render: (setting) => {
+							const draw = () => {
+								setting.setDesc(`Usual times, suggestions and setup tips learn only from today on. Your entries stay as they are. On the phone too. Now: ${freshWords(this.store.shared.learnFrom)}.`);
+								setting.controlEl.empty();
+								if (canUndoFresh(this.plugin.prefs.freshSetAt, Date.now())) setting.addButton((b) => b.setButtonText("Undo").onClick(() => void this.plugin.undoFreshStart().then(draw)));
+								else setting.addButton((b) => b.setButtonText("Start fresh").onClick(() => void this.plugin.freshStart().then(draw)));
+							};
+							draw();
+						},
+					},
 					{ name: "Timer in the status bar", desc: "Shows what runs and for how long. Click it to switch.", control: { type: "toggle", key: "statusBar" } },
 					{ name: "Sync after changes", desc: "Pushes your vault with Obsidian Git once you are done: 20 seconds after your last change to an entry, a path or a setting, here or from the Windows switcher. Your phone then has it when you open ObsiTime.", visible: () => this.plugin.hasGit(), control: { type: "toggle", key: "syncAfterTimer" } },
 					{ name: "Weeks start on", desc: "For Review's week view, week summaries, week goals and the hours block. On the phone too.", control: { type: "dropdown", key: "weekStart", options: { mon: "Monday", sun: "Sunday", sat: "Saturday" } } },
