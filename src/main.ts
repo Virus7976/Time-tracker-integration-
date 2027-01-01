@@ -1204,15 +1204,15 @@ export default class HoursPlugin extends Plugin {
 		return pk.offer;
 	}
 
-	/** The answer to a setup offer: Yes sets it (with Undo), Not now is a No here and on the phone. */
-	async answerOffer(o: SetupOffer, yes: boolean) {
+	/** The answer to a setup offer. Yes sets it and hands back its Undo (an Undo then is a strong No); Not now is a No, here and on the phone. */
+	async answerOffer(o: SetupOffer, yes: boolean): Promise<(() => Promise<void>) | null> {
 		const store = this.store;
 		const today = store.today();
 		if (!yes) {
 			this.prefs.learned = answer(this.prefs.learned, o.id, NO, today);
 			await this.savePrefs();
 			await store.setSetting("declinedOffers", declineOffer(store.shared.declinedOffers, o.id));
-			return;
+			return null;
 		}
 		this.prefs.learned = answer(this.prefs.learned, o.id, YES, today);
 		await this.savePrefs();
@@ -1250,7 +1250,7 @@ export default class HoursPlugin extends Plugin {
 			}
 		}
 		this.changed();
-		this.undoNotice("Set.", async () => {
+		return async () => {
 			this.prefs.learned = answer(this.prefs.learned, o.id, REMOVED, today);
 			await this.savePrefs();
 			if (o.kind === DAILY_TASK_KIND) await store.editSharedText((t) => removeTask(t, taskFor(o).name));
@@ -1259,7 +1259,8 @@ export default class HoursPlugin extends Plugin {
 				for (const k of ["awake", "awakeDays", "minEntry", "breakAfter", "dayStarts", "learnFrom", "daysOff"] as const)
 					if (JSON.stringify(store.shared[k]) !== JSON.stringify(shared[k])) await store.setSetting(k, shared[k] as never);
 			await store.setSetting("declinedOffers", declineOffer(store.shared.declinedOffers, o.id));
-		});
+			this.changed();
+		};
 	}
 
 	/** Fresh start: learning starts over from today (the time log is never touched). Undo for a day. */

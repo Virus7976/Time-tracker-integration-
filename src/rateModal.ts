@@ -8,6 +8,7 @@ import { doneMinutes, planScore, type PlanItem } from "./core/plan";
 import { isOffPath } from "./core/offClock";
 import { detailsKey, detailsModeOf, keepRecent, mergeReply, missingDetails } from "./core/details";
 import { missedBlocks } from "./core/dayReview";
+import { offerDone } from "./core/learned";
 import { autoDone, IN_THE_WAY, isSet } from "./core/oneThing";
 import { key as taskKey } from "./core/dailyTasks";
 import { oneThingOn, saveOneThing, setTaskState, tasksOn, tryNext, type TaskNow } from "./pyramid";
@@ -94,6 +95,7 @@ export class RateModal extends Modal {
 			const drawChips = () => {
 				chips.empty();
 				if (cur.done !== "no") return;
+				chips.createDiv({ cls: "hours-rate-hint", text: "What got in the way? Optional." });
 				for (const w of IN_THE_WAY) {
 					const c = chips.createEl("button", { cls: cur.inTheWay === w.id ? "mod-cta" : "", text: w.label });
 					c.addEventListener("click", () => {
@@ -108,8 +110,10 @@ export class RateModal extends Modal {
 				const b = row.createEl("button", { cls: (cur.done ?? auto) === v ? "mod-cta" : "", text: label });
 				btns.push(b);
 				b.addEventListener("click", () => {
-					cur = { ...cur, done: v, inTheWay: v === "no" ? cur.inTheWay : "" };
-					for (const x of btns) x.toggleClass("mod-cta", x === b);
+					// The picked one again takes the answer back, as on the phone.
+					const d = cur.done === v ? null : v;
+					cur = { ...cur, done: d, inTheWay: d === "no" ? cur.inTheWay : "" };
+					for (const x of btns) x.toggleClass("mod-cta", d !== null && x === b);
 					void saveOneThing(this.plugin, this.date, cur);
 					drawChips();
 				});
@@ -163,8 +167,30 @@ export class RateModal extends Modal {
 			const no = ctl.createEl("button", { text: "Not now" });
 			const yes = ctl.createEl("button", { cls: "mod-cta", text: "Yes" });
 			const done = (y: boolean) => {
-				row.remove();
-				void this.plugin.answerOffer(offer, y).catch((err: unknown) => new Notice(`Could not save: ${err instanceof Error ? err.message : String(err)}`));
+				void this.plugin.answerOffer(offer, y).then((undo) => {
+					if (!undo) return row.remove();
+					// After Yes the row says what changed and where it lives, with Undo, for ten seconds (as on the phone).
+					row.empty();
+					row.createDiv({ cls: "setting-item-info" }).createDiv({ cls: "setting-item-name", text: `Done. ${offerDone(offer)}` });
+					const b = row.createDiv({ cls: "setting-item-control" }).createEl("button", { text: "Undo" });
+					// Taking the row away never drops the keyboard on the page: it goes to the next button.
+					const gone = () => {
+						const all = Array.from(el.querySelectorAll<HTMLElement>("button, input"));
+						const next = all.find((x) => !row.contains(x) && !!(row.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING)) ?? all.find((x) => !row.contains(x));
+						const had = row.contains(activeDocument.activeElement);
+						row.remove();
+						if (had) next?.focus();
+					};
+					b.addEventListener("click", () => {
+						gone();
+						void undo().catch((err: unknown) => new Notice(`Could not undo: ${err instanceof Error ? err.message : String(err)}`));
+					});
+					b.focus();
+					window.setTimeout(gone, 10000);
+				}, (err: unknown) => {
+					row.remove();
+					new Notice(`Could not save: ${err instanceof Error ? err.message : String(err)}`);
+				});
 			};
 			yes.addEventListener("click", () => done(true));
 			no.addEventListener("click", () => done(false));

@@ -12,21 +12,28 @@ const leaf = (p: string) => leafOf(p) || p;
 /** An aim's date for sorting: no date sorts last (Kotlin's LocalDate.MAX). */
 const sortDate = (a: Aim) => byDate(a) ?? "9999-12-31";
 
+export interface OneThingIdea {
+	text: string;
+	path: string;
+	/** Why it is offered, in the picker's second line. */
+	why: string;
+}
+
 /**
  * What to offer as the one thing, best first, at most three: the first critical block of today's plan, yesterday's
  * one thing when it was not done, and the path of the nearest aim with the least time this week. `week` holds the
  * minutes so far this week by keyOf(path).
  */
-export function oneThingSuggestions(plan: PlanItem[], yesterday: OneThing, aims: Aim[], week: Map<string, number>): { text: string; path: string }[] {
-	const out: { text: string; path: string }[] = [];
+export function oneThingSuggestions(plan: PlanItem[], yesterday: OneThing, aims: Aim[], week: Map<string, number>): OneThingIdea[] {
+	const out: OneThingIdea[] = [];
 	const crit = plan.find((p) => p.critical);
-	if (crit) out.push({ text: leaf(crit.path), path: crit.path });
-	if (yesterday.text.trim() && yesterday.done !== "yes") out.push({ text: yesterday.text, path: yesterday.path });
+	if (crit) out.push({ text: leaf(crit.path), path: crit.path, why: "Critical in today's plan" });
+	if (yesterday.text.trim() && yesterday.done !== "yes") out.push({ text: yesterday.text, path: yesterday.path, why: "Yesterday's, not done" });
 	const near = aims.filter((a) => a.paths.length).sort((a, b) => (sortDate(a) < sortDate(b) ? -1 : sortDate(a) > sortDate(b) ? 1 : 0))[0];
 	if (near) {
 		let weakest: string | null = null;
 		for (const p of near.paths) if (weakest === null || (week.get(keyOf(p)) ?? 0) < (week.get(keyOf(weakest)) ?? 0)) weakest = p;
-		if (weakest !== null) out.push({ text: leaf(weakest), path: weakest });
+		if (weakest !== null) out.push({ text: leaf(weakest), path: weakest, why: `Least time this week for ${near.name}` });
 	}
 	const seen = new Set<string>();
 	return out.filter((o) => !seen.has(taskKey(o.text)) && !!seen.add(taskKey(o.text))).slice(0, 3);

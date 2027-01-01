@@ -18,12 +18,12 @@ test("pyramid view: the one thing's suggestions, best first, at most three", () 
 	const plan = [block(540, "Gym"), block(600, "School/Chem", true)];
 	const yesterday = oneThing({ text: "Finish the lab", path: "School/Physics", done: "partly" });
 	assert.deepEqual(oneThingSuggestions(plan, yesterday, aims, week), [
-		{ text: "Chem", path: "School/Chem" },
-		{ text: "Finish the lab", path: "School/Physics" },
-		{ text: "Physics", path: "School/Physics" },
+		{ text: "Chem", path: "School/Chem", why: "Critical in today's plan" },
+		{ text: "Finish the lab", path: "School/Physics", why: "Yesterday's, not done" },
+		{ text: "Physics", path: "School/Physics", why: "Least time this week for Engineering" },
 	]);
 	// Done yesterday: not offered again. No critical block: none from the plan. The nearest aim by date wins.
-	assert.deepEqual(oneThingSuggestions([block(540, "Gym")], { ...yesterday, done: "yes" }, aims, week), [{ text: "Physics", path: "School/Physics" }]);
+	assert.deepEqual(oneThingSuggestions([block(540, "Gym")], { ...yesterday, done: "yes" }, aims, week).map((o) => o.text), ["Physics"]);
 	// The same words once.
 	assert.deepEqual(oneThingSuggestions([block(600, "School/Physics", true)], oneThing({ text: "physics" }), aims, week).map((o) => o.text), ["Physics"]);
 	assert.deepEqual(oneThingSuggestions([], oneThing(), [], new Map()), []);

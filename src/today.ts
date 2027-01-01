@@ -23,7 +23,7 @@ import { findOverlaps, overlapDevices, overlapWords } from "./core/overlaps";
 import type { PathRow } from "./core/paths";
 import { dayBar, dot, icon, moodBar, paintPath as paintPathFill, pathText, ratingLabel } from "./render";
 import { colourDot, paintTags, tagColour } from "./colours";
-import { badLinesRow, dayMenu, editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, overlapMenu, pathMenu, rowKeys, section } from "./rows";
+import { badLinesRow, clickable, dayMenu, editEntry, entryMenu, entryRow, fillGap, gapRow, onMenu, overlapMenu, pathMenu, rowKeys, section } from "./rows";
 import { tagChips, tagMenu } from "./tags";
 import type HoursPlugin from "./main";
 import { doneMinutes, planAt, planScore, type PlanItem } from "./core/plan";
@@ -329,7 +329,6 @@ export class TodayView extends ItemView {
 			const bi = b.createDiv({ cls: "tree-item-inner" });
 			setIcon(bi.createSpan({ cls: "hours-focus-icon" }), "sprout");
 			bi.createSpan({ text: bec.text });
-			b.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: bec.aim });
 		}
 		// Daily tasks: the running path's first, then the rest; done ones after.
 		const sorted = [...this.tasks].sort((a, b) => Number(isDoneish(a)) - Number(isDoneish(b)) || Number(!onPath(b, running)) - Number(!onPath(a, running)));
@@ -355,31 +354,36 @@ export class TodayView extends ItemView {
 			if (t.task.path) dot(inner, t.task.path, rows);
 			inner.createSpan({ text: t.task.name });
 		}
-		// Funnel counts: "Dials 42 › Pitches 9 › Booked 1"; a step's click adds one.
+		// Funnel counts: "Dials 42 › Pitches 9 › Booked 1". A step's click adds one; the row (Enter, as the phone's tap)
+		// opens +1 for each step, so the keyboard reaches every step from one row.
 		for (const f of this.funnels) {
-			const el = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self hours-focus-row hours-funnel" });
+			const words = f.steps.map((s, i) => `${s} ${f.values[i] ?? 0}`).join(", ");
+			const el = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self hours-focus-row hours-funnel", attr: { "data-hours-focus": `funnel-${f.path}`, "data-sidebar-jump-label": f.path } });
 			const inner = el.createDiv({ cls: "tree-item-inner" });
 			dot(inner, f.path, rows);
+			const stepMenu = (at: { x: number; y: number }) => {
+				const m = new Menu();
+				for (const s of f.steps) m.addItem((it) => it.setTitle(`${s} +1`).setIcon("plus").onClick(() => void bumpStep(this.plugin, date, f.path, s, 1)));
+				if (f.values.some((v) => v > 0)) m.addSeparator();
+				f.steps.forEach((s, i) => {
+					if ((f.values[i] ?? 0) > 0) m.addItem((it) => it.setTitle(`${s} -1`).setIcon("minus").onClick(() => void bumpStep(this.plugin, date, f.path, s, -1)));
+				});
+				m.showAtPosition(at);
+				return m;
+			};
 			f.steps.forEach((s, i) => {
 				if (i) inner.createSpan({ cls: "hours-funnel-sep", text: " › " });
-				const b = inner.createSpan({ cls: "hours-funnel-step is-clickable", text: `${s} ${f.values[i] ?? 0}`, attr: { role: "button", tabindex: "0", "aria-label": `${f.path} ${s}: ${f.values[i] ?? 0}. Enter adds one.`, "data-hours-focus": `funnel-${f.path}-${s}` } });
-				const bump = (by: number) => void bumpStep(this.plugin, date, f.path, s, by);
-				b.addEventListener("click", () => bump(1));
-				b.addEventListener("keydown", (ev) => {
-					if (ev.key === "Enter" || ev.key === " ") {
-						ev.preventDefault();
-						bump(1);
-					} else if (ev.key === "Backspace" || ev.key === "Delete") {
-						ev.preventDefault();
-						bump(-1);
-					}
-				});
-				onMenu(b, (at) => {
-					const m = new Menu();
-					m.addItem((i) => i.setTitle("Take one off").setIcon("minus").onClick(() => bump(-1)));
-					m.showAtPosition(at);
+				const b = inner.createSpan({ cls: "hours-funnel-step is-clickable", text: `${s} ${f.values[i] ?? 0}` });
+				b.addEventListener("click", (ev) => {
+					ev.stopPropagation();
+					void bumpStep(this.plugin, date, f.path, s, 1);
 				});
 			});
+			clickable(el, `${f.path}: ${words}. Enter adds one to a step.`, () => {
+				const r = el.getBoundingClientRect();
+				stepMenu({ x: r.left + 24, y: r.bottom });
+			});
+			onMenu(el, stepMenu);
 		}
 	}
 

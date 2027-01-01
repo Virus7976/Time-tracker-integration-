@@ -52,3 +52,10 @@ test("day review: only a missed block asks to count another path for it", () => 
 	// Off the clock blocks leave the review.
 	assert.deepEqual(missedBlocks([item(hm(0), hm(7), "Sleep")], null, null, none, (p) => p === "Sleep"), []);
 });
+
+test("learned offers: after Yes the row says what changed and where it lives", async () => {
+	const { offerDone } = await import("../src/core/learned");
+	assert.equal(offerDone({ id: "x", kind: "counts-for", text: "", path: "Home/Cleaning", target: "Daily tasks", days: 1 }), "Cleaning counts for Daily tasks. Change it in Cleaning's menu.");
+	assert.equal(offerDone({ id: "x", kind: "goal", text: "", path: "Exercise", days: 1 }), "Goal set. Change it in Exercise's menu.");
+	assert.equal(offerDone({ id: "x", kind: "break-after", text: "", days: 1 }), "Set. In Settings › Hours.");
+});

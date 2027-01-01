@@ -1069,12 +1069,14 @@ a.tag.hours-tag-coloured,
 .hours-focus-icon { display: inline-flex; margin-inline-end: var(--size-4-2); color: var(--text-muted); }
 .hours-focus-icon svg { width: var(--icon-xs); height: var(--icon-xs); }
 .hours-focus-empty { color: var(--text-faint); }
-.hours-focus-row .task-list-item-checkbox { margin-inline-end: var(--size-4-2); pointer-events: none; }
+.hours-focus-row .tree-item-inner { display: flex; align-items: center; }
+.hours-focus-row .task-list-item-checkbox { margin-block: 0; margin-inline-end: var(--size-4-2); pointer-events: none; flex: none; }
 .hours-focus-row.is-done .tree-item-inner > span:last-child { color: var(--text-faint); text-decoration: line-through; }
 .hours-funnel-step { padding-inline: 2px; border-radius: var(--radius-s); }
 .hours-funnel-step:hover, .hours-funnel-step:focus-visible { background: var(--background-modifier-hover); }
 .hours-funnel-sep { color: var(--text-faint); }
 .hours-rate-chips { display: flex; flex-wrap: wrap; gap: var(--size-4-2); margin-block: var(--size-4-2); }
+.hours-rate-hint { flex-basis: 100%; color: var(--text-muted); font-size: var(--font-ui-small); }
 .hours-aims { margin-block-end: var(--size-4-4); }
 .hours-aim-name { font-weight: var(--font-semibold); }
 .hours-aim-task .tree-item-inner { color: var(--text-muted); }

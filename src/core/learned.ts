@@ -1001,3 +1001,25 @@ export function memoryOf(v: unknown): LearnedMemory {
 		: [];
 	return { log, pauseUntil: str(o["pauseUntil"]), lifeSeen: str(o["lifeSeen"]), freshFrom: str(o["freshFrom"]) };
 }
+
+/**
+ * What a Yes changed and where it lives now, for the offer's row after Yes (ObsiTime's offerHome, with Hours' own
+ * places: a path's menu and Settings › Hours).
+ */
+export function offerDone(o: SetupOffer): string {
+	const leaf = leafOf(o.path ?? "") || (o.path ?? "");
+	const menu = `Change it in ${leaf}'s menu.`;
+	switch (o.kind) {
+		case COUNTS_FOR: return `${leaf} counts for ${leafOf(o.target ?? "") || o.target}. ${menu}`;
+		case OFF_CLOCK_KIND: return `${leaf} is off the clock. ${menu}`;
+		case ASK_KIND: return `${leaf} asks for details. ${menu}`;
+		case GOAL_KIND: return `Goal set. ${menu}`;
+		case DAILY_TASK_KIND: return `Daily task added. ${menu}`;
+		case FLOOR_KIND: return `Minimum set. ${menu}`;
+		case ALONGSIDE_KIND: return `${leaf} runs alongside. ${menu}`;
+		case DAYS_OFF: return "Days off set. In Settings › Hours.";
+		case DAY_START_KIND: return "Day start set. In Settings › Hours.";
+		case FRESH_START: return "Learning from then on. In Settings › Hours.";
+		default: return "Set. In Settings › Hours.";
+	}
+}
