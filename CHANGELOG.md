@@ -1,6 +1,6 @@
 # What's new
 
-## Unreleased
+## 0.10.0 (1 Jan 2027)
 
 **Off the clock.** Sleep and naps fill the day without counting. A path named Sleep or Nap is off the clock until you switch it; any path can be switched from its menu (Off the clock) or Settings › Paths. Tag one entry #off for just that entry.
 
@@ -18,6 +18,31 @@
 - Like every Hours notice, Sidebar Jump reaches its buttons.
 - The day off command is now **Toggle reminders for today**: it quiets this reminder too. Hotkeys set on it keep working.
 - "How was it?": the faces are one row with Sidebar Jump on. h and l (or the arrows) move along them and stop at the ends, Enter or its number picks, Esc skips, j and k move on. The number keys pick a face, never a Sidebar Jump count. Rate the day keeps 1 to 5 the same way, and the plan window keeps its own j, k, h, l and the rest.
+
+**The goal pyramid and the one thing.** Aims, the paths that serve them and daily tasks, shared with ObsiTime on the phone in Obsidian Tasks format.
+
+- Today has a Focus section: the one thing ("If one thing gets done, what would make it a good day?"), Try next from yesterday's improve line, daily tasks to tick or mark Not today, and step counts with +1.
+- Rate the day asks Done, Partly or No for the one thing, then what got in the way, and whether you kept Try next.
+- Review shows each aim with its Becoming line and steps, the paths under it and their tasks. The path menu has Aim, Add daily task and Steps. Move path to aim and Move task to path are commands.
+- Ticks go in the day's note only when you tick, and a Tasks line you wrote yourself is ticked where it is, keeping its dates, tags and block id.
+
+**Setup tips.** Hours offers a setting when your days show a clear pattern, one at a time, in Rate the day. Yes sets it, with Undo. Not now never asks again, here or on the phone, and the two never both offer on the same day. Nothing in your first week, at most one a day. Settings › Setup tips turns them off. Fresh start makes tips and suggestions learn only from a day you pick.
+
+**Your setup, shared with the phone.**
+
+- Week starts on Monday, Sunday or Saturday. Days off and Days off until… pause goals and streaks.
+- Counts for: a path can keep another path's plan block (cleaning in a Daily tasks block).
+- Day starts at: late nights count for the day before until the time you pick.
+- Awake hours per weekday, a break reminder in the status bar, the shortest entry to keep, and times in your 12 or 24-hour style.
+- Round times in note totals, Review, exports or everywhere. A rate per path shows money only when set.
+- Runs alongside: a podcast or a drive runs with other paths, each with its own Stop. Both count.
+- Ask for details when it stops, in the evening or never, and Always ask for one path. Review shows a path's time by tag and its recent notes.
+
+**Fixed.**
+
+- After the first change to a note, later changes to the same note (a second tick, Undo, a count going up) were sometimes refused without a word. Each write now checks only its own lines, and an error says so.
+- Pickers list matches before the "New …" entry, so typing "home/clea" picks Home/Cleaning.
+- Adding a column to the path table keeps empty cells as they were.
 
 ## 0.9.0 (31 Dec 2026)
 
