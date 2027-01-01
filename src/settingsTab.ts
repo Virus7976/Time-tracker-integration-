@@ -6,11 +6,15 @@ import { templatePath } from "./core/daily";
 import { keyOf } from "./core/paths";
 import { isOffPath } from "./core/offClock";
 import { pathStats, statLine, type PathStat } from "./core/pathStats";
-import { SHARED_PATH, type Shared, type StorageMode } from "./core/shared";
+import { AWAKE_DAYS, awakeMinutes, SHARED_PATH, type Shared, type StorageMode, type Weekday } from "./core/shared";
+import { cleanDayStart, DAY_START_CHOICES, dayStartWords, startMinute } from "./core/dayStart";
+import { DAY, shownTime } from "./core/time";
+
+const DAY_NAMES: Record<Weekday, string> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
 import { WAITING_PATH } from "./core/store";
 import { shownHex } from "./render";
 import { addPathItems, renamePath } from "./rows";
-import { confirm } from "./ui";
+import { askText, confirm } from "./ui";
 import type HoursPlugin from "./main";
 import { memberDesc, otherMembers } from "./obsiFamily";
 import { saveSwitcher } from "./winSwitcher";
@@ -81,7 +85,11 @@ export class HoursSettingTab extends PluginSettingTab {
 			case "askMin": return Number(/\d+/.exec(s.ask)?.[0] ?? 10);
 			case "keyDepth": return String(s.keyDepth);
 			case "rounding": return String(s.rounding);
+			case "dayStarts": return DAY_START_CHOICES.includes(s.dayStarts) ? s.dayStarts : "own";
+			case "breakAfter": return String(s.breakAfter || "off");
+			case "minEntry": return String(s.minEntry);
 		}
+		if (key.startsWith("awake.")) return s.awakeDays[key.slice(6) as Weekday] ?? "";
 		if (key.startsWith("key.")) return s.keys.includes(key.slice(4) as KeyName);
 		return (s as unknown as Record<string, unknown>)[key];
 	}
@@ -158,9 +166,34 @@ export class HoursSettingTab extends PluginSettingTab {
 			case "rounding":
 				await this.set(key, Number(value));
 				return;
+			case "dayStarts": {
+				if (value !== "other") {
+					if (value !== "own") await this.set("dayStarts", String(value));
+					return;
+				}
+				const typed = await askText(this.app, { title: "Day starts at", value: this.store.shared.dayStarts, placeholder: "04:30, before noon", ok: "Save" });
+				const clean = typed === null ? null : cleanDayStart(typed);
+				if (typed !== null && !clean) new Notice("Pick a time before noon, like 04:30.");
+				if (clean) await this.set("dayStarts", clean);
+				this.update();
+				return;
+			}
+			case "breakAfter":
+				await this.set("breakAfter", value === "off" ? 0 : Number(value));
+				return;
+			case "minEntry":
+				await this.set("minEntry", Number(value));
+				return;
+			case "awake": {
+				this.later(key, 900, () => {
+					const v = String(value).trim();
+					if (awakeMinutes(v)[1] !== DAY || /^\s*\d/.test(v)) void this.set("awake", v || "06:30-22:30");
+				});
+				return;
+			}
 			case "totalsWriter":
 				await this.set("totalsWriter", String(value));
-				await this.store.updateTotals([this.store.nowPoint().date]);
+				await this.store.updateTotals([this.store.today()]);
 				this.update();
 				return;
 			case "rating":
@@ -169,7 +202,7 @@ export class HoursSettingTab extends PluginSettingTab {
 				return;
 			case "totals":
 				await this.set(key, value === true);
-				await this.store.updateTotals([this.store.nowPoint().date]);
+				await this.store.updateTotals([this.store.today()]);
 				this.refreshDomState();
 				return;
 			case "createDaily":
@@ -177,6 +210,18 @@ export class HoursSettingTab extends PluginSettingTab {
 				await this.set(key, value === true);
 				this.refreshDomState();
 				return;
+		}
+		if (key.startsWith("awake.")) {
+			const day = key.slice(6) as Weekday;
+			this.later(key, 900, () => {
+				const v = String(value).trim();
+				if (v && !/^\s*\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\s*$/.test(v)) {
+					new Notice("Write the hours like 08:00-23:30.");
+					return;
+				}
+				void this.set("awakeDays", { ...this.store.shared.awakeDays, [day]: v });
+			});
+			return;
 		}
 		if (key.startsWith("key.")) {
 			const k = key.slice(4) as KeyName;
@@ -224,6 +269,21 @@ export class HoursSettingTab extends PluginSettingTab {
 					{ name: "Plan today opens in", desc: "The list: move with j and k, l goes to the day, gi or / to search. The search box: start typing a path at once.", control: { type: "dropdown", key: "planOpensIn", options: { list: "The list", search: "The search box" } } },
 					{ name: "Rate the day from", desc: "\"Rate the day\" shows in Today, and a note asks, from this time. On the phone too. The command works at any time.", control: { type: "dropdown", key: "rateAt", options: Object.fromEntries([16, 17, 18, 19, 20, 21, 22, 23].map((h) => [`${h}:00`, `${h}:00`])) } },
 					{ name: "Rating box stays for", desc: "In Today and in the corner. It waits while you type.", control: { type: "dropdown", key: "reflectSeconds", options: { "15": "15 seconds", "30": "30 seconds", "60": "1 minute", "120": "2 minutes" } } },
+				],
+			},
+			{
+				type: "group",
+				heading: "Your day",
+				items: [
+					{
+						name: "Day starts at",
+						desc: "Time after midnight still counts as the day before until then, for Today, goals and reviews. Entries stay in the note of the date they started. On the phone too.",
+						control: { type: "dropdown", key: "dayStarts", options: { ...Object.fromEntries(DAY_START_CHOICES.map((c) => [c, dayStartWords(startMinute(c), shownTime)])), ...(DAY_START_CHOICES.includes(s().dayStarts) ? {} : { own: dayStartWords(startMinute(s().dayStarts), shownTime) }), other: "Other time…" } },
+					},
+					{ name: "Awake hours", desc: "No reminders outside them, here or on the phone. Like 06:30-22:30; it may run past midnight.", control: { type: "text", key: "awake", placeholder: "06:30-22:30" } },
+					...AWAKE_DAYS.map((d): SettingDefinition => ({ name: `Awake on ${DAY_NAMES[d]}`, desc: "Empty: the hours above.", control: { type: "text", key: `awake.${d}`, placeholder: s().awake } })),
+					{ name: "Break reminder", desc: "After this long tracking with no 5-minute gap, the status bar says so. Only in awake hours. On the phone too.", control: { type: "dropdown", key: "breakAfter", options: { off: "Off", "60": "After 1h", "90": "After 1h 30m", "120": "After 2h" } } },
+					{ name: "Shortest entry to keep", desc: "A stop sooner than this is a mis-tap, so it is not kept. On the phone too.", control: { type: "dropdown", key: "minEntry", options: { "1": "1 min", "2": "2 min", "5": "5 min" } } },
 				],
 			},
 			{
@@ -349,7 +409,7 @@ export class HoursSettingTab extends PluginSettingTab {
 
 	private pathItems(): SettingDefinition[] {
 		this.loadStats();
-		const today = this.store.nowPoint().date;
+		const today = this.store.today();
 		const all = new Map<string, string>();
 		for (const r of this.store.rows) all.set(keyOf(r.path), r.path);
 		for (const p of this.store.knownPaths()) if (!all.has(keyOf(p))) all.set(keyOf(p), p);

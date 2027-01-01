@@ -70,7 +70,7 @@ export class InsertPicker extends SuggestModal<InsertPick> {
 
 	getSuggestions(q: string): InsertPick[] {
 		const store = this.plugin.store;
-		return insertChoices(q, { today: store.nowPoint().date, anchor: this.plugin.anchorOf(this.ctx), weekStart: this.plugin.weekStart(), paths: this.paths, tags: this.tags });
+		return insertChoices(q, { today: store.today(), anchor: this.plugin.anchorOf(this.ctx), weekStart: this.plugin.weekStart(), paths: this.paths, tags: this.tags });
 	}
 
 	renderSuggestion(p: InsertPick, el: HTMLElement): void {
@@ -123,7 +123,7 @@ export class FindPicker extends SuggestModal<Found> {
 
 	getSuggestions(q: string): Found[] {
 		if (!this.days) return [];
-		return findEntries(this.days, q, this.plugin.store.nowPoint().date, this.limit);
+		return findEntries(this.days, q, this.plugin.store.today(), this.limit);
 	}
 
 	renderSuggestion(f: Found, el: HTMLElement): void {

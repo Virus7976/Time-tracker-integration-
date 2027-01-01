@@ -162,3 +162,22 @@ export function roundTo(min: number, step: number): number {
 	if (!(step > 1)) return Math.round(min);
 	return Math.round(min / step) * step;
 }
+
+let h24 = true;
+
+/** How times show on screen: 24-hour ("14:10") or 12-hour ("2:10 PM"), from Obsidian's language (moment's LT). */
+export function setH24(on: boolean): void {
+	h24 = on;
+}
+
+export function isH24(): boolean {
+	return h24;
+}
+
+/** A time for the screen in the chosen style. Notes always keep 24-hour times (hhmm). Past a day wraps. */
+export function shownTime(min: number, on24 = h24): string {
+	if (on24) return hhmm(min);
+	const m = ((Math.round(min) % DAY) + DAY) % DAY;
+	const h = Math.floor(m / 60), mm = m % 60;
+	return `${h % 12 === 0 ? 12 : h % 12}:${String(mm).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}

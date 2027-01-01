@@ -1,4 +1,4 @@
-import { Events, Menu, Notice, Platform, Plugin, TFile, type Editor, type MarkdownFileInfo, type MarkdownView, type WorkspaceLeaf } from "obsidian";
+import { type Editor, Events, type MarkdownFileInfo, type MarkdownView, Menu, moment, Notice, Platform, Plugin, TFile, type WorkspaceLeaf } from "obsidian";
 import { worthAsking } from "./core/ask";
 import type { DailyConfig } from "./core/daily";
 import { buildDays, type Day, type DayEntry } from "./core/day";
@@ -13,14 +13,16 @@ import { summaryMarkdown } from "./core/summary";
 import { filterDay } from "./core/blockOptions";
 import { blockSource, dayLines, keepFor, spanOf, summaryTitle, withDays, type InsertPick } from "./core/insert";
 import { FindPicker, InsertPicker, putBlock } from "./insert";
-import { askAfter, isDayOff, rateMinute, rateOf, rateText, SHARED_PATH, weekStartDay } from "./core/shared";
+import { askAfter, breakAfterMinutes, isAwakeAt, isDayOff, rateMinute, rateOf, rateText, SHARED_PATH, weekStartDay } from "./core/shared";
+import { breakDueAt, spansOf, stretchStart } from "./core/breakNudge";
 import { offDayWords, weekdayName, weekEnd } from "./core/weekRules";
+import { startMinute } from "./core/dayStart";
 import { isOffEntry, isOffPath, switchFor } from "./core/offClock";
 import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
 import { mayHaveConflict } from "./core/conflict";
 import { addTag, tagsOf } from "./core/tags";
 import { TimeStore, WAITING_PATH, type Started, type Was } from "./core/store";
-import { addDays, clock, DAY, dayName, duration, hhmm, isYmd, minuteOf, monthStartOf, weekStartOf, ymd } from "./core/time";
+import { addDays, clock, DAY, dayName, duration, hhmm, isYmd, setH24, shownTime, minuteOf, monthStartOf, weekStartOf, ymd } from "./core/time";
 import { DEFAULT_REVIEW, fitReview, type ReviewRange, type ReviewTab } from "./core/remember";
 import { HoursApi } from "./api";
 import { HoursBlock } from "./block";
@@ -240,6 +242,8 @@ export default class HoursPlugin extends Plugin {
 		await this.reloadConfig();
 		await this.store.loadShared();
 		await this.moveWeekStart();
+		// 12 or 24-hour times on screen, as Obsidian's language writes them (notes keep 24-hour times).
+		setH24(!/h/.test(moment.localeData().longDateFormat("LT")));
 		this.ready = true;
 		const handle = async (path: string) => {
 			this.pendingFiles.delete(path);
@@ -330,7 +334,7 @@ export default class HoursPlugin extends Plugin {
 
 	/** Notes the entry lines of the last few days, so the first outside change to them is seen as one. */
 	private async noteRecentLines() {
-		const today = this.store.nowPoint().date;
+		const today = this.store.today();
 		for (const date of [addDays(today, -1), today]) {
 			const path = this.store.sourceFor(date).path;
 			const f = this.app.vault.getFileByPath(path);
@@ -420,7 +424,7 @@ export default class HoursPlugin extends Plugin {
 		// A stop on any device starts the "Nothing tracked" wait again; a start takes its notice away.
 		if (was && !this.running) this.idleFrom = Date.now();
 		if (this.running) this.endNudge();
-		this.todayOverlaps = await this.store.day(this.store.nowPoint().date).then(findOverlaps).catch(() => []);
+		this.todayOverlaps = await this.store.day(this.store.today()).then(findOverlaps).catch(() => []);
 		this.updateTicker();
 		this.drawStatus();
 		this.events.trigger("change");
@@ -438,9 +442,12 @@ export default class HoursPlugin extends Plugin {
 	private armMidnight() {
 		window.clearTimeout(this.midnightTimer);
 		const now = new Date();
-		const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+		// The next day start (`day-starts`, midnight by default).
+		const start = startMinute(this.store.shared.dayStarts);
+		let next = new Date(now.getFullYear(), now.getMonth(), now.getDate(), Math.floor(start / 60), start % 60, 1);
+		if (next.getTime() <= now.getTime()) next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, Math.floor(start / 60), start % 60, 1);
 		this.midnightTimer = window.setTimeout(() => {
-			this.today = ymd(new Date());
+			this.today = this.store.today();
 			void this.refresh();
 			this.armMidnight();
 		}, next.getTime() - now.getTime());
@@ -478,8 +485,8 @@ export default class HoursPlugin extends Plugin {
 			}
 			this.app.saveLocalStorage(ALIVE_KEY, String(Date.now()));
 			this.lastMinute = m;
-			// Crossing midnight changes what "today" means everywhere.
-			const today = ymd(new Date());
+			// Crossing the day start changes what "today" means everywhere.
+			const today = this.store.today();
 			if (this.today && today !== this.today) this.refreshSoon();
 			this.today = today;
 		}
@@ -505,14 +512,37 @@ export default class HoursPlugin extends Plugin {
 		void this.checkLong();
 	}
 
+	/** "2h without a break" when a stretch has run past `break-after`, in awake hours; else null. */
+	breakLine(day: Day): string | null {
+		const s = this.store.shared;
+		const after = breakAfterMinutes(s);
+		if (!after) return null;
+		const rows = this.store.rowMap();
+		const now = this.store.todayPoint();
+		if (now.date !== day.date) return null;
+		const cal = this.store.nowPoint();
+		if (!isAwakeAt(s, cal.date, cal.minute)) return null;
+		const from = stretchStart(spansOf(day, (e) => isOffEntry(e, rows), (p) => !!rows.get(keyOf(p))?.alongside), now.minute);
+		const due = breakDueAt(from, after);
+		if (from === null || due === null || now.minute < due) return null;
+		return `${duration(now.minute - from)} without a break`;
+	}
+
 	/** The status bar's tooltip: what runs, since when, today's total and its goal. Once a minute. */
 	private async drawStatusTip() {
 		const r = this.running;
 		if (!r || !this.prefs.statusBar) return;
-		const day = await this.store.day(this.store.nowPoint().date).catch(() => null);
+		const day = await this.store.day(this.store.today()).catch(() => null);
 		const u = this.usualRun?.key === `${r.id}|${r.shown}` ? this.usualRun.u : null;
-		const lines = [r.shown, `Since ${hhmm(r.start)}${u ? ` · ${lengthWords(u)}` : ""}${day ? ` · today ${duration(day.total)}` : ""}`];
+		const lines = [r.shown, `Since ${shownTime(r.start)}${u ? ` · ${lengthWords(u)}` : ""}${day ? ` · today ${duration(day.total)}` : ""}`];
 		if (this.runLong) lines.push("Longer than usual");
+		// Break reminder: after `break-after` minutes tracking with no gap, in awake hours.
+		const brk = day ? this.breakLine(day) : null;
+		this.statusEl.querySelector(".hours-status-break")?.remove();
+		if (brk) {
+			lines.push(brk);
+			this.statusEl.createSpan({ cls: "hours-status-break", text: brk });
+		}
 		const g = goalFor(r.shown, this.store.rowMap());
 		if (g && day && g.goal.per === "day") lines.push(`${g.path}: ${duration(day.rolled.get(g.path.toLowerCase()) ?? 0)} of ${goalWords(g.goal)}`);
 		if (r.device !== this.store.device) lines.push(`On ${r.device}`);
@@ -539,7 +569,7 @@ export default class HoursPlugin extends Plugin {
 
 	/** The days before today (six weeks), read again at most every five minutes. */
 	async pastDays(): Promise<Day[]> {
-		const today = this.store.nowPoint().date;
+		const today = this.store.today();
 		const key = today;
 		if (this.past?.key === key && Date.now() - this.past.at < 5 * 60000) return this.past.days;
 		const days = await this.store.days(addDays(today, -WEEKS * 7), addDays(today, -1));
@@ -600,7 +630,7 @@ export default class HoursPlugin extends Plugin {
 		new PlanModal(this, at, date).open();
 	}
 
-	openRate(date = this.store.nowPoint().date) {
+	openRate(date = this.store.today()) {
 		new RateModal(this, date).open();
 	}
 
@@ -699,7 +729,7 @@ export default class HoursPlugin extends Plugin {
 	}
 
 	/** Count goals ("5 times a day +1 a week") with today's count from the daily note's front matter. */
-	async counts(date = this.store.nowPoint().date): Promise<{ path: string; key: string; done: number; target: number }[]> {
+	async counts(date = this.store.today()): Promise<{ path: string; key: string; done: number; target: number }[]> {
 		const out: { path: string; key: string; done: number; target: number }[] = [];
 		const f = this.app.vault.getFileByPath(this.store.dailyPathFor(date));
 		const fm = f ? (this.app.metadataCache.getFileCache(f)?.frontmatter ?? {}) : {};
@@ -716,7 +746,7 @@ export default class HoursPlugin extends Plugin {
 
 	/** Adds `by` (1 or -1) to a count in today's daily note. */
 	async addCount(key: string, by: number): Promise<void> {
-		const date = this.store.nowPoint().date;
+		const date = this.store.today();
 		const path = (await this.store.ensureDaily(date)) ?? this.store.dailyPathFor(date);
 		const f = this.app.vault.getFileByPath(path);
 		if (!f) {
@@ -874,7 +904,7 @@ export default class HoursPlugin extends Plugin {
 				lastShown: this.nudgeLast,
 				snoozeUntil: this.prefs.nudgeSnooze,
 				dayOff: this.isDayOff(date),
-				awake: isAwake(this.store.shared.awake, minute),
+				awake: isAwakeAt(this.store.shared, date, minute),
 				otherNotice: !!this.notes.current() || !!this.nudgeLive,
 			};
 			if (nudgeDue(facts) !== "show") return;
@@ -1049,7 +1079,7 @@ export default class HoursPlugin extends Plugin {
 	/** Deletes an entry after one question, then offers Undo. The same from every menu and the edit box. */
 	async deleteEntry(e: DayEntry): Promise<boolean> {
 		// Which day it is on, unless today: from Review or a block it could be any day.
-		const today = this.store.nowPoint().date;
+		const today = this.store.today();
 		const on = e.date === today ? "" : ` · ${dayName(e.date, today)}`;
 		const ok = await confirm(this.app, { title: "Delete entry?", body: `${e.shown} · ${rangeText(e)} · ${duration(e.min)}${on}`, ok: "Delete", warning: true });
 		if (ok !== "ok") return false;
@@ -1094,7 +1124,7 @@ export default class HoursPlugin extends Plugin {
 
 	/** Opens the edit box on an entry by its id. */
 	async editById(date: string, id: string) {
-		const e = (await this.store.day(date)).entries.find((x) => x.id === id);
+		const e = (await this.store.calendarDay(date)).entries.find((x) => x.id === id);
 		if (e) new EntryModal(this.app, this, e).open();
 	}
 
@@ -1123,7 +1153,7 @@ export default class HoursPlugin extends Plugin {
 	}
 
 	/** Opens the note a date's entries are in (its daily note, or the month or year file). */
-	async openDayNote(date: string = this.store.nowPoint().date) {
+	async openDayNote(date: string = this.store.today()) {
 		const path = this.store.sourceFor(date).path;
 		let file = this.app.vault.getFileByPath(path);
 		if (!file && this.store.shared.storage === "daily-note") {
@@ -1139,7 +1169,7 @@ export default class HoursPlugin extends Plugin {
 
 	/** The entry that ended last, in the last week: what Resume starts again. */
 	async lastEntry(): Promise<DayEntry | null> {
-		const today = this.store.nowPoint().date;
+		const today = this.store.today();
 		const days = await this.store.days(addDays(today, -6), today);
 		for (const d of [...days].reverse()) {
 			const done = d.entries.filter((e) => !e.running).sort((a, b) => b.until - a.until);
@@ -1190,7 +1220,7 @@ export default class HoursPlugin extends Plugin {
 			const k = `${w.date}|${w.id}`;
 			let end: number | null | undefined;
 			if (w.entry.end === null && !f.closed.has(k)) {
-				const now = (await this.store.day(w.date)).entries.find((x) => x.id === w.id);
+				const now = (await this.store.calendarDay(w.date)).entries.find((x) => x.id === w.id);
 				if (now && now.end !== null) end = now.end;
 			}
 			await this.store.undo(w, end !== undefined ? { end } : {});
@@ -1199,7 +1229,7 @@ export default class HoursPlugin extends Plugin {
 
 	/** The entry as it is in the vault now (a picked or shown copy may be old), or null when it is gone. */
 	private async fresh(e: DayEntry): Promise<DayEntry | null> {
-		return (await this.store.day(e.date)).entries.find((x) => x.id === e.id) ?? null;
+		return (await this.store.calendarDay(e.date)).entries.find((x) => x.id === e.id) ?? null;
 	}
 
 	private async applyTrim(f: Fix, t: Trim): Promise<void> {
@@ -1246,7 +1276,7 @@ export default class HoursPlugin extends Plugin {
 			new Notice("Not joined: one of them is gone.");
 			return;
 		}
-		const j = joinOf(fa, fb, (await this.store.day(fa.date)).entries);
+		const j = joinOf(fa, fb, (await this.store.calendarDay(fa.date)).entries);
 		const no = joinRefusal(j);
 		if (no) {
 			new Notice(no);
@@ -1350,7 +1380,7 @@ export default class HoursPlugin extends Plugin {
 				if (seen.has(o.a.id) || seen.has(o.b.id)) continue;
 				const [a, b] = [await this.fresh(o.a), await this.fresh(o.b)];
 				if (!a || !b) continue;
-				if (!(await this.applyJoin(f, joinOf(a, b, (await this.store.day(a.date)).entries)))) {
+				if (!(await this.applyJoin(f, joinOf(a, b, (await this.store.calendarDay(a.date)).entries)))) {
 					refused++;
 					continue;
 				}
@@ -1398,7 +1428,7 @@ export default class HoursPlugin extends Plugin {
 
 	/** The note's date when it is a daily note, else today. */
 	anchorOf(ctx: MarkdownView | MarkdownFileInfo | null): string {
-		return (ctx?.file && this.store.dateOf(ctx.file.path)) || this.store.nowPoint().date;
+		return (ctx?.file && this.store.dateOf(ctx.file.path)) || this.store.today();
 	}
 
 	/**
@@ -1410,7 +1440,7 @@ export default class HoursPlugin extends Plugin {
 			putBlock(editor, blockSource(p));
 			return;
 		}
-		const today = this.store.nowPoint().date;
+		const today = this.store.today();
 		const ws = this.weekStart();
 		const span = spanOf(p, today, ws);
 		let days = span ? await this.store.days(span[0], span[1]) : await this.allDays();
@@ -1556,7 +1586,7 @@ export default class HoursPlugin extends Plugin {
 	 * ring, the dot of what runs in the middle.
 	 */
 	private async drawDayRing(dot: HTMLElement) {
-		const day = await this.store.day(this.store.nowPoint().date).catch(() => null);
+		const day = await this.store.day(this.store.today()).catch(() => null);
 		if (!day || !dot.isConnected || !day.entries.length) return;
 		const rows = this.store.rowMap();
 		const probe = createSpan();
@@ -1671,7 +1701,7 @@ export default class HoursPlugin extends Plugin {
 	}
 
 	async toggleDayOff() {
-		const today = this.store.nowPoint().date;
+		const today = this.store.today();
 		const off = !this.isDayOff(today);
 		await this.store.setDayOff(today, off);
 		new Notice(off ? "Today is a day off: no reminders today, here or on your phone." : "Today is a normal day again.");
@@ -1680,7 +1710,7 @@ export default class HoursPlugin extends Plugin {
 
 	/** Days off from today to a day picked: one range in the shared `days-off`, as the phone's "Until". */
 	async daysOffUntil() {
-		const today = this.store.nowPoint().date;
+		const today = this.store.today();
 		const end = weekEnd(today, this.weekStart());
 		const choices: Choice<string>[] = [];
 		for (let d = addDays(today, 1); d <= end; d = addDays(d, 1)) choices.push({ label: `Until ${weekdayName(d)}`, detail: d, value: d });
@@ -1704,7 +1734,7 @@ export default class HoursPlugin extends Plugin {
 	 */
 	canDayOff(): boolean {
 		const s = this.store.shared;
-		return this.prefs.nudge !== "off" || Object.keys(s.devices).some((d) => cleanDevice(d) !== this.store.device) || this.isDayOff(this.store.nowPoint().date);
+		return this.prefs.nudge !== "off" || Object.keys(s.devices).some((d) => cleanDevice(d) !== this.store.device) || this.isDayOff(this.store.today());
 	}
 
 	async mergeCopies() {

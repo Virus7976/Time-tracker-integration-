@@ -9,6 +9,7 @@ import { goalsProgress, goalWords, goalFor } from "./core/goals";
 import { pathYear } from "./core/year";
 import { heatmap } from "./heat";
 import { tagMinutes } from "./core/summary";
+import { startMinute } from "./core/dayStart";
 import { addDays, daysBetween, duration, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
 import { colourDot, tagColour } from "./colours";
 import { dayBar, dot, paintPath, pathText, totalsTree, worthLine } from "./render";
@@ -58,7 +59,7 @@ export class HoursBlock extends MarkdownRenderChild {
 
 	private anchor(): string {
 		const store = this.plugin.store;
-		const today = store.nowPoint().date;
+		const today = store.today();
 		const rel = (v: string) => (v === "today" ? today : v === "yesterday" ? addDays(today, -1) : v === "tomorrow" ? addDays(today, 1) : v);
 		if (this.o.date) return rel(this.o.date);
 		return store.dateOf(this.sourcePath) ?? today;
@@ -66,7 +67,7 @@ export class HoursBlock extends MarkdownRenderChild {
 
 	private span(): [string, string] {
 		const store = this.plugin.store;
-		const today = store.nowPoint().date;
+		const today = store.today();
 		const rel = (v: string) => (v === "today" ? today : v === "yesterday" ? addDays(today, -1) : v === "tomorrow" ? addDays(today, 1) : v);
 		const a = this.anchor();
 		let from = a, to = a;
@@ -89,7 +90,7 @@ export class HoursBlock extends MarkdownRenderChild {
 	async draw() {
 		const el = this.containerEl;
 		const [from, to] = this.span();
-		const today = this.plugin.store.nowPoint().date;
+		const today = this.plugin.store.today();
 		this.includesToday = from <= today && today <= to;
 		let days: Day[];
 		try {
@@ -131,13 +132,14 @@ export class HoursBlock extends MarkdownRenderChild {
 					// Dragging needs every neighbour on the bar: not with a filter on.
 					onDrag: filtered ? undefined : (e, edge, m, partner) => void this.plugin.dragEdge(e, edge, m, partner),
 					nowMin: now.date === days[0].date ? now.minute : undefined,
+					origin: startMinute(this.plugin.store.shared.dayStarts),
 				});
 			else {
 				const box = el.createDiv({ cls: "hours-bars" });
 				for (const d of days) {
 					const r = box.createDiv({ cls: "hours-bars-row" });
 					r.createSpan({ cls: "hours-bars-date", text: shortDate(d.date) });
-					dayBar(r, d, { rows, ticks: false, onEntry: (e) => editEntry(this.plugin, e) });
+					dayBar(r, d, { rows, ticks: false, onEntry: (e) => editEntry(this.plugin, e), origin: startMinute(this.plugin.store.shared.dayStarts) });
 					r.createSpan({ cls: "hours-bars-total", text: d.total ? duration(d.total) : "" });
 				}
 			}
@@ -168,7 +170,7 @@ export class HoursBlock extends MarkdownRenderChild {
 	 */
 	private async drawYear(el: HTMLElement, last: string) {
 		const store = this.plugin.store;
-		const today = store.nowPoint().date;
+		const today = store.today();
 		const y = last.slice(0, 4);
 		const end = `${y}-12-31` < today ? `${y}-12-31` : today;
 		const days = (await store.days(`${y}-01-01`, end).catch(() => [] as Day[])).map((d) => blockFilter(d, this.o, today));

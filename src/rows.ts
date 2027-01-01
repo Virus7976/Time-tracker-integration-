@@ -76,7 +76,7 @@ export function renamePath(plugin: HoursPlugin, from: string, after?: () => void
 async function renameTo(plugin: HoursPlugin, from: string, to: string): Promise<boolean> {
 	const store = plugin.store;
 	if (!to || to === from) return false;
-	const today = store.nowPoint().date;
+	const today = store.today();
 	const days = await store.days(addDays(today, -13), today);
 	const caseOnly = keyOf(to) === keyOf(from);
 	// Only the capitals change: count the entries spelled another way, not the ones already right.

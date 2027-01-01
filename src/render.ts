@@ -5,7 +5,7 @@ import { dragPlan, snapMinute, type Edge } from "./core/drag";
 import { isOffEntry } from "./core/offClock";
 import { colourOf, leafOf, parentOf, segments, type PathRow } from "./core/paths";
 import type { RatingScale } from "./core/shared";
-import { DAY, daysBetween, duration, hhmm } from "./core/time";
+import { DAY, daysBetween, duration, shownTime } from "./core/time";
 
 /** Obsidian's palette, for paths with no colour of their own (picked by the top segment). */
 const PALETTE = ["blue", "green", "orange", "purple", "cyan", "pink", "yellow", "red"];
@@ -93,10 +93,10 @@ export function ratingChoices(scale: RatingScale): [number, string, string][] {
 }
 
 export function rangeText(e: DayEntry): string {
-	if (e.running) return `${hhmm(e.start)} –`;
+	if (e.running) return `${shownTime(e.start)} –`;
 	const end = e.end ?? e.until;
 	const days = Math.floor(end / DAY);
-	return `${hhmm(e.start)} – ${hhmm(end)}${days > 0 ? `+${days}` : ""}`;
+	return `${shownTime(e.start)} – ${shownTime(end)}${days > 0 ? `+${days}` : ""}`;
 }
 
 export interface BarOptions {
@@ -114,13 +114,18 @@ export interface BarOptions {
 	onDrag?: (e: DayEntry, edge: Edge, minute: number, partner: DayEntry | null) => void;
 	/** Minutes after midnight now, when the day is today: a free end stops there. */
 	nowMin?: number;
+	/** Day starts at (`day-starts`): the bar runs from this minute to the same time the next day. */
+	origin?: number;
 }
 
 /** The 24-hour bar: one block per entry, gaps left open (and clickable to fill). */
 export function dayBar(parent: HTMLElement, day: Day, o: BarOptions): HTMLElement {
 	const wrap = parent.createDiv({ cls: "hours-bar-wrap" });
 	const bar = wrap.createDiv({ cls: "hours-bar", attr: { role: "img", "aria-label": `${duration(day.total)} tracked` } });
-	const pct = (m: number) => `${(Math.max(0, Math.min(DAY, m)) / DAY) * 100}%`;
+	const origin = o.origin ?? 0;
+	const pct = (m: number) => `${(Math.max(0, Math.min(DAY, m - origin)) / DAY) * 100}%`;
+	// An entry's minutes counted from the day's own midnight (one in the small hours of the next date goes past 1440).
+	const at = (e: DayEntry) => daysBetween(day.date, e.date) * DAY;
 	const blocks = new Map<string, HTMLElement>();
 	const block = (e: DayEntry, s: number, t: number, own: boolean) => {
 		if (t <= s) return;
@@ -134,21 +139,28 @@ export function dayBar(parent: HTMLElement, day: Day, o: BarOptions): HTMLElemen
 		}
 		if (own) blocks.set(e.id, b);
 	};
-	for (const e of day.spill) block(e, 0, e.until - daysBetween(e.date, day.date) * DAY, false);
-	for (const e of day.entries) block(e, e.start, Math.min(DAY, e.until), true);
-	if (o.onDrag) for (const e of day.entries) dragHandles(wrap, bar, day, e, blocks, o, pct);
+	if (origin > 0) {
+		for (const e of day.spill) block(e, origin, e.until + at(e), false);
+		for (const e of day.entries) block(e, e.start + at(e), Math.min(origin + DAY, e.until + at(e)), true);
+	} else {
+		for (const e of day.spill) block(e, 0, e.until - daysBetween(e.date, day.date) * DAY, false);
+		for (const e of day.entries) block(e, e.start, Math.min(DAY, e.until), true);
+	}
+	// Dragging edges works on calendar minutes: only with the day starting at midnight.
+	if (o.onDrag && origin === 0) for (const e of day.entries) dragHandles(wrap, bar, day, e, blocks, o, pct);
 	if (o.onGap)
 		for (const g of day.gaps) {
 			const b = bar.createDiv({ cls: "hours-bar-gap is-clickable" });
 			b.setCssStyles({ left: pct(g.start), width: pct(g.end - g.start) });
-			setTooltip(b, `Not tracked · ${hhmm(g.start)} – ${hhmm(g.end)}`);
+			setTooltip(b, `Not tracked · ${shownTime(g.start)} – ${shownTime(g.end)}`);
 			b.addEventListener("click", () => o.onGap!(g));
 		}
 	if (o.ticks !== false) {
 		const t = wrap.createDiv({ cls: "hours-ticks" });
 		for (const h of [0, 6, 12, 18, 24]) {
-			const s = t.createSpan({ text: String(h).padStart(2, "0") });
-			s.setCssStyles({ left: pct(h * 60) });
+			const m = origin + h * 60;
+			const s = t.createSpan({ text: String(Math.floor(m / 60) % 24 || (h === 24 && origin === 0 ? 24 : 0)).padStart(2, "0") });
+			s.setCssStyles({ left: pct(m) });
 		}
 	}
 	return wrap;
@@ -186,7 +198,7 @@ function dragHandles(wrap: HTMLElement, bar: HTMLElement, day: Day, e: DayEntry,
 					if (edge === "start") pb.setCssStyles({ width: pct(m - p.start) });
 					else pb.setCssStyles({ left: pct(m), width: pct(Math.min(DAY, p.until) - m) });
 				}
-				label.setText(hhmm(m));
+				label.setText(shownTime(m));
 				label.setCssStyles({ left: pct(m) });
 			};
 			paint(from);

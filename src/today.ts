@@ -13,7 +13,7 @@ import { Ask, type AskEnd } from "./ask";
 import { newestFirst, type Day, type DayEntry } from "./core/day";
 import { keyOf } from "./core/paths";
 import { hasTag, joinNote, tagsOf, withoutTags } from "./core/tags";
-import { addDays, clock, duration, hhmm, monthStartOf, weekStartOf } from "./core/time";
+import { addDays, clock, duration, shownTime, monthStartOf, weekStartOf } from "./core/time";
 import { goalHits, goalsProgress, goalStreak, goalWords, hitsWords, parseGoal, streakWords, type GoalProgress } from "./core/goals";
 import { findOverlaps, overlapDevices, overlapWords } from "./core/overlaps";
 import type { PathRow } from "./core/paths";
@@ -25,6 +25,7 @@ import type HoursPlugin from "./main";
 import { doneMinutes, planAt, planScore, type PlanItem } from "./core/plan";
 import { isOffPath } from "./core/offClock";
 import { DAY } from "./core/time";
+import { startMinute } from "./core/dayStart";
 
 export const TODAY_VIEW = "hours-today";
 
@@ -125,7 +126,7 @@ export class TodayView extends ItemView {
 		this.registerEvent(this.plugin.events.on("change", () => void this.draw()));
 		// A property written into today's note (day-rating, counts) is read from the metadata cache, which catches up
 		// after the file is saved: draw again once it has, or Today misses the rating just made.
-		this.registerEvent(this.app.metadataCache.on("changed", (f) => { if (f.path === this.plugin.store.dailyPathFor(this.plugin.store.nowPoint().date)) void this.draw(); }));
+		this.registerEvent(this.app.metadataCache.on("changed", (f) => { if (f.path === this.plugin.store.dailyPathFor(this.plugin.store.today())) void this.draw(); }));
 		this.registerEvent(this.plugin.events.on("tick", () => this.tick()));
 		this.registerEvent(this.plugin.events.on("minute", () => void this.minute()));
 		this.registerEvent(this.plugin.events.on("long", () => this.nowEl.querySelector(".hours-now-flair")?.toggleClass("is-long", this.plugin.runLong)));
@@ -198,7 +199,7 @@ export class TodayView extends ItemView {
 	 */
 	private async minute() {
 		const store = this.plugin.store;
-		const today = store.nowPoint().date;
+		const today = store.today();
 		if (this.drawing || today !== this.shownDate || !this.totalEl?.isConnected || !this.barEl?.isConnected) {
 			await this.draw();
 			return;
@@ -246,7 +247,7 @@ export class TodayView extends ItemView {
 		this.drawing = true;
 		try {
 			const store = this.plugin.store;
-			const today = store.nowPoint().date;
+			const today = store.today();
 			// Week and month are read only when a goal needs them.
 			const pers = new Set(store.rows.filter((r) => !r.archived).map((r) => parseGoal(r.goal)?.per).filter(Boolean));
 			const wk = weekStartOf(today, this.plugin.weekStart()), mo = monthStartOf(today);
@@ -513,7 +514,7 @@ export class TodayView extends ItemView {
 	/** Today's plan: each block with what was kept of it, the one for now marked. Empty: one row to make one. */
 	private planSection(parent: HTMLElement, day: Day, rows: Map<string, PathRow>) {
 		const plan = this.plan;
-		const isToday = day.date === this.plugin.store.nowPoint().date;
+		const isToday = day.date === this.plugin.store.today();
 		if (!isToday) return;
 		const s = planScore(plan, day, (p) => isOffPath(p, rows), rows);
 		const flair = !plan.length ? " " : s.critical ? `${duration(s.criticalDone)} of ${duration(s.critical)} critical` : `${duration(s.done)} of ${duration(s.planned)}`;
@@ -545,9 +546,9 @@ export class TodayView extends ItemView {
 			const kept = Math.min(len, doneMinutes(p, day, rows));
 			const past = p.end <= nowMin;
 			const isNow = cur?.now && cur.item === p;
-			const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-plan-row" + (isNow ? " is-active" : "") + (past ? " is-past" : "") + (p.critical ? " is-critical" : ""), attr: { tabindex: "0", role: "button", "aria-label": `${hhmm(p.start)} ${p.path}${p.critical ? ", critical" : ""}. ${duration(kept)} of ${duration(len)} kept. Enter starts it.`, "data-hours-focus": `plan-${p.start}`, "data-sidebar-jump-label": p.path, "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" } });
+			const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-plan-row" + (isNow ? " is-active" : "") + (past ? " is-past" : "") + (p.critical ? " is-critical" : ""), attr: { tabindex: "0", role: "button", "aria-label": `${shownTime(p.start)} ${p.path}${p.critical ? ", critical" : ""}. ${duration(kept)} of ${duration(len)} kept. Enter starts it.`, "data-hours-focus": `plan-${p.start}`, "data-sidebar-jump-label": p.path, "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" } });
 			const inner = row.createDiv({ cls: "tree-item-inner" });
-			inner.createSpan({ cls: "hours-plan-at", text: hhmm(p.start) });
+			inner.createSpan({ cls: "hours-plan-at", text: shownTime(p.start) });
 			dot(inner, p.path, rows);
 			pathText(inner, p.path);
 			const word = past || kept ? `${duration(kept)} of ${duration(len)}` : duration(len);
@@ -646,14 +647,17 @@ export class TodayView extends ItemView {
 	private makeBar(parent: HTMLElement, day: Day, rows: Map<string, PathRow>): HTMLElement {
 		const filter = this.filter;
 		const dim = filter ? (e: DayEntry) => !hasTag(e.note, filter) : undefined;
-		const now = this.plugin.store.nowPoint();
+		const now = this.plugin.store.todayPoint();
+		const origin = startMinute(this.plugin.store.shared.dayStarts);
 		const bar = dayBar(parent, day, {
 			rows,
 			onEntry: (e) => editEntry(this.plugin, e),
-			onGap: (g) => fillGap(this.plugin, day.date, g),
+			// A gap in the small hours after midnight is filled on the next calendar date, where its entry goes.
+			onGap: (g) => (g.start >= DAY ? fillGap(this.plugin, addDays(day.date, 1), { start: g.start - DAY, end: g.end - DAY }) : fillGap(this.plugin, day.date, { start: g.start, end: Math.min(DAY, g.end) })),
 			dim,
 			onDrag: (e, edge, m, partner) => void this.plugin.dragEdge(e, edge, m, partner),
 			nowMin: now.date === day.date ? now.minute : undefined,
+			origin,
 		});
 		moodBar(bar, day, { scale: this.plugin.store.shared.rating, onEntry: (e) => editEntry(this.plugin, e), dim, legend: false });
 		// The plan as a thin line under the bar: where the day was meant to go, critical blocks marked.
@@ -710,14 +714,14 @@ export class TodayView extends ItemView {
 		if (run) {
 			// One row, like a file in the File explorer: dot, name, and the clock where a count would be.
 			const other = run.device !== store.device;
-			const since = `since ${hhmm(run.start)}${other ? ` on ${run.device}` : ""}`;
+			const since = `since ${shownTime(run.start)}${other ? ` on ${run.device}` : ""}`;
 			const top = now.createDiv({ cls: "tree-item-self hours-now-top is-clickable", attr: { role: "button", tabindex: "0", "aria-label": `${run.shown}, ${since}. Click to edit.`, "data-hours-focus": "now-top", "data-sidebar-jump-label": run.shown, "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" } });
 			const inner = top.createDiv({ cls: "tree-item-inner" });
 			dot(inner, run.shown, rows);
 			pathText(inner, run.shown, "hours-now-path");
 			// "14:05 · 1:12:04": when it began, then how long it has run.
 			const flair = top.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair hours-now-flair" + (this.plugin.runLong ? " is-long" : "") });
-			flair.createSpan({ cls: "hours-now-since", text: `${hhmm(run.start)} · ` });
+			flair.createSpan({ cls: "hours-now-since", text: `${shownTime(run.start)} · ` });
 			this.timeEl = flair.createSpan({ cls: "hours-now-time", text: clock(this.plugin.elapsed()) });
 			top.addEventListener("click", () => editEntry(this.plugin, run));
 			top.addEventListener("keydown", (ev) => {
@@ -791,10 +795,10 @@ export class TodayView extends ItemView {
 			if (planned) {
 				dot(inner, planned.path, rows);
 				pathText(inner, planned.path);
-				idle.setAttr("aria-label", `Start ${planned.path}, planned at ${hhmm(planned.start)}`);
+				idle.setAttr("aria-label", `Start ${planned.path}, planned at ${shownTime(planned.start)}`);
 				idle.setAttr("data-sidebar-jump-label", planned.path);
 			} else inner.createSpan({ text: "Nothing running" });
-			idle.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: planned ? `Planned ${hhmm(planned.start)} · Start` : "Start…" });
+			idle.createDiv({ cls: "tree-item-flair-outer" }).createSpan({ cls: "tree-item-flair", text: planned ? `Planned ${shownTime(planned.start)} · Start` : "Start…" });
 			const go = planned
 				? () => {
 						this.homeNext = true;

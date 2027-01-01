@@ -35,7 +35,7 @@ export function wireTags(app: App, el: HTMLElement): void {
 
 /** Tags used in the last two weeks, most used first. */
 export async function recentTags(plugin: HoursPlugin): Promise<string[]> {
-	const today = plugin.store.nowPoint().date;
+	const today = plugin.store.today();
 	const days = await plugin.store.days(addDays(today, -13), today);
 	const n = new Map<string, { tag: string; n: number }>();
 	for (const d of days)

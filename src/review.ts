@@ -14,7 +14,7 @@ import { newestFirst, sumDays, type Day, type DayEntry } from "./core/day";
 import { goalHits, goalStreak, goalWords, hitsWords, parseGoal, progressOver, streakWords } from "./core/goals";
 import { findOverlaps, overlapWords, samePath, type Overlap } from "./core/overlaps";
 import { keyOf, segments } from "./core/paths";
-import { addDays, duration, hhmm, isYmd, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
+import { addDays, duration, shownTime, isYmd, monthEndOf, monthStartOf, parseYmd, weekStartOf } from "./core/time";
 import { FILTER_HINTS, isEmptySearch, matchesSearch, parseSearch, pathQuery, searchesAllTime, STATES } from "./core/query";
 import { pathYear } from "./core/year";
 import { openingReview, type ReviewRange, type ReviewTab } from "./core/remember";
@@ -193,7 +193,7 @@ export class ReviewView extends ItemView {
 	}
 
 	async onOpen() {
-		if (!this.anchor) this.anchor = this.plugin.store.nowPoint().date;
+		if (!this.anchor) this.anchor = this.plugin.store.today();
 		const root = this.contentEl;
 		root.empty();
 		root.addClass("hours-review");
@@ -337,13 +337,13 @@ export class ReviewView extends ItemView {
 
 	goToday() {
 		this.dropPicks();
-		this.anchor = this.plugin.store.nowPoint().date;
+		this.anchor = this.plugin.store.today();
 		void this.draw();
 	}
 
 	private setQuery(q: string) {
 		this.dropPicks();
-		const month = monthFromQuery(q, this.plugin.store.nowPoint().date);
+		const month = monthFromQuery(q, this.plugin.store.today());
 		if (month) {
 			// "march" opens March.
 			this.range = "month";
@@ -429,7 +429,7 @@ export class ReviewView extends ItemView {
 		this.scroller.toggleClass("is-grouped", this.tab === "diary" || this.tab === "gaps");
 		let days: Day[];
 		try {
-			const today = this.plugin.store.nowPoint().date;
+			const today = this.plugin.store.today();
 			days = searching ? await this.allDays() : await this.plugin.store.days(from, tab === "year" && to > today ? today : to);
 		} catch (e) {
 			this.body.empty();
@@ -438,7 +438,7 @@ export class ReviewView extends ItemView {
 		}
 		if (gen !== this.drawGen) return;
 		const words = search.words;
-		const today = this.plugin.store.nowPoint().date;
+		const today = this.plugin.store.today();
 		const fits = (e: DayEntry) => matchesSearch(e, search, tagsOf(e.note), today);
 		// Totals are worked out again from what is left, so Where it went and Worth it count only what fits. Gaps
 		// keep the day's own gaps (a filtered day has none).
@@ -479,7 +479,7 @@ export class ReviewView extends ItemView {
 			return;
 		}
 		const [from, to] = this.span();
-		const today = this.plugin.store.nowPoint().date;
+		const today = this.plugin.store.today();
 		const text = this.range === "day" ? "Nothing tracked this day." : "Nothing tracked in these dates.";
 		if (today < from || today > to) this.empty(text, { label: "Go to today", go: () => this.goToday() });
 		else this.empty(text, { label: "Start…", go: () => this.plugin.pick() });
@@ -792,7 +792,7 @@ export class ReviewView extends ItemView {
 		}
 		for (const o of list) {
 			const tr = rows.createDiv({ cls: "bases-tr tree-item-self hours-tr", attr: { "data-hours-focus": `overlap-${o.a.id}-${o.b.id}` } });
-			tableCell(tr, "time").setText(`${shortDay(o.a.date)} ${hhmm(o.from)} – ${hhmm(o.to)}`);
+			tableCell(tr, "time").setText(`${shortDay(o.a.date)} ${shownTime(o.from)} – ${shownTime(o.to)}`);
 			tableCell(tr, "gap").setText(overlapWords(o));
 			tableCell(tr, "fill").createSpan({ cls: "hours-gap-fill", text: "Fix" });
 			const open = (at: { x: number; y: number }) => overlapMenu(this.plugin, o, at);
@@ -816,7 +816,7 @@ export class ReviewView extends ItemView {
 			this.empty("No goals yet. Right-click a path and pick Set goal….");
 			return;
 		}
-		const today = store.nowPoint().date;
+		const today = store.today();
 		const ws = this.plugin.weekStart();
 		// The runs need the weeks before the range too; read once, a few months back.
 		const history = await store.days(addDays(today, -119), today).catch(() => [] as Day[]);
@@ -861,7 +861,7 @@ export class ReviewView extends ItemView {
 	private year(days: Day[], from: string) {
 		const store = this.plugin.store;
 		const map = store.rowMap();
-		const today = store.nowPoint().date;
+		const today = store.today();
 		const y = +from.slice(0, 4);
 		const ws = this.plugin.weekStart();
 		const open = (date: string) => {

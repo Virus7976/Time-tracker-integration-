@@ -12,7 +12,7 @@ import { keyOf, rankPaths } from "./core/paths";
 import { addToPlan, joinPlan, nextFree, placeFree, planScore, usualBlocks, type PlanItem } from "./core/plan";
 import { splitRange } from "./core/query";
 import { learnUsual, usualLength } from "./core/usual";
-import { addDays, DAY, duration, hhmm } from "./core/time";
+import { addDays, DAY, duration, shownTime } from "./core/time";
 import { dot, shownHex } from "./render";
 import type HoursPlugin from "./main";
 import type { Day } from "./core/day";
@@ -313,7 +313,7 @@ export class PlanModal extends Modal {
 			if (ny > 0) rows.push({ path: `Same as ${this.dayName}`, why: yRow(ny), isNew: false, icon: "copy", run: () => this.fillWith(this.yesterday, "yesterday") });
 			for (const p of this.added) push(p, "just added");
 			// What you usually do from now on, in time order, then goals with time left, then recents.
-			for (const u of this.usual) if (u.minute >= this.cursor - 60) push(u.path, `usual ${hhmm(u.minute)}`);
+			for (const u of this.usual) if (u.minute >= this.cursor - 60) push(u.path, `usual ${shownTime(u.minute)}`);
 			for (const [key, left] of this.goals) {
 				const r = store.rowMap().get(key);
 				if (r) push(r.path, left);
@@ -672,7 +672,7 @@ export class PlanModal extends Modal {
 			const b = this.blockAt(m);
 			const inRange = !!sel && m >= sel.start && m < sel.end;
 			const slot = el.createDiv({ cls: "hours-plan-slot" + (m === this.cursor ? " is-selected" : "") + (inRange ? " is-in-range" : "") + (m + STEP <= this.nowMin ? " is-past" : ""), attr: { role: "option", "data-min": String(m) } });
-			slot.createSpan({ cls: "hours-plan-time", text: m % 60 === 0 ? hhmm(m) : "" });
+			slot.createSpan({ cls: "hours-plan-time", text: m % 60 === 0 ? shownTime(m) : "" });
 			// What you really did then: a thin bar in its path's colour, beside the plan.
 			const did = this.didAt(m);
 			const bar = slot.createSpan({ cls: "hours-plan-did" });
@@ -692,7 +692,7 @@ export class PlanModal extends Modal {
 				if (b.start >= m && b.start < m + STEP) {
 					dot(cell, b.path, rows);
 					cell.createSpan({ cls: "hours-plan-path", text: b.path });
-					cell.createSpan({ cls: "hours-plan-len", text: `${hhmm(b.start)} – ${hhmm(b.end >= DAY ? b.end - DAY : b.end)}${b.critical ? " · critical" : ""}` });
+					cell.createSpan({ cls: "hours-plan-len", text: `${shownTime(b.start)} – ${shownTime(b.end >= DAY ? b.end - DAY : b.end)}${b.critical ? " · critical" : ""}` });
 				}
 				cell.style.setProperty("--hours-plan-colour", shownHex(b.path, rows));
 				if (b.start >= m && b.start < m + STEP) cell.addClass("is-first");
@@ -707,7 +707,7 @@ export class PlanModal extends Modal {
 		if (scroll) cursorEl?.scrollIntoView({ block: "nearest" });
 		const s = planScore(this.plan, this.today, undefined, this.plugin.store.rowMap());
 		if (sel) {
-			this.countEl.setText(`${duration(sel.end - sel.start)} picked · ${hhmm(sel.start)} – ${hhmm(sel.end)}`);
+			this.countEl.setText(`${duration(sel.end - sel.start)} picked · ${shownTime(sel.start)} – ${shownTime(sel.end)}`);
 			return;
 		}
 		this.countEl.setText(s.planned ? `${duration(s.planned)} planned${s.critical ? ` · ${duration(s.critical)} critical` : ""}` : "Nothing planned yet");

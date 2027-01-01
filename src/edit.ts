@@ -85,7 +85,7 @@ export class EntryModal extends Modal {
 		const { contentEl } = this;
 		this.modalEl.addClass("hours-edit");
 		// The day is in the title whenever it is not today: from Review or a block it could be any day.
-		const today = this.plugin.store.nowPoint().date;
+		const today = this.plugin.store.today();
 		const verb = this.entry ? "Edit entry" : "Add entry";
 		this.setTitle(this.d.date === today ? verb : `${verb} · ${dayName(this.d.date, today)}`);
 		const scale = this.plugin.store.shared.rating;

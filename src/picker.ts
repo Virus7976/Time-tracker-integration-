@@ -31,7 +31,7 @@ interface Known {
 
 async function loadKnown(plugin: HoursPlugin, habit = false): Promise<Known> {
 	const store = plugin.store;
-	const [recents, d, usual] = await Promise.all([store.recents(8), store.day(store.nowPoint().date), habit ? plugin.usualNow().catch(() => null) : Promise.resolve(null)]);
+	const [recents, d, usual] = await Promise.all([store.recents(8), store.day(store.today()), habit ? plugin.usualNow().catch(() => null) : Promise.resolve(null)]);
 	return { recents, today: d.rolled, usual: usual?.path ?? null, why: usual?.why };
 }
 

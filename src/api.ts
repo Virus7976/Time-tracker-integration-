@@ -90,7 +90,7 @@ export class HoursApi {
 	constructor(private plugin: HoursPlugin) {}
 
 	private get today() {
-		return this.plugin.store.nowPoint().date;
+		return this.plugin.store.today();
 	}
 
 	async day(date?: unknown): Promise<ApiDay> {

@@ -6,7 +6,7 @@
 import { Modal, Notice, setIcon } from "obsidian";
 import { doneMinutes, planScore, type PlanItem } from "./core/plan";
 import { isOffPath } from "./core/offClock";
-import { addDays, duration, hhmm, parseYmd } from "./core/time";
+import { addDays, duration, shownTime, parseYmd } from "./core/time";
 import { dot, ratingChoices, ratingLabel } from "./render";
 import type HoursPlugin from "./main";
 import type { Day } from "./core/day";
@@ -35,7 +35,7 @@ export class RateModal extends Modal {
 			this.plugin.counts(this.date).catch(() => []),
 			this.plugin.dayRating(this.date).catch(() => null),
 		]);
-		const today = store.nowPoint().date;
+		const today = store.today();
 		const name = this.date === today ? "today" : (parseYmd(this.date)?.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" }) ?? this.date);
 		this.modalEl.addClass("hours-rate");
 		// 1 to 5 rate the day: Sidebar Jump leaves the number keys to this window.
@@ -67,7 +67,7 @@ export class RateModal extends Modal {
 				const kept = Math.min(len, doneMinutes(p, day, store.rowMap()));
 				const row = list.createDiv({ cls: "hours-rate-block" + (kept * 2 >= len ? " is-kept" : "") + (p.critical ? " is-critical" : "") });
 				setIcon(row.createSpan({ cls: "hours-rate-mark" }), kept * 2 >= len ? "check" : "minus");
-				row.createSpan({ cls: "hours-rate-at", text: hhmm(p.start) });
+				row.createSpan({ cls: "hours-rate-at", text: shownTime(p.start) });
 				dot(row, p.path, store.rowMap());
 				row.createSpan({ cls: "hours-rate-path", text: p.path });
 				row.createSpan({ cls: "hours-rate-kept", text: `${duration(kept)} of ${duration(len)}${p.critical ? " · critical" : ""}` });
@@ -127,7 +127,7 @@ export class RateModal extends Modal {
 		const said = `Rated ${ratingLabel(rating, scale)}${pct !== null ? ` · ${pct}% of the plan kept` : ""}.`;
 		// The end of the day is when tomorrow gets planned: straight on, so no button has to be reached.
 		const tomorrow = addDays(this.date, 1);
-		if (this.date === this.plugin.store.nowPoint().date) {
+		if (this.date === this.plugin.store.today()) {
 			new Notice(said, 4000);
 			this.plugin.openPlan(null, tomorrow);
 		} else new Notice(said, 6000);

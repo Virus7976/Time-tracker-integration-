@@ -14,9 +14,10 @@ import { cleanDevice, parseDoc, putEntry, removeEntry, removeRegion, replaceEntr
 import { fmRange, keysOf, readFrontmatter, removeKey, setKey, yamlText } from "./frontmatter";
 import { type Entry, formatLine, newId } from "./line";
 import { Aliases, cleanPath, isUnder, keyOf, normColour, type PathRow } from "./paths";
-import { DEFAULT_SHARED, SHARED_PATH, emptyRow, minKeep, newSharedFile, readRows, readShared, removeRow, roundingIn, setDayOff, setRow, setShared, totalsWriterOf, type Shared, type StorageMode } from "./shared";
+import { DEFAULT_SHARED, SHARED_PATH, awakeOn, emptyRow, logicalDate, minKeep, newSharedFile, readRows, readShared, removeRow, roundingIn, setDayOff, setRow, setShared, totalsWriterOf, type Shared, type StorageMode } from "./shared";
 import { isOffPath, offerable } from "./offClock";
 import { addRange } from "./weekRules";
+import { logicalDays, logicalPoint, startMinute } from "./dayStart";
 import { checkWrite, isRefusal } from "./safety";
 import { Lines } from "./text";
 import { addDays, DAY, daysBetween, minuteOf, ymd } from "./time";
@@ -236,6 +237,17 @@ export class TimeStore {
 	nowPoint(): Now {
 		const d = this.now();
 		return { date: ymd(d), minute: minuteOf(d) };
+	}
+
+	/** Today as the person sees it: with `day-starts` at 04:00, 01:30 is still yesterday. */
+	today(): string {
+		const n = this.nowPoint();
+		return logicalDate(this.shared, n.date, n.minute);
+	}
+
+	/** Now as a moment of today as the person sees it: 01:30 is yesterday at 1530 with a 04:00 start. */
+	todayPoint(): Now {
+		return logicalPoint(this.nowPoint(), startMinute(this.shared.dayStarts));
 	}
 
 	/** Runs writes one after another, never two at once. */
@@ -678,6 +690,14 @@ export class TimeStore {
 	 * the phone writes the same way.
 	 */
 	async days(from: string, to: string, raw = false): Promise<Day[]> {
+		// Day starts at: the days as the person sees them, from the calendar days around them.
+		const start = startMinute(this.shared.dayStarts);
+		if (start > 0 && !raw) return logicalDays(await this.calendarDays(addDays(from, -1), addDays(to, 1)), from, to, start, this.nowPoint());
+		return this.calendarDays(from, to, raw);
+	}
+
+	/** Calendar days, as the notes hold them (the entries under each date). */
+	async calendarDays(from: string, to: string, raw = false): Promise<Day[]> {
 		const dates: string[] = [];
 		for (let i = 0; i <= daysBetween(from, to); i++) dates.push(addDays(from, i));
 		const all: DocEntry[] = [];
@@ -696,6 +716,11 @@ export class TimeStore {
 
 	async day(date: string): Promise<Day> {
 		return (await this.days(date, date))[0];
+	}
+
+	/** One calendar day: every entry written under that date (to find an entry by its own date and id). */
+	async calendarDay(date: string): Promise<Day> {
+		return (await this.calendarDays(date, date))[0];
 	}
 
 	/** What is running now on any device: the newest entry with no end and nothing started after it. */
@@ -751,7 +776,7 @@ export class TimeStore {
 		}
 		// Off the clock (Sleep) only near the night: never the first chip at noon.
 		const rows = this.rowMap();
-		return [...score.values()].filter((s) => offerable(s.path, now.minute, rows, this.shared.awake)).sort((a, b) => b.n - a.n || a.last - b.last).slice(0, limit).map((s) => s.path);
+		return [...score.values()].filter((s) => offerable(s.path, now.minute, rows, awakeOn(this.shared, now.date))).sort((a, b) => b.n - a.n || a.last - b.last).slice(0, limit).map((s) => s.path);
 	}
 
 	/**
@@ -1083,7 +1108,7 @@ export class TimeStore {
 		const path = this.dailyPathFor(date);
 		const text = await this.io.read(path);
 		if (text === null) return false;
-		const [day] = await this.days(date, date);
+		const [day] = await this.calendarDays(date, date);
 		const o = { prefix: this.shared.keyPrefix, keys: this.shared.keys, depth: this.shared.keyDepth, rounding: roundingIn(this.shared, "totals") };
 		const values = keyValues(day, o);
 		// Entries kept in a month or year file: the daily note gets no totals, and its old ones go.

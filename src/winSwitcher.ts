@@ -50,7 +50,7 @@ function scriptNow(plugin: HoursPlugin, adapter: FileSystemAdapter, checkDate?: 
 	const store = plugin.store;
 	const s = store.shared;
 	const daily = store.dailyConfig();
-	const date = checkDate ?? store.nowPoint().date;
+	const date = checkDate ?? store.today();
 	return switcherScript({
 		vault: adapter.getBasePath(),
 		device: store.device,
