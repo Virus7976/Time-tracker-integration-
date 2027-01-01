@@ -11,7 +11,7 @@
  * (obsitime data/Plan.kt); change both or neither. Pure.
  */
 import type { Day } from "./day";
-import { cleanPath, isUnder, keyOf } from "./paths";
+import { cleanPath, fillsBlock, keyOf, type PathRow } from "./paths";
 import { DAY, hhmm, parseHhmm } from "./time";
 import { Lines } from "./text";
 import { fmRange } from "./frontmatter";
@@ -193,13 +193,15 @@ export function onlyPlanChanged(old: string, next: string): boolean {
 	return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
-/** Minutes tracked on the item's path (or a path under it) inside the item's window. */
-export function doneMinutes(p: PlanItem, day: Day | null): number {
+/**
+ * Minutes tracked inside the item's window on its path, a path under it, or a path whose "Counts for" lists it
+ * (fillsBlock: Cleaning counting for Daily tasks fills a Daily tasks block).
+ */
+export function doneMinutes(p: PlanItem, day: Day | null, rows: Map<string, PathRow> = new Map()): number {
 	if (!day) return 0;
-	const k = keyOf(p.path);
 	let m = 0;
 	for (const e of day.entries) {
-		if (keyOf(e.shown) !== k && !isUnder(e.shown, p.path)) continue;
+		if (!fillsBlock(e.shown, p.path, rows)) continue;
 		const s = Math.max(p.start, e.start), t = Math.min(p.end, e.until);
 		if (t > s) m += t - s;
 	}
@@ -214,13 +216,13 @@ export interface PlanScore {
 }
 
 /** How the day went against the plan: minutes planned and minutes kept, all and critical only. */
-export function planScore(plan: PlanItem[], day: Day | null, offPath?: (path: string) => boolean): PlanScore {
+export function planScore(plan: PlanItem[], day: Day | null, offPath?: (path: string) => boolean, rows: Map<string, PathRow> = new Map()): PlanScore {
 	const s: PlanScore = { planned: 0, done: 0, critical: 0, criticalDone: 0 };
 	for (const p of plan) {
 		// Off the clock (a Sleep block): on the plan, never in how much of it was kept.
 		if (offPath?.(p.path)) continue;
 		const len = p.end - p.start;
-		const d = Math.min(len, doneMinutes(p, day));
+		const d = Math.min(len, doneMinutes(p, day, rows));
 		s.planned += len;
 		s.done += d;
 		if (p.critical) {

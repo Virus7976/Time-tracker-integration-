@@ -1,5 +1,5 @@
 import { goalWords, parseGoal } from "./core/goals";
-import { Notice, Platform, PluginSettingTab, type App, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
+import { Menu, Notice, Platform, PluginSettingTab, type App, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
 import type { KeyName } from "./core/day";
 import { cleanDevice } from "./core/doc";
 import { templatePath } from "./core/daily";
@@ -9,7 +9,7 @@ import { pathStats, statLine, type PathStat } from "./core/pathStats";
 import { SHARED_PATH, type Shared, type StorageMode } from "./core/shared";
 import { WAITING_PATH } from "./core/store";
 import { shownHex } from "./render";
-import { renamePath } from "./rows";
+import { addPathItems, renamePath } from "./rows";
 import { confirm } from "./ui";
 import type HoursPlugin from "./main";
 import { memberDesc, otherMembers } from "./obsiFamily";
@@ -68,7 +68,7 @@ export class HoursSettingTab extends PluginSettingTab {
 			case "device": return p.device;
 			case "statusBar": return p.statusBar;
 			case "syncAfterTimer": return p.syncAfterTimer;
-			case "weekStart": return String(p.weekStart);
+			case "weekStart": return s.weekStart;
 			case "reflectSeconds": return String(p.reflectSeconds);
 			case "planOpensIn": return p.planOpensIn;
 			case "nudge": return p.nudge;
@@ -104,9 +104,7 @@ export class HoursSettingTab extends PluginSettingTab {
 				await this.plugin.savePrefs();
 				return;
 			case "weekStart":
-				p.weekStart = value === "0" ? 0 : 1;
-				await this.plugin.savePrefs();
-				this.plugin.changed();
+				await this.set("weekStart", value === "sun" || value === "sat" ? value : "mon");
 				return;
 			case "reflectSeconds":
 				p.reflectSeconds = Number(value) || 30;
@@ -205,7 +203,7 @@ export class HoursSettingTab extends PluginSettingTab {
 					{ name: "Device name", desc: "This device's entries are kept under this name. If you track on more than one device, give each its own name.", control: { type: "text", key: "device", placeholder: "desk" } },
 					{ name: "Timer in the status bar", desc: "Shows what runs and for how long. Click it to switch.", control: { type: "toggle", key: "statusBar" } },
 					{ name: "Sync after changes", desc: "Pushes your vault with Obsidian Git once you are done: 20 seconds after your last change to an entry, a path or a setting, here or from the Windows switcher. Your phone then has it when you open ObsiTime.", visible: () => this.plugin.hasGit(), control: { type: "toggle", key: "syncAfterTimer" } },
-					{ name: "Weeks start on", desc: "For Review's week view, week summaries, week goals and the hours block.", control: { type: "dropdown", key: "weekStart", options: { "1": "Monday", "0": "Sunday" } } },
+					{ name: "Weeks start on", desc: "For Review's week view, week summaries, week goals and the hours block. On the phone too.", control: { type: "dropdown", key: "weekStart", options: { mon: "Monday", sun: "Sunday", sat: "Saturday" } } },
 					{
 						name: "Windows task switcher",
 						desc: "A small always-on-top window to start, switch and stop timers from any app. Needs AutoHotkey v2. Hours keeps the saved file up to date.",
@@ -400,6 +398,18 @@ export class HoursSettingTab extends PluginSettingTab {
 								.setIcon(row.archived ? "archive-restore" : "archive")
 								.setTooltip(row.archived ? "Show in the picker again" : "Archive: hide from the picker, keep its history")
 								.onClick(() => void this.plugin.archivePath(path, !row.archived).then(() => this.update())),
+						);
+						st.addExtraButton((b) =>
+							b
+								.setIcon("more-horizontal")
+								.setTooltip("More: counts for, rate, alongside, ask")
+								.onClick(() => {
+									const m = new Menu();
+									addPathItems(m, this.plugin, path, { x: 0, y: 0 });
+									m.onHide(() => this.update());
+									const r = b.extraSettingsEl.getBoundingClientRect();
+									m.showAtPosition({ x: r.left, y: r.bottom });
+								}),
 						);
 						st.addExtraButton((b) => {
 							const off = isOffPath(path, this.store.rowMap());

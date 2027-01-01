@@ -227,7 +227,7 @@ export class TodayView extends ItemView {
 		if (!this.goalEls.size) return;
 		this.measureRuns(day);
 		const swap = (list: Day[]) => (list.length ? list.map((d) => (d.date === day.date ? day : d)) : [day]);
-		for (const g of goalsProgress(this.plugin.store.rowMap(), day, swap(this.goalSpans.week), swap(this.goalSpans.month))) {
+		for (const g of goalsProgress(this.plugin.store.rowMap(), day, swap(this.goalSpans.week), swap(this.goalSpans.month), { off: this.plugin.isDayOff, weekStart: this.plugin.weekStart() })) {
 			const el = this.goalEls.get(keyOf(g.path));
 			if (!el?.row.isConnected) continue;
 			el.fill.setCssStyles({ width: `${Math.round(g.fill * 100)}%` });
@@ -249,7 +249,7 @@ export class TodayView extends ItemView {
 			const today = store.nowPoint().date;
 			// Week and month are read only when a goal needs them.
 			const pers = new Set(store.rows.filter((r) => !r.archived).map((r) => parseGoal(r.goal)?.per).filter(Boolean));
-			const wk = weekStartOf(today, this.plugin.prefs.weekStart), mo = monthStartOf(today);
+			const wk = weekStartOf(today, this.plugin.weekStart()), mo = monthStartOf(today);
 			const [days, recents, week, month] = await Promise.all([
 				store.days(today, today),
 				store.recents(8),
@@ -439,7 +439,7 @@ export class TodayView extends ItemView {
 		this.measureRuns(day);
 		const rows = this.plugin.store.rowMap();
 		this.goalEls.clear();
-		const list = goalsProgress(rows, day, this.goalSpans.week.length ? this.goalSpans.week : [day], this.goalSpans.month.length ? this.goalSpans.month : [day]);
+		const list = goalsProgress(rows, day, this.goalSpans.week.length ? this.goalSpans.week : [day], this.goalSpans.month.length ? this.goalSpans.month : [day], { off: this.plugin.isDayOff, weekStart: this.plugin.weekStart() });
 		if (!list.length && !this.counts.length) return;
 		const aims = list.filter((g) => g.goal.atLeast).length + this.counts.length;
 		const hit = list.filter((g) => g.reached).length + this.counts.filter((c) => c.done >= c.target).length;
@@ -515,7 +515,7 @@ export class TodayView extends ItemView {
 		const plan = this.plan;
 		const isToday = day.date === this.plugin.store.nowPoint().date;
 		if (!isToday) return;
-		const s = planScore(plan, day, (p) => isOffPath(p, rows));
+		const s = planScore(plan, day, (p) => isOffPath(p, rows), rows);
 		const flair = !plan.length ? " " : s.critical ? `${duration(s.criticalDone)} of ${duration(s.critical)} critical` : `${duration(s.done)} of ${duration(s.planned)}`;
 		const box = this.section(parent, "plan", "Plan", flair, (at) => {
 			const m = new Menu();
@@ -542,7 +542,7 @@ export class TodayView extends ItemView {
 		const cur = planAt(plan, nowMin);
 		for (const p of plan) {
 			const len = p.end - p.start;
-			const kept = Math.min(len, doneMinutes(p, day));
+			const kept = Math.min(len, doneMinutes(p, day, rows));
 			const past = p.end <= nowMin;
 			const isNow = cur?.now && cur.item === p;
 			const row = box.createDiv({ cls: "tree-item" }).createDiv({ cls: "tree-item-self is-clickable hours-plan-row" + (isNow ? " is-active" : "") + (past ? " is-past" : "") + (p.critical ? " is-critical" : ""), attr: { tabindex: "0", role: "button", "aria-label": `${hhmm(p.start)} ${p.path}${p.critical ? ", critical" : ""}. ${duration(kept)} of ${duration(len)} kept. Enter starts it.`, "data-hours-focus": `plan-${p.start}`, "data-sidebar-jump-label": p.path, "data-sidebar-jump-row": "", "data-sidebar-jump-open": "" } });
@@ -615,13 +615,13 @@ export class TodayView extends ItemView {
 			return;
 		}
 		if (!this.past.days) return;
-		const ws = this.plugin.prefs.weekStart;
+		const ws = this.plugin.weekStart();
 		const all = [...this.past.days, day];
 		const month = all.filter((d) => d.date >= monthStartOf(day.date));
 		for (const r of goals) {
 			const g = parseGoal(r.goal)!;
-			const h = goalHits(g, r.path, month, day.date, ws);
-			this.runs.set(keyOf(r.path), { run: streakWords(g, goalStreak(g, r.path, all, day.date, ws)), hits: h ? hitsWords(h) : "" });
+			const h = goalHits(g, r.path, month, day.date, ws, this.plugin.isDayOff);
+			this.runs.set(keyOf(r.path), { run: streakWords(g, goalStreak(g, r.path, all, day.date, ws, this.plugin.isDayOff)), hits: h ? hitsWords(h) : "" });
 		}
 	}
 

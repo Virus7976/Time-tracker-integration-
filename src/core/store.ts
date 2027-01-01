@@ -14,8 +14,9 @@ import { cleanDevice, parseDoc, putEntry, removeEntry, removeRegion, replaceEntr
 import { fmRange, keysOf, readFrontmatter, removeKey, setKey, yamlText } from "./frontmatter";
 import { type Entry, formatLine, newId } from "./line";
 import { Aliases, cleanPath, isUnder, keyOf, normColour, type PathRow } from "./paths";
-import { DEFAULT_SHARED, SHARED_PATH, addDaysOffRange, emptyRow, minKeep, newSharedFile, readRows, readShared, removeRow, roundingIn, setDayOff, setRow, setShared, totalsWriterOf, type Shared, type StorageMode } from "./shared";
+import { DEFAULT_SHARED, SHARED_PATH, emptyRow, minKeep, newSharedFile, readRows, readShared, removeRow, roundingIn, setDayOff, setRow, setShared, totalsWriterOf, type Shared, type StorageMode } from "./shared";
 import { isOffPath, offerable } from "./offClock";
+import { addRange } from "./weekRules";
 import { checkWrite, isRefusal } from "./safety";
 import { Lines } from "./text";
 import { addDays, DAY, daysBetween, minuteOf, ymd } from "./time";
@@ -248,6 +249,7 @@ export class TimeStore {
 
 	async loadShared(): Promise<void> {
 		const text = await this.io.read(SHARED_PATH);
+		this.sharedExists = text !== null;
 		this.shared = text === null ? { ...DEFAULT_SHARED } : readShared(text);
 		this.rows = text === null ? [] : readRows(text);
 		this.aliases = new Aliases(this.rows);
@@ -259,6 +261,8 @@ export class TimeStore {
 	}
 
 	private attributesChecked = false;
+	/** The settings file was there at the last read. */
+	sharedExists = false;
 
 	/**
 	 * Puts GIT_ATTRIBUTES in the folder when no .gitattributes is there, so git merges two devices' changes to a
@@ -1357,7 +1361,7 @@ export class TimeStore {
 
 	/** Adds days off from `from` to `to`, both in, as one range ("Days off until"). */
 	async addDaysOff(from: string, to: string): Promise<void> {
-		await this.setSetting("daysOff", addDaysOffRange(this.shared.daysOff, from, to));
+		await this.setSetting("daysOff", addRange(this.shared.daysOff, from, to));
 	}
 
 	/** The Time section lines to add to a daily template, or null when it has them already. */

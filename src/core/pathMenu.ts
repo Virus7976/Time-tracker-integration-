@@ -3,7 +3,7 @@
  * entry's menu and Review's path rows all build from this list, so the same action sits in the same place.
  */
 
-export type PathAction = "start" | "show" | "colour" | "goal" | "rename" | "archive" | "offClock";
+export type PathAction = "start" | "show" | "colour" | "goal" | "rename" | "archive" | "offClock" | "countsFor" | "rate" | "alongside" | "ask";
 
 export interface PathMenuItem {
 	id: PathAction;
@@ -22,6 +22,8 @@ export interface PathMenuContext {
 	archived: boolean;
 	/** Off the clock now (Sleep): given, the menu ends with the switch for it. */
 	offClock?: boolean;
+	/** Given: the setup items (Counts for, Rate, Alongside, Always ask) follow, with these states. */
+	setup?: { countsFor: string[]; rate: number | null; alongside: boolean; ask: boolean };
 }
 
 export function pathMenuItems(c: PathMenuContext): PathMenuItem[] {
@@ -35,5 +37,14 @@ export function pathMenuItems(c: PathMenuContext): PathMenuItem[] {
 		{ id: "archive", title: c.archived ? "Show in the picker again" : "Archive", icon: c.archived ? "archive-restore" : "archive" },
 	);
 	if (c.offClock !== undefined) out.push({ id: "offClock", title: "Off the clock", icon: "bed", checked: c.offClock });
+	if (c.setup) {
+		const s = c.setup;
+		out.push(
+			{ id: "countsFor", title: s.countsFor.length ? `Counts for ${s.countsFor.join(", ")}…` : "Counts for…", icon: "git-merge" },
+			{ id: "rate", title: s.rate !== null ? `Rate: ${s.rate} an hour…` : "Rate…", icon: "coins" },
+			{ id: "alongside", title: "Runs alongside others", icon: "layers", checked: s.alongside },
+			{ id: "ask", title: "Ask for details at stop", icon: "message-square", checked: s.ask },
+		);
+	}
 	return out;
 }

@@ -691,14 +691,3 @@ export function setDayOff(entries: string[], date: string, off: boolean): string
 	}
 	return out;
 }
-
-/** A range of days off from `from` to `to` (both in), added as one entry unless every day is off already. */
-export function addDaysOffRange(entries: string[], from: string, to: string): string[] {
-	if (!isYmd(from) || !isYmd(to)) return entries;
-	const [a, b] = from <= to ? [from, to] : [to, from];
-	if (a === b) return setDayOff(entries, a, true);
-	const have = expandDaysOff(entries);
-	let all = true;
-	for (let d = a; d <= b; d = addDays(d, 1)) if (!have.has(d)) all = false;
-	return all ? entries : [...entries, spanText(a, b)];
-}

@@ -373,7 +373,7 @@ export class ReviewView extends ItemView {
 		if (this.tab === "year") return [`${a.slice(0, 4)}-01-01`, `${a.slice(0, 4)}-12-31`];
 		if (this.range === "day") return [a, a];
 		if (this.range === "week") {
-			const s = weekStartOf(a, this.plugin.prefs.weekStart);
+			const s = weekStartOf(a, this.plugin.weekStart());
 			return [s, addDays(s, 6)];
 		}
 		return [monthStartOf(a), monthEndOf(a)];
@@ -817,7 +817,7 @@ export class ReviewView extends ItemView {
 			return;
 		}
 		const today = store.nowPoint().date;
-		const ws = this.plugin.prefs.weekStart;
+		const ws = this.plugin.weekStart();
 		// The runs need the weeks before the range too; read once, a few months back.
 		const history = await store.days(addDays(today, -119), today).catch(() => [] as Day[]);
 		if (gen !== this.drawGen) return;
@@ -831,8 +831,8 @@ export class ReviewView extends ItemView {
 		let hitAll = 0, ofAll = 0;
 		for (const { path, g } of goals) {
 			const prog = progressOver(g, path, days.filter((d) => d.date <= today));
-			const hits = goalHits(g, path, days, today, ws);
-			const run = goalStreak(g, path, history, today, ws);
+			const hits = goalHits(g, path, days, today, ws, this.plugin.isDayOff);
+			const run = goalStreak(g, path, history, today, ws, this.plugin.isDayOff);
 			if (hits) {
 				hitAll += hits.hit;
 				ofAll += hits.of;
@@ -863,7 +863,7 @@ export class ReviewView extends ItemView {
 		const map = store.rowMap();
 		const today = store.nowPoint().date;
 		const y = +from.slice(0, 4);
-		const ws = this.plugin.prefs.weekStart;
+		const ws = this.plugin.weekStart();
 		const open = (date: string) => {
 			this.tab = "diary";
 			this.range = "day";

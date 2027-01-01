@@ -13,13 +13,14 @@ import { summaryMarkdown } from "./core/summary";
 import { filterDay } from "./core/blockOptions";
 import { blockSource, dayLines, keepFor, spanOf, summaryTitle, withDays, type InsertPick } from "./core/insert";
 import { FindPicker, InsertPicker, putBlock } from "./insert";
-import { askAfter, rateMinute, SHARED_PATH } from "./core/shared";
+import { askAfter, isDayOff, rateMinute, rateOf, rateText, SHARED_PATH, weekStartDay } from "./core/shared";
+import { offDayWords, weekdayName, weekEnd } from "./core/weekRules";
 import { isOffEntry, isOffPath, switchFor } from "./core/offClock";
 import { GIT_PLUGIN, hoursLines, SyncKicker } from "./core/sync";
 import { mayHaveConflict } from "./core/conflict";
 import { addTag, tagsOf } from "./core/tags";
 import { TimeStore, WAITING_PATH, type Started, type Was } from "./core/store";
-import { addDays, clock, DAY, dayName, duration, hhmm, minuteOf, monthStartOf, weekStartOf, ymd } from "./core/time";
+import { addDays, clock, DAY, dayName, duration, hhmm, isYmd, minuteOf, monthStartOf, weekStartOf, ymd } from "./core/time";
 import { DEFAULT_REVIEW, fitReview, type ReviewRange, type ReviewTab } from "./core/remember";
 import { HoursApi } from "./api";
 import { HoursBlock } from "./block";
@@ -35,7 +36,8 @@ import { HoursSettingTab } from "./settingsTab";
 import { TagPicker } from "./tags";
 import { TODAY_VIEW, TodayView } from "./today";
 import { refreshSwitcher } from "./winSwitcher";
-import { askText, confirm } from "./ui";
+import { askText, confirm, pickOne, type Choice } from "./ui";
+import { cleanPath, keyOf, leafOf } from "./core/paths";
 import { rangeText } from "./render";
 import { countKey, countTarget, doneMinutes, onlyPlanChanged, parseCount, parsePlan, planAt, planScore, writePlan, type PlanItem } from "./core/plan";
 import { RateModal, type DayRating } from "./rateModal";
@@ -59,8 +61,10 @@ export interface Prefs extends NudgePrefs {
 	reflectSeconds: number;
 	/** Plan today opens with the keyboard on the list (vim keys, gi to search) or in the search box. */
 	planOpensIn: "list" | "search";
-	/** 0 Sunday, 1 Monday. */
+	/** Old phone-free setting, 0 Sunday, 1 Monday: moved once into the shared `week-start` (see moveWeekStart). */
 	weekStart: number;
+	/** The old weekStart has been moved into the shared settings. */
+	weekStartMoved: boolean;
 	/** Commit and push with Obsidian Git after every change Hours makes. Does nothing without Obsidian Git. */
 	syncAfterTimer: boolean;
 	/** Where the Windows task switcher was last saved, so it can be kept up to date ("" = never saved). */
@@ -70,7 +74,7 @@ export interface Prefs extends NudgePrefs {
 	reviewRange: ReviewRange;
 }
 
-export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, planOpensIn: "list", weekStart: 1, syncAfterTimer: true, switcherPath: "", ...DEFAULT_REVIEW, ...DEFAULT_NUDGE };
+export const DEFAULT_PREFS: Prefs = { device: "desk", statusBar: true, reflectSeconds: 30, planOpensIn: "list", weekStart: 1, weekStartMoved: false, syncAfterTimer: true, switcherPath: "", ...DEFAULT_REVIEW, ...DEFAULT_NUDGE };
 
 function fitPrefs(raw: unknown): Prefs {
 	const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -80,6 +84,7 @@ function fitPrefs(raw: unknown): Prefs {
 		reflectSeconds: typeof o["reflectSeconds"] === "number" && [15, 30, 60, 120].includes(o["reflectSeconds"]) ? o["reflectSeconds"] : DEFAULT_PREFS.reflectSeconds,
 		planOpensIn: o["planOpensIn"] === "search" ? "search" : "list",
 		weekStart: o["weekStart"] === 0 ? 0 : 1,
+		weekStartMoved: o["weekStartMoved"] === true,
 		syncAfterTimer: typeof o["syncAfterTimer"] === "boolean" ? o["syncAfterTimer"] : DEFAULT_PREFS.syncAfterTimer,
 		switcherPath: typeof o["switcherPath"] === "string" ? o["switcherPath"] : DEFAULT_PREFS.switcherPath,
 		...fitReview(o),
@@ -234,6 +239,7 @@ export default class HoursPlugin extends Plugin {
 	private async start() {
 		await this.reloadConfig();
 		await this.store.loadShared();
+		await this.moveWeekStart();
 		this.ready = true;
 		const handle = async (path: string) => {
 			this.pendingFiles.delete(path);
@@ -356,6 +362,26 @@ export default class HoursPlugin extends Plugin {
 
 	async savePrefs() {
 		await this.saveData(this.prefs);
+	}
+
+	/** The first day of the week, as weekStartOf takes it (0 Sunday, 1 Monday, 6 Saturday): the shared `week-start`. */
+	weekStart(): number {
+		return weekStartDay(this.store.shared);
+	}
+
+	/** True when a date is a day off (single or inside a range of the shared `days-off`). */
+	isDayOff = (date: string): boolean => isDayOff(this.store.shared, date);
+
+	/**
+	 * Once: a desktop that had "Weeks start on Sunday" while the shared file still says Monday (the default) writes
+	 * `week-start: sun`, so the phone follows. Kept when the file says Sunday or Saturday already.
+	 */
+	private async moveWeekStart() {
+		if (this.prefs.weekStartMoved) return;
+		if (!this.store.sharedExists) return;
+		if (this.prefs.weekStart === 0 && this.store.shared.weekStart === "mon") await this.store.setSetting("weekStart", "sun");
+		this.prefs.weekStartMoved = true;
+		await this.savePrefs();
 	}
 
 	/** Device name changed in settings. */
@@ -636,7 +662,7 @@ export default class HoursPlugin extends Plugin {
 			const key = `${now.date}|${p.start}|${p.path}`;
 			if (p.done || p.end > now.minute || this.planTicked.has(key)) return p;
 			this.planTicked.add(key);
-			if (doneMinutes(p, day) * 2 < p.end - p.start) return p;
+			if (doneMinutes(p, day, this.store.rowMap()) * 2 < p.end - p.start) return p;
 			ticked = true;
 			return { ...p, done: true };
 		});
@@ -659,7 +685,7 @@ export default class HoursPlugin extends Plugin {
 	}
 
 	private tellPlanDone(plan: PlanItem[], day: Day | null) {
-		const s = planScore(plan, day, (p) => isOffPath(p, this.store.rowMap()));
+		const s = planScore(plan, day, (p) => isOffPath(p, this.store.rowMap()), this.store.rowMap());
 		const pct = s.planned ? Math.round((s.done / s.planned) * 100) : 0;
 		this.notes.show(
 			s.planned ? `Time to rate the day: ${duration(s.done)} of ${duration(s.planned)} of the plan kept (${pct}%).` : "Time to rate the day.",
@@ -847,7 +873,7 @@ export default class HoursPlugin extends Plugin {
 				idleSince: this.idleFrom,
 				lastShown: this.nudgeLast,
 				snoozeUntil: this.prefs.nudgeSnooze,
-				dayOff: this.store.shared.daysOff.includes(date),
+				dayOff: this.isDayOff(date),
 				awake: isAwake(this.store.shared.awake, minute),
 				otherNotice: !!this.notes.current() || !!this.nudgeLive,
 			};
@@ -887,8 +913,8 @@ export default class HoursPlugin extends Plugin {
 		const plan = await this.readPlan(now.date).catch(() => [] as PlanItem[]);
 		const at = planAt(plan, now.minute);
 		const planned = at && !at.item.done && (at.now || at.item.start - now.minute <= 15) ? { path: at.item.path, start: at.item.start } : null;
-		const wk = weekStartOf(now.date, this.prefs.weekStart), mo = monthStartOf(now.date);
-		const goals = goalsProgress(rows, day, [...past.filter((x) => x.date >= wk), day], [...past.filter((x) => x.date >= mo), day])
+		const wk = weekStartOf(now.date, this.weekStart()), mo = monthStartOf(now.date);
+		const goals = goalsProgress(rows, day, [...past.filter((x) => x.date >= wk), day], [...past.filter((x) => x.date >= mo), day], { off: this.isDayOff, weekStart: this.weekStart() })
 			.filter((g) => g.goal.atLeast && g.goal.per === "day" && !g.reached && !rows.get(g.path.toLowerCase())?.archived)
 			.map((g) => ({ path: g.path, left: g.target - g.done }));
 		const slot = dueSlot(learnUsual(past, now.date, rows), now.minute, day, null);
@@ -1385,7 +1411,7 @@ export default class HoursPlugin extends Plugin {
 			return;
 		}
 		const today = this.store.nowPoint().date;
-		const ws = this.prefs.weekStart;
+		const ws = this.weekStart();
 		const span = spanOf(p, today, ws);
 		let days = span ? await this.store.days(span[0], span[1]) : await this.allDays();
 		const keep = keepFor(p, today);
@@ -1395,7 +1421,7 @@ export default class HoursPlugin extends Plugin {
 			const g = parseGoal(r.goal);
 			return g && (g.per !== "month" || month) ? [{ path: r.path, goal: g }] : [];
 		});
-		let text = summaryMarkdown(days, { title: summaryTitle(p, today, ws), ratings: this.store.shared.rating !== "off", goals, today, weekStart: ws });
+		let text = summaryMarkdown(days, { title: summaryTitle(p, today, ws), ratings: this.store.shared.rating !== "off", goals, today, weekStart: ws, off: this.isDayOff });
 		if (keep) text = withDays(text, dayLines(days, (d) => this.dayLink(d, ctx.file?.path ?? "")));
 		putBlock(editor, text);
 	}
@@ -1444,6 +1470,54 @@ export default class HoursPlugin extends Plugin {
 	}
 
 	/** Sets a path Off the clock (fills the day, never counts) or back to counting, with Undo. */
+	/** "Counts for": plan blocks this path also fills. An omni picker of paths; choosing one adds or removes it. */
+	async setCountsFor(path: string) {
+		const row = this.store.row(path);
+		const have = row.countsFor ?? [];
+		const others = this.store.knownPaths().filter((p) => keyOf(p) !== keyOf(path));
+		const choices: Choice<string>[] = [
+			...have.map((p) => ({ label: p, detail: "Counts now. Choose to stop", value: p })),
+			...others.filter((p) => !have.some((h) => keyOf(h) === keyOf(p))).map((p) => ({ label: p, value: p })),
+		];
+		const to = await pickOne(this.app, { placeholder: `${path} counts for which plan block?`, choices, enter: "add or remove", typed: (q) => (cleanPath(q) && !choices.some((c) => keyOf(c.value) === keyOf(q)) ? { label: cleanPath(q), detail: "New", value: cleanPath(q) } : null) });
+		if (!to) return;
+		const on = !have.some((h) => keyOf(h) === keyOf(to));
+		const next = on ? [...have, cleanPath(to)] : have.filter((h) => keyOf(h) !== keyOf(to));
+		await this.store.saveRow({ ...row, path: row.path || path, countsFor: next });
+		this.changed();
+		this.undoNotice(on ? `${leafOf(path)} counts for ${to} now.` : `${leafOf(path)} no longer counts for ${to}.`, async () => {
+			await this.store.saveRow({ ...this.store.row(path), countsFor: have });
+			this.changed();
+		});
+	}
+
+	/** "Rate": money per hour for a path (and the paths under it that have none). Money shows only where a rate is set. */
+	async setRate(path: string) {
+		const row = this.store.row(path);
+		const text = await askText(this.app, { title: `Rate for ${path}`, value: rateText(row.rate ?? null), placeholder: "25 an hour. Empty: no rate", ok: "Save" });
+		if (text === null) return;
+		const rate = text.trim() ? rateOf(text) : null;
+		if (text.trim() && rate === null) {
+			new Notice("Could not read that rate. Try 25 or 12.5.");
+			return;
+		}
+		await this.store.saveRow({ ...row, path: row.path || path, rate });
+		new Notice(rate !== null ? `${path}: ${rateText(rate)} an hour.` : `No rate for ${path}.`);
+		this.changed();
+	}
+
+	/** Alongside (runs with others, not an overlap) or Ask (details at stop) on a path's row. */
+	async setRowFlag(path: string, flag: "alongside" | "ask", on: boolean) {
+		const row = this.store.row(path);
+		await this.store.saveRow({ ...row, path: row.path || path, [flag]: on });
+		this.changed();
+		const words = flag === "alongside" ? (on ? `${leafOf(path)} runs alongside others now: starting it ends nothing.` : `${leafOf(path)} ends what runs again.`) : on ? `${leafOf(path)} asks for details when it stops.` : `${leafOf(path)} asks for details as set in Settings.`;
+		this.undoNotice(words, async () => {
+			await this.store.saveRow({ ...this.store.row(path), [flag]: !on });
+			this.changed();
+		});
+	}
+
 	async setOffClock(path: string, off: boolean) {
 		const before = this.store.row(path);
 		await this.store.saveRow({ ...before, offClock: switchFor(path, off, this.store.rowMap()) });
@@ -1598,9 +1672,29 @@ export default class HoursPlugin extends Plugin {
 
 	async toggleDayOff() {
 		const today = this.store.nowPoint().date;
-		const off = !this.store.shared.daysOff.includes(today);
+		const off = !this.isDayOff(today);
 		await this.store.setDayOff(today, off);
 		new Notice(off ? "Today is a day off: no reminders today, here or on your phone." : "Today is a normal day again.");
+		this.changed();
+	}
+
+	/** Days off from today to a day picked: one range in the shared `days-off`, as the phone's "Until". */
+	async daysOffUntil() {
+		const today = this.store.nowPoint().date;
+		const end = weekEnd(today, this.weekStart());
+		const choices: Choice<string>[] = [];
+		for (let d = addDays(today, 1); d <= end; d = addDays(d, 1)) choices.push({ label: `Until ${weekdayName(d)}`, detail: d, value: d });
+		const next = addDays(end, 7);
+		choices.push({ label: "Until the end of next week", detail: next, value: next });
+		const to = await pickOne(this.app, {
+			placeholder: "Days off until… (or type a date, 2027-01-09)",
+			choices,
+			enter: "set days off",
+			typed: (q) => (isYmd(q) && q >= today ? { label: `Until ${offDayWords(today, q)}`, detail: q, value: q } : null),
+		});
+		if (!to) return;
+		await this.store.addDaysOff(today, to);
+		new Notice(`Days off until ${offDayWords(today, to)}: no reminders, here or on your phone.`);
 		this.changed();
 	}
 
@@ -1610,7 +1704,7 @@ export default class HoursPlugin extends Plugin {
 	 */
 	canDayOff(): boolean {
 		const s = this.store.shared;
-		return this.prefs.nudge !== "off" || Object.keys(s.devices).some((d) => cleanDevice(d) !== this.store.device) || s.daysOff.includes(this.store.nowPoint().date);
+		return this.prefs.nudge !== "off" || Object.keys(s.devices).some((d) => cleanDevice(d) !== this.store.device) || this.isDayOff(this.store.nowPoint().date);
 	}
 
 	async mergeCopies() {
@@ -1696,6 +1790,15 @@ export default class HoursPlugin extends Plugin {
 			checkCallback: (checking) => {
 				if (!this.ready || !this.canDayOff()) return false;
 				if (!checking) void this.toggleDayOff();
+				return true;
+			},
+		});
+		this.addCommand({
+			id: "days-off-until",
+			name: "Days off until…",
+			checkCallback: (checking) => {
+				if (!this.ready || !this.canDayOff()) return false;
+				if (!checking) void this.daysOffUntil();
 				return true;
 			},
 		});

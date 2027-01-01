@@ -8,7 +8,7 @@ import { keysOf, readFrontmatter } from "../src/core/frontmatter";
 import {
 	readShared, readRows, setRow, setShared, newSharedFile, DEFAULT_SHARED, emptyRow, SHARED_PATH,
 	dayStartMinute, logicalDate, logicalDay, awakeOn, awakeRange, isAwakeAt, breakAfterMinutes, roundsIn, learnsFrom, mayOffer,
-	offerId, declineOffer, undeclineOffer, hasDeclined, dayOffSpan, expandDaysOff, isDayOff, setDayOff, addDaysOffRange, rateOf, rateText, weekStartDay,
+	offerId, declineOffer, undeclineOffer, hasDeclined, dayOffSpan, expandDaysOff, isDayOff, setDayOff, rateOf, rateText, weekStartDay,
 	type Shared,
 } from "../src/core/shared";
 import { fillsBlock, keyOf, type PathRow } from "../src/core/paths";
@@ -252,9 +252,6 @@ test("setup keys: setting a day off splits ranges", () => {
 	assert.deepEqual(setDayOff(["2026-12-25"], "2026-12-24", true), ["2026-12-24", "2026-12-25"]);
 	assert.deepEqual(setDayOff(["2026-12-24", "2026-12-25"], "2026-12-24", false), ["2026-12-25"]);
 	assert.deepEqual(setDayOff(["2026-12-25"], "2026-12-25", true), ["2026-12-25"]);
-	assert.deepEqual(addDaysOffRange([], "2027-01-02", "2027-01-09"), ["2027-01-02..2027-01-09"], "Days off until");
-	assert.deepEqual(addDaysOffRange(r, "2027-01-03", "2027-01-05"), r, "already off");
-	assert.deepEqual(addDaysOffRange([], "2027-01-02", "2027-01-02"), ["2027-01-02"]);
 });
 
 test("setup keys: a round trip keeps unknown keys, order and comments", () => {

@@ -131,10 +131,10 @@ export class HoursApi {
 	/** Every goal and limit of the paths table as of a date: minutes done, the target, reached, over. */
 	async goals(date?: unknown): Promise<{ path: string; goal: string; per: string; done: number; target: number; reached: boolean; over: boolean }[]> {
 		const d = toDate(date, this.today), store = this.plugin.store;
-		const wk = weekStartOf(d, this.plugin.prefs.weekStart), mo = monthStartOf(d);
+		const wk = weekStartOf(d, this.plugin.weekStart()), mo = monthStartOf(d);
 		const month = await store.days(mo < wk ? mo : wk, d);
 		const day = month[month.length - 1];
-		return goalsProgress(store.rowMap(), day, month.filter((x) => x.date >= wk), month.filter((x) => x.date >= mo)).map((g) => ({ path: g.path, goal: goalWords(g.goal), per: g.goal.per, done: g.done, target: g.target, reached: g.reached, over: g.over }));
+		return goalsProgress(store.rowMap(), day, month.filter((x) => x.date >= wk), month.filter((x) => x.date >= mo), { off: this.plugin.isDayOff, weekStart: this.plugin.weekStart() }).map((g) => ({ path: g.path, goal: goalWords(g.goal), per: g.goal.per, done: g.done, target: g.target, reached: g.reached, over: g.over }));
 	}
 
 	/** Entries of a day that claim the same minutes, as "HH:MM" from and to with both entries. */

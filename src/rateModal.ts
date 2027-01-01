@@ -45,7 +45,7 @@ export class RateModal extends Modal {
 		el.empty();
 
 		// How it went: plan kept, critical kept, tracked, counts. One line each, like a settings list.
-		const s = planScore(plan, day, (p) => isOffPath(p, store.rowMap()));
+		const s = planScore(plan, day, (p) => isOffPath(p, store.rowMap()), store.rowMap());
 		const pct = s.planned ? Math.round((s.done / s.planned) * 100) : null;
 		const facts = el.createDiv({ cls: "hours-rate-facts" });
 		const fact = (label: string, value: string) => {
@@ -64,7 +64,7 @@ export class RateModal extends Modal {
 			const list = el.createDiv({ cls: "hours-rate-blocks" });
 			for (const p of plan) {
 				const len = p.end - p.start;
-				const kept = Math.min(len, doneMinutes(p, day));
+				const kept = Math.min(len, doneMinutes(p, day, store.rowMap()));
 				const row = list.createDiv({ cls: "hours-rate-block" + (kept * 2 >= len ? " is-kept" : "") + (p.critical ? " is-critical" : "") });
 				setIcon(row.createSpan({ cls: "hours-rate-mark" }), kept * 2 >= len ? "check" : "minus");
 				row.createSpan({ cls: "hours-rate-at", text: hhmm(p.start) });

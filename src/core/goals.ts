@@ -6,6 +6,10 @@ import type { Day, DayEntry } from "./day";
 import { isOffEntry, isOffPath } from "./offClock";
 import { cleanPath, isUnder, keyOf, leafOf, parentOf, type PathRow } from "./paths";
 import { addDays, duration, parseYmd, weekStartOf } from "./time";
+import { weekTarget } from "./weekRules";
+
+/** No days off. */
+const NONE = (_date: string) => false;
 
 export type GoalPer = "day" | "week" | "month";
 
@@ -115,18 +119,23 @@ export interface GoalProgress {
  * `week` (the days of this week so far), month goals on `month`. A daily goal that does not count today
  * is left out. Goals first, then limits; nearest to done first.
  */
-export function goalsProgress(rows: Map<string, PathRow>, today: Day, week: Day[], month: Day[]): GoalProgress[] {
+export function goalsProgress(rows: Map<string, PathRow>, today: Day, week: Day[], month: Day[], o: { off?: (date: string) => boolean; weekStart?: number } = {}): GoalProgress[] {
+	const off = o.off ?? NONE;
 	const out: GoalProgress[] = [];
 	for (const row of rows.values()) {
 		if (row.archived) continue;
 		const g = parseGoal(row.goal);
 		if (!g) continue;
-		if (g.per === "day" && !countsOn(g, today.date)) continue;
+		// A day off pauses a daily goal, like a weekday it is not set for.
+		if (g.per === "day" && (!countsOn(g, today.date) || off(today.date))) continue;
+		// A week with days off asks for less; a whole week off shows no goal.
+		const target = g.per === "week" ? weekTarget(g, weekStartOf(week[0]?.date ?? today.date, o.weekStart ?? 1), off) : g.minutes;
+		if (target === null) continue;
 		const span = g.per === "day" ? [today] : g.per === "week" ? week : month;
 		const key = keyOf(row.path);
 		const done = span.reduce((s, d) => s + (d.rolled.get(key) ?? 0), 0);
-		const fill = Math.max(0, Math.min(1, done / g.minutes));
-		out.push({ path: row.path, goal: g, done, target: g.minutes, fill, reached: g.atLeast && done >= g.minutes, over: !g.atLeast && done > g.minutes });
+		const fill = Math.max(0, Math.min(1, done / target));
+		out.push({ path: row.path, goal: g, done, target, fill, reached: g.atLeast && done >= target, over: !g.atLeast && done > target });
 	}
 	return out.sort((a, b) => Number(b.goal.atLeast) - Number(a.goal.atLeast) || Number(a.reached) - Number(b.reached) || b.fill - a.fill || a.path.localeCompare(b.path));
 }
@@ -193,7 +202,7 @@ function byDate(days: Day[], key: string): Map<string, { done: number; tracked: 
 	return m;
 }
 
-const keptBy = (g: Goal, done: number, tracked: boolean) => (g.atLeast ? done >= g.minutes : tracked && done <= g.minutes);
+const keptBy = (g: Goal, done: number, tracked: boolean, target = g.minutes) => (g.atLeast ? done >= target : tracked && done <= target);
 
 /**
  * How many of the days (or weeks) in `days` reached a goal or kept a limit, as the phone's Goals.hits:
@@ -204,14 +213,15 @@ const keptBy = (g: Goal, done: number, tracked: boolean) => (g.atLeast ? done >=
  *   off by the end of the range not at all.
  * Null for a monthly goal, or when nothing counts.
  */
-export function goalHits(g: Goal, path: string, days: Day[], today: string, weekStart = 1): GoalHits | null {
+export function goalHits(g: Goal, path: string, days: Day[], today: string, weekStart = 1, off: (date: string) => boolean = NONE): GoalHits | null {
 	const list = days.filter((d) => d.date <= today);
 	if (!list.length) return null;
 	const by = byDate(list, keyOf(path));
 	let hit = 0, of = 0;
 	if (g.per === "day") {
 		for (const d of list) {
-			if (!countsOn(g, d.date)) continue;
+			// Days off pause a goal, like a weekday it is not set for.
+			if (!countsOn(g, d.date) || off(d.date)) continue;
 			const { done, tracked } = by.get(d.date)!;
 			if (!g.atLeast && !tracked) continue;
 			const ok = keptBy(g, done, tracked);
@@ -223,15 +233,18 @@ export function goalHits(g: Goal, path: string, days: Day[], today: string, week
 		const first = list[0].date, last = list[list.length - 1].date;
 		const starts = [...new Set(list.map((d) => weekStartOf(d.date, weekStart)))].filter((w) => w >= first);
 		for (const w of starts) {
+			// A whole week off is not judged; a week with days off asks for less.
+			const target = weekTarget(g, w, off);
+			if (target === null) continue;
 			const week = Array.from({ length: 7 }, (_, i) => addDays(w, i)).filter((d) => d <= today);
 			const done = week.reduce((s, d) => s + (by.get(d)?.done ?? 0), 0);
 			const tracked = week.some((d) => by.get(d)?.tracked);
 			if (!g.atLeast && !tracked) continue;
-			const ok = keptBy(g, done, tracked);
+			const ok = keptBy(g, done, tracked, target);
 			const end = addDays(w, 6);
 			const current = end >= today;
 			if (!current && end > last) continue;
-			if (current && !ok && (g.atLeast || done <= g.minutes)) continue;
+			if (current && !ok && (g.atLeast || done <= target)) continue;
 			of++;
 			if (ok) hit++;
 		}
@@ -251,14 +264,15 @@ export function hitsWords(h: GoalHits): string {
  * at once; a weekday goal skips its other days; a past day with nothing tracked breaks a limit's run. Only the
  * days given are looked at.
  */
-export function goalStreak(g: Goal, path: string, days: Day[], today: string, weekStart = 1): number {
+export function goalStreak(g: Goal, path: string, days: Day[], today: string, weekStart = 1, off: (date: string) => boolean = NONE): number {
 	if (!days.length) return 0;
 	const by = byDate(days, keyOf(path));
 	const first = days.reduce((m, d) => (d.date < m ? d.date : m), days[0].date);
 	let n = 0;
 	if (g.per === "day") {
 		for (let d = today; d >= first; d = addDays(d, -1)) {
-			if (!countsOn(g, d)) continue;
+			// A day off is like a weekday the goal is not set for: it neither adds nor breaks.
+			if (!countsOn(g, d) || off(d)) continue;
 			const v = by.get(d) ?? { done: 0, tracked: false };
 			const kept = keptBy(g, v.done, v.tracked);
 			if (d === today) {
@@ -272,12 +286,15 @@ export function goalStreak(g: Goal, path: string, days: Day[], today: string, we
 	if (g.per !== "week") return 0;
 	const thisWeek = weekStartOf(today, weekStart);
 	for (let w = thisWeek; w === thisWeek || w >= first; w = addDays(w, -7)) {
+		// A whole week off is skipped; a week with days off asks for less.
+		const target = weekTarget(g, w, off);
+		if (target === null) continue;
 		const week = Array.from({ length: 7 }, (_, i) => addDays(w, i)).filter((d) => d <= today);
 		const done = week.reduce((s, d) => s + (by.get(d)?.done ?? 0), 0);
 		const tracked = week.some((d) => by.get(d)?.tracked);
-		const kept = keptBy(g, done, tracked);
+		const kept = keptBy(g, done, tracked, target);
 		if (w === thisWeek) {
-			if (!g.atLeast && done > g.minutes) return 0;
+			if (!g.atLeast && done > target) return 0;
 			if (g.atLeast && kept) n++;
 		} else if (kept) n++;
 		else break;

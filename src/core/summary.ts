@@ -19,6 +19,8 @@ export interface SummaryOptions {
 	goals?: { path: string; goal: Goal }[];
 	today?: string;
 	weekStart?: number;
+	/** Days off: they pause goals. */
+	off?: (date: string) => boolean;
 }
 
 /** Minutes per tag over days, most first. */
@@ -60,7 +62,7 @@ export function summaryMarkdown(days: Day[], o: SummaryOptions): string {
 	for (const { path, goal } of o.goals ?? []) {
 		const p = progressOver(goal, path, o.today ? days.filter((d) => d.date <= o.today!) : days);
 		if (!p) continue;
-		const h = days.length > 1 && o.today ? goalHits(goal, path, days, o.today, o.weekStart ?? 1) : null;
+		const h = days.length > 1 && o.today ? goalHits(goal, path, days, o.today, o.weekStart ?? 1, o.off) : null;
 		lines.push(`- Goal ${path}, ${goalWords(goal).replace(/^Under/, "under")}: ${duration(p.done)} of ${duration(p.target)}${h ? `, ${hitsWords(h).replace(/^Hit/, "hit").replace(/^Kept/, "kept")}` : ""}`);
 	}
 	return lines.join("\n") + "\n";

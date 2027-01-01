@@ -70,7 +70,7 @@ export class InsertPicker extends SuggestModal<InsertPick> {
 
 	getSuggestions(q: string): InsertPick[] {
 		const store = this.plugin.store;
-		return insertChoices(q, { today: store.nowPoint().date, anchor: this.plugin.anchorOf(this.ctx), weekStart: this.plugin.prefs.weekStart, paths: this.paths, tags: this.tags });
+		return insertChoices(q, { today: store.nowPoint().date, anchor: this.plugin.anchorOf(this.ctx), weekStart: this.plugin.weekStart(), paths: this.paths, tags: this.tags });
 	}
 
 	renderSuggestion(p: InsertPick, el: HTMLElement): void {

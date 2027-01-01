@@ -72,7 +72,7 @@ export class HoursBlock extends MarkdownRenderChild {
 		let from = a, to = a;
 		if (this.o.days) from = addDays(a, 1 - this.o.days);
 		else if (this.o.range === "week") {
-			from = weekStartOf(a, this.plugin.prefs.weekStart);
+			from = weekStartOf(a, this.plugin.weekStart());
 			to = addDays(from, 6);
 		} else if (this.o.range === "month") {
 			from = monthStartOf(a);
@@ -180,7 +180,7 @@ export class HoursBlock extends MarkdownRenderChild {
 			path: this.o.path,
 			title: this.o.path || (this.o.tag ? `#${this.o.tag}` : this.o.search ? `"${this.o.search}"` : "Everything tracked"),
 			rows: store.rowMap(),
-			weekStart: this.plugin.prefs.weekStart,
+			weekStart: this.plugin.weekStart(),
 			onDay: (date) => void this.plugin.openDayNote(date),
 		});
 	}
@@ -206,8 +206,8 @@ export class HoursBlock extends MarkdownRenderChild {
 		const rows = this.plugin.store.rowMap();
 		const day = days.find((d) => d.date === last) ?? days[days.length - 1];
 		if (!day) return;
-		const wk = weekStartOf(last, this.plugin.prefs.weekStart), mo = monthStartOf(last);
-		const list = goalsProgress(rows, day, days.filter((d) => d.date >= wk), days.filter((d) => d.date >= mo));
+		const wk = weekStartOf(last, this.plugin.weekStart()), mo = monthStartOf(last);
+		const list = goalsProgress(rows, day, days.filter((d) => d.date >= wk), days.filter((d) => d.date >= mo), { off: this.plugin.isDayOff, weekStart: this.plugin.weekStart() });
 		if (!list.length) return;
 		const box = el.createDiv({ cls: "hours-block-goals" });
 		for (const g of list) {

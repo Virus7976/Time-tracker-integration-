@@ -109,7 +109,7 @@ export class PlanModal extends Modal {
 		for (const u of this.usual) this.lengths.set(u.path, usualLength(past, u.path)?.median ?? 60);
 		if (today) {
 			const ws = past.slice(-6);
-			for (const g of goalsProgress(store.rowMap(), today, [...ws, today], [...past.slice(-30), today]))
+			for (const g of goalsProgress(store.rowMap(), today, [...ws, today], [...past.slice(-30), today], { off: this.plugin.isDayOff, weekStart: this.plugin.weekStart() }))
 				if (g.goal.atLeast && !g.reached) this.goals.set(keyOf(g.path), `${duration(g.target - g.done)} left`);
 		}
 		this.cursor = this.at0 ?? nextFree(this.plan, isToday ? this.nowMin : 7 * 60, STEP);
@@ -705,7 +705,7 @@ export class PlanModal extends Modal {
 			if (m === this.cursor) cursorEl = slot;
 		}
 		if (scroll) cursorEl?.scrollIntoView({ block: "nearest" });
-		const s = planScore(this.plan, this.today);
+		const s = planScore(this.plan, this.today, undefined, this.plugin.store.rowMap());
 		if (sel) {
 			this.countEl.setText(`${duration(sel.end - sel.start)} picked · ${hhmm(sel.start)} – ${hhmm(sel.end)}`);
 			return;

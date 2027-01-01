@@ -152,8 +152,13 @@ export function addPathItems(
 		rename: () => renamePath(plugin, path),
 		archive: () => void plugin.archivePath(path, !row.archived),
 		offClock: () => void plugin.setOffClock(path, !off),
+		countsFor: () => void plugin.setCountsFor(path),
+		rate: () => void plugin.setRate(path),
+		alongside: () => void plugin.setRowFlag(path, "alongside", !row.alongside),
+		ask: () => void plugin.setRowFlag(path, "ask", !row.ask),
 	};
-	for (const it of pathMenuItems({ start: !!o.start, inReview: !!o.show, hasGoal: !!row.goal, archived: row.archived, offClock: off }))
+	const setup = { countsFor: row.countsFor ?? [], rate: row.rate ?? null, alongside: !!row.alongside, ask: !!row.ask };
+	for (const it of pathMenuItems({ start: !!o.start, inReview: !!o.show, hasGoal: !!row.goal, archived: row.archived, offClock: off, setup }))
 		m.addItem((i) => {
 			i.setTitle(it.title).setIcon(it.icon).onClick(go[it.id]);
 			if (it.checked !== undefined) i.setChecked(it.checked);
