@@ -1,5 +1,9 @@
 # What's new
 
+## 0.10.2 (1 Jan 2027)
+
+**Plan tomorrow, straight away.** A new command, Plan tomorrow…, and the same item in the Today view's Plan menu. Before, tomorrow could only be planned by rating the day first.
+
 ## 0.10.1 (1 Jan 2027)
 
 **Off the clock.** Sleep and naps fill the day without counting. A path named Sleep or Nap is off the clock until you switch it; any path can be switched from its menu (Off the clock) or Settings › Paths. Tag one entry #off for just that entry.

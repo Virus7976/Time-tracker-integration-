@@ -2077,6 +2077,7 @@ export default class HoursPlugin extends Plugin {
 		this.addCommand({ id: "open-today", name: "Open today", callback: () => void this.openToday() });
 		this.addCommand({ id: "open-review", name: "Open review", callback: () => void this.openReview() });
 		this.addCommand({ id: "plan-today", name: "Plan today…", callback: () => this.openPlan() });
+		this.addCommand({ id: "plan-tomorrow", name: "Plan tomorrow…", callback: () => this.openPlan(null, addDays(this.store.today(), 1)) });
 		this.addCommand({ id: "rate-day", name: "Rate the day…", callback: () => this.openRate() });
 		// One picker for a day, week or month summary, a path, a tag or a search, as text or a live block.
 		this.addCommand({ id: "insert", name: "Insert tracked time…", editorCheckCallback: (checking, editor, ctx) => {

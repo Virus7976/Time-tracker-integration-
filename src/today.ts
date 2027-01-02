@@ -637,6 +637,7 @@ export class TodayView extends ItemView {
 		const box = this.section(parent, "plan", "Plan", flair, (at) => {
 			const m = new Menu();
 			m.addItem((i) => i.setTitle(plan.length ? "Change the plan…" : "Plan today…").setIcon("calendar-clock").onClick(() => this.plugin.openPlan()));
+			m.addItem((i) => i.setTitle("Plan tomorrow…").setIcon("calendar-plus").onClick(() => this.plugin.openPlan(null, addDays(day.date, 1))));
 			m.addItem((i) => i.setTitle("Rate the day…").setIcon("star").onClick(() => this.plugin.openRate(day.date)));
 			if (plan.length) m.addItem((i) => i.setTitle("Clear the plan").setIcon("trash-2").onClick(() => void this.plugin.savePlan(day.date, [])));
 			m.showAtPosition(at);
